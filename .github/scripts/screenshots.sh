@@ -152,7 +152,7 @@ wait_text "Try out your setup" 10 || true
 echo "== 05 keyboard + smartbar =="
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-adb shell input text "hello%20function%20keyboard" || true
+adb shell input text "hello%sfunction%skeyboard" || true
 sleep 2
 shot 05-keyboard-smartbar
 
@@ -165,12 +165,11 @@ shot 06a-smartbar-overflow
 # Media/emoji is the first hidden dynamic action in the overflow grid.
 adb shell input tap 135 1780; sleep 3
 shot 06-emoji-panel
-adb shell input keyevent BACK; sleep 2
 
 echo "== 07 clipboard panel =="
-# Re-open keyboard if BACK closed it, then tap clipboard smartbar icon.
-tap_text "Try out your setup" || true
-sleep 3
+# ABC key (bottom-left of emoji panel) returns to the keyboard, then tap
+# the clipboard smartbar icon. (BACK would hide the IME entirely.)
+adb shell input tap 70 2220; sleep 3
 adb shell input tap 645 1625; sleep 3
 shot 07-clipboard-panel
 
