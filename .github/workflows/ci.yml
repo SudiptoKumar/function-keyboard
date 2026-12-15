@@ -33,13 +33,13 @@ jobs:
       - name: Set up CMake and Ninja
         uses: lukka/get-cmake@v4.0.2
 
-      - name: Install Android SDK packages
+      - name: Accept Android SDK licenses
         shell: bash
         run: |
-          set -euo pipefail
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKMANAGER" --licenses >/dev/null || true
-          "$SDKMANAGER" "platforms;android-37" "build-tools;36.0.0" "ndk;29.0.14206865"
+          # AGP auto-downloads platform 37 / build-tools 36 / NDK 29 on first
+          # build (proven by Phase 0 baseline); the runner sdkmanager catalog
+          # does not list platforms;android-37, so do not install explicitly.
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
       - name: Check Rust toolchain (native lib build needs cargo/rustup)
         run: rustup --version && cargo --version
