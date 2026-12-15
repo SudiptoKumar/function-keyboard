@@ -1,0 +1,1 @@
+Function Keyboard 1.0.0: first release. Rebranded fork of FlorisBoard (Apache-2.0) with new name, icon and package. Function row and macros coming in later versions.

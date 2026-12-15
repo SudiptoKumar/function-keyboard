@@ -1,0 +1,7 @@
+{
+  "id": "io.github.sudiptokumar.functionkeyboard.beta",
+  "url": "https://github.com/functionkeyboard/functionkeyboard",
+  "author": "functionkeyboard",
+  "name": "Function Keyboard Preview",
+  "additionalSettings": "{\"includePrereleases\":true,\"fallbackToOlderReleases\":true,\"apkFilterRegEx\":\"preview\"}"
+}

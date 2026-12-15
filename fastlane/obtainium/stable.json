@@ -1,0 +1,7 @@
+{
+  "id": "io.github.sudiptokumar.functionkeyboard",
+  "url": "https://github.com/functionkeyboard/functionkeyboard",
+  "author": "functionkeyboard",
+  "name": "Function Keyboard Stable",
+  "additionalSettings": "{\"includePrereleases\":false,\"fallbackToOlderReleases\":true,\"apkFilterRegEx\":\"stable\"}"
+}

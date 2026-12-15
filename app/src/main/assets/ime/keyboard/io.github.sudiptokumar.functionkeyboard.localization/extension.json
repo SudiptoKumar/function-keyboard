@@ -1,0 +1,777 @@
+{
+  "$": "ime.extension.keyboard",
+  "meta": {
+    "id": "io.github.sudiptokumar.functionkeyboard.localization",
+    "version": "0.2.0",
+    "title": "Default subtype presets / popup mappings",
+    "description": "Default subtype presets and popup mappings which are always available.",
+    "maintainers": [ "patrickgold <patrick@patrickgold.dev>" ],
+    "license": "apache-2.0"
+  },
+  "dependencies": [
+    "io.github.sudiptokumar.functionkeyboard.composers",
+    "io.github.sudiptokumar.functionkeyboard.currencysets",
+    "io.github.sudiptokumar.functionkeyboard.layouts"
+  ],
+  "punctuationRules": [
+    {
+      "id": "default",
+      "label": "Default",
+      "symbolsPrecedingAutoSpace": ".,?‽!\"&%)]}»",
+      "symbolsFollowingAutoSpace": "",
+      "symbolsPrecedingPhantomSpace": ".,;:?‽!&%)]}»©®™",
+      "symbolsFollowingPhantomSpace": "¿⸘¡([{",
+      "symbolsTerminatingSentence": ".?‽!"
+    }
+  ],
+  "popupMappings": [
+    { "id": "default", "authors": [ "patrickgold" ] },
+    { "id": "ar", "authors": [ "HeiWiper" ] },
+    { "id": "ast", "authors": [ "Softastur" ] },
+    { "id": "bg", "authors": [ "iorvethe" ] },
+    { "id": "bn-unijoy", "authors": [ "RHJihan" ] },
+    { "id": "ca", "authors": [ "mikelloc" ] },
+    { "id": "cjk", "authors": [ "moonbeamcelery" ] },
+    { "id": "ckb", "authors": [ "GoRaN" ] },
+    { "id": "cs", "authors": [ "stefan-misik" ] },
+    { "id": "da", "authors": [ "patrickgold" ] },
+    { "id": "de", "authors": [ "patrickgold" ] },
+    { "id": "de-DE-neobone", "authors": [ "ostrya" ] },
+    { "id": "el", "authors": [ "tsiflimagas" ] },
+    { "id": "en", "authors": [ "patrickgold" ] },
+    { "id": "eo", "authors": [ "jeremiah-miller" ] },
+    { "id": "es", "authors": [ "patrickgold" ] },
+    { "id": "et", "authors": [ "OneSheepy" ] },
+    { "id": "fa", "authors": [ "PHELAT" ] },
+    { "id": "fa2", "authors": [ "M-Koushan" ] },
+    { "id": "fa3", "authors": [ "SaeID-Rz" ] },
+    { "id": "fi", "authors": [ "patrickgold" ] },
+    { "id": "fo", "authors": [ "BinFlush" ] },
+    { "id": "fr", "authors": [ "patrickgold" ] },
+    { "id": "hi-IN", "authors": [ "npnpatidar" ] },
+    { "id": "hr", "authors": [ "hedidnothingwrong" ] },
+    { "id": "hu", "authors": [ "zoli111, gabik65" ] },
+    { "id": "hy", "authors": [ "PJTSearch" ] },
+    { "id": "id", "authors": [ "Linerly" ] },
+    { "id": "is", "authors": [ "patrickgold" ] },
+    { "id": "it", "authors": [ "patrickgold" ] },
+    { "id": "iw", "authors": [ "Antony" ] },
+    { "id": "ja-JP-jis", "authors": [ "waelwindows" ] },
+    { "id": "ka-std", "authors": [ "nE" ] },
+    { "id": "kab", "authors": [ "yanis867" ] },
+    { "id": "ko", "authors": [ "patrickgold", "Hayleia" ] },
+    { "id": "ko-KR", "authors": [ "Shunnuo" ] },
+    { "id": "ku", "authors": [ "GoRaN" ] },
+    { "id": "lt", "authors": [ "patrickgold" ] },
+    { "id": "lv", "authors": [ "patrickgold", "eandersons" ] },
+    { "id": "nb", "authors": [ "patrickgold" ] },
+    { "id": "nn", "authors": [ "patrickgold" ] },
+    { "id": "pl", "authors": [ "Mikołaj Biel" ] },
+    { "id": "pt", "authors": [ "patrickgold" ] },
+    { "id": "pt-BR", "authors": [ "rickym7" ] },
+    { "id": "ro", "authors": [ "bertin0" ] },
+    { "id": "ru", "authors": [ "williamtheaker", "33kk" ] },
+    { "id": "rue", "authors": [ "svvvst" ] },
+    { "id": "sk", "authors": [ "stefan-misik", "majso" ] },
+    { "id": "sr", "authors": [ "hedidnothingwrong", "GrbavaCigla" ] },
+    { "id": "sv", "authors": [ "patrickgold" ] },
+    { "id": "tr", "authors": [ "kisekinopureya", "patrickgold", "dvrnynr" ] },
+    { "id": "udm", "authors": [ "vorgoron" ] },
+    { "id": "uk", "authors": [ "williamtheaker", "33kk", "honsiorovskyi" ] },
+    { "id": "uk-cyr-ext", "authors": [ "williamtheaker", "33kk", "honsiorovskyi" ] },
+    { "id": "ur-PK", "authors": [ "mubashir-rehman", "mirfatif" ] },
+    { "id": "vi-VN", "authors": [ "patrickgold", "Hayleia" ] }
+  ],
+  "subtypePresets": [
+    {
+      "languageTag": "en-US",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:en",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "en-UK",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:pound",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:en",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "en-CA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:en",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "en-AU",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:en",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "de-DE",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:de",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwertz"
+      }
+    },
+    {
+      "languageTag": "de-AT",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:de",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwertz"
+      }
+    },
+    {
+      "languageTag": "de-CH",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:de",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:swiss_german"
+      }
+    },
+    {
+      "languageTag": "de-DE-neobone",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:de-DE-neobone",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:neo2",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:neo2",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:neo2"
+      }
+    },
+    {
+      "languageTag": "fr-FR",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:azerty"
+      }
+    },
+    {
+      "languageTag": "fr-CA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:canadian_french"
+      }
+    },
+    {
+      "languageTag": "fr-CH",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:swiss_french"
+      }
+    },
+    {
+      "languageTag": "it-IT",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:it",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "it-CH",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:it",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:swiss_italian"
+      }
+    },
+    {
+      "languageTag": "es-ES",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:es",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:spanish"
+      }
+    },
+    {
+      "languageTag": "es-US",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:es",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:spanish"
+      }
+    },
+    {
+      "languageTag": "es-419",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:es",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:spanish"
+      }
+    },
+    {
+      "languageTag": "pt-PT",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:pt",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "pt-BR",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:pt-BR",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "nb-NO",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:nb",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:norwegian"
+      }
+    },
+    {
+      "languageTag": "nn-NO",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:nn",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:norwegian"
+      }
+    },
+    {
+      "languageTag": "sv-SE",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:sv",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:swedish_finnish"
+      }
+    },
+    {
+      "languageTag": "fi-FI",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fi",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:swedish_finnish"
+      }
+    },
+    {
+      "languageTag": "da-DK",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:da",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:danish"
+      }
+    },
+    {
+      "languageTag": "id",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:id",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "is-IS",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:is",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:icelandic"
+      }
+    },
+    {
+      "languageTag": "fo",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fo",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:faroese"
+      }
+    },
+    {
+      "languageTag": "fa-FA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:rial",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fa",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:persian"
+      }
+    },
+    {
+      "languageTag": "fa-FA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:rial",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fa2",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:persian2",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:persian"
+      }
+    },
+    {
+      "languageTag": "fa-FA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:rial",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:fa3",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:persian3",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:persian",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:western_arabic"
+      }
+    },
+    {
+      "languageTag": "ar",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:rial",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ar",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:arabic",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:eastern",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:eastern",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:eastern_arabic"
+      }
+    },
+    {
+      "languageTag": "az",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:azerbaijani_manat",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:tr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:azerbaijani"
+      }
+    },
+    {
+      "languageTag": "hu",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hu",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:hungarian"
+      }
+    },
+    {
+      "languageTag": "eo",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:eo",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:esperanto"
+      }
+    },
+    {
+      "languageTag": "hr",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwertz"
+      }
+    },
+    {
+      "languageTag": "hy",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:armenian_dram",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hy",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:armenian_alt_phonetic",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:armenian"
+      }
+    },
+    {
+      "languageTag": "hy",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:armenian_dram",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hy",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:western_armenian",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:armenian"
+      }
+    },
+    {
+      "languageTag": "hy",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:armenian_dram",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hy",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:eastern_armenian",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:armenian"
+      }
+    },
+    {
+      "languageTag": "ka-GE",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:georgian_lari",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ka-std",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:georgian_standard"
+      }
+    },
+    {
+      "languageTag": "ru",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:russian_ruble",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ru",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:jcuken_russian"
+      }
+    },
+    {
+      "languageTag": "rue",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:rue",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:rusyn"
+      }
+    },
+    {
+      "languageTag": "uk",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:ukrainian_hryvnia",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:uk",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:jcuken_ukrainian"
+      }
+    },
+    {
+      "languageTag": "el",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:el",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:greek"
+      }
+    },
+    {
+      "languageTag": "ro",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ro",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "pl",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:pl",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "bg-bg",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:bg",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:bulgarian_phonetic"
+      }
+    },
+    {
+      "languageTag": "tr",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:turkish_lira",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:tr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "iw-IL",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:israeli_new_shekel",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:iw",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:hebrew"
+      }
+    },
+    {
+      "languageTag": "ckb",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ckb",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:kurdish",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:eastern",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:eastern",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:eastern_arabic"
+      }
+    },
+    {
+      "languageTag": "sr-RS",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:sr",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:serbian_cyrillic"
+      }
+    },
+    {
+      "languageTag": "sl-SI",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:sl-SI",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:slovenian"
+      }
+    },
+    {
+      "languageTag": "lv-LV",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:lv",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "ku",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ku",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:kurdish_kurmanci"
+      }
+    },
+    {
+      "languageTag": "ca",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ca",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:catalan"
+      }
+    },
+    {
+      "languageTag": "IPA-IPA",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:dollar",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:ipa",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:ipa",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:ipa"
+      }
+    },
+    {
+      "languageTag": "sk",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:sk",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwertz"
+      }
+    },
+    {
+      "languageTag": "cs",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:cs",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwertz"
+      }
+    },
+    {
+      "languageTag": "ko",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:hangul-unicode",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:south_korean_won",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ko",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:korean"
+      }
+    },
+    {
+      "languageTag": "ko-KR",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:hangul-unicode",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:south_korean_won",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ko",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:korean_phonetic"
+      }
+    },
+    {
+      "languageTag": "lt-LT",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:lt",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "ja-JP-jis",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:kana-unicode",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:yen",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ja-JP-jis",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:jis",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:cjk",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:cjk",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:cjk"
+      }
+    },
+    {
+      "languageTag": "th-kd",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:thai_baht",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:thai_kedmanee",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:thai"
+      }
+    },
+    {
+      "languageTag": "vi-VN",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:telex",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:vietnamese_dong",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:vi-VN",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "ig-NG",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:nigerian_naira",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:igbo"
+      }
+    },
+    {
+      "languageTag": "hoc",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:indian_rupee",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:warang_citi",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:warang_citi"
+      }
+    },
+    {
+      "languageTag": "udm",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:russian_ruble",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:udm",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:udmurt_extended"
+      }
+    },
+    {
+      "languageTag": "ur-PK",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:pakistani_rupee",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ur-PK",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:urdu_phonetic"
+      }
+    },
+    {
+      "languageTag": "zh-CN-zhengma",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "nlpProviders": {
+        "spelling": "io.github.sudiptokumar.functionkeyboard.nlp.providers.han.shape",
+        "suggestion": "io.github.sudiptokumar.functionkeyboard.nlp.providers.han.shape"
+      },
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:yen",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:cjk",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty",
+        "symbols": "io.github.sudiptokumar.functionkeyboard.layouts:cjk",
+        "symbols2": "io.github.sudiptokumar.functionkeyboard.layouts:cjk"
+      }
+    },
+	  {
+      "languageTag": "bn-BD",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:bangladeshi_taka",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:bn-unijoy",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:bengali_unijoy",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:bengali",
+        "numericAdvanced": "io.github.sudiptokumar.functionkeyboard.layouts:bengali"
+      }
+    },
+    {
+      "languageTag": "bn-IN",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:indian_rupee",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:bn-unijoy",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:bengali_unijoy",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:bengali",
+        "numericAdvanced": "io.github.sudiptokumar.functionkeyboard.layouts:bengali"
+      }
+    },
+    {
+      "languageTag": "hi-IN",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:indian_rupee",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:hi-IN",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:hindi_in",
+        "numericRow": "io.github.sudiptokumar.functionkeyboard.layouts:devanagari"
+      }
+    },
+    {
+      "languageTag": "ast",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:ast",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    },
+    {
+      "languageTag": "ta-lk",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:indian_rupee",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:tamil"
+      }
+    },
+    {
+      "languageTag": "kab",
+      "composer": "io.github.sudiptokumar.functionkeyboard.composers:appender",
+      "currencySet": "io.github.sudiptokumar.functionkeyboard.currencysets:euro",
+      "popupMapping": "io.github.sudiptokumar.functionkeyboard.localization:kab",
+      "preferred": {
+        "characters": "io.github.sudiptokumar.functionkeyboard.layouts:qwerty"
+      }
+    }
+  ]
+}

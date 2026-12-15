@@ -1,0 +1,30 @@
+<resources>
+    <item name="function_app_name" translatable="false" type="string">@string/app_name</item>
+
+    <string name="functionkeyboard__repo_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard</string>
+    <string name="functionkeyboard__issue_tracker_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/issues</string>
+    <string name="functionkeyboard__privacy_policy_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard#privacy</string>
+    <string name="functionkeyboard__changelog_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/releases/tag/v{version}</string>
+    <string name="functionkeyboard__commit_by_hash_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/commit/{hash}</string>
+
+    <string name="functionkeyboard__contact_email" translatable="false">karn.sudipto@gmail.com</string>
+    <string name="functionkeyboard__contact_email_url" translatable="false">mailto:karn.sudipto@gmail.com</string>
+    <string name="functionkeyboard__x_url" translatable="false">https://x.com/SudiptoKarn</string>
+    <string name="functionkeyboard__portfolio_url" translatable="false">https://sudiptokumar.vercel.app</string>
+    <string name="functionkeyboard__coffee_url" translatable="false">https://buymeacoffee.com/sudiptokumar</string>
+
+    <string name="general__system_string_placeholder" translatable="false">%s</string>
+    <string name="general__empty_string" translatable="false"/>
+    <string name="general__invalid_fatal" translatable="false">!! invalid !!</string>
+
+    <!-- TODO remove -->
+    <string name="key__view_half_space" translatable="false">&#8626;</string>
+    <string name="key__view_keshida" translatable="false">"یــــ"</string>
+    <string name="key__dotted_circle" translatable="false">&#9676;</string>
+
+    <string name="clipboard__sensitive_clip_content" translatable="false">************</string>
+
+    <!-- Media strings -->
+    <string name="media__tab__emoticons_label" translatable="false">;-)</string>
+    <string name="media__tab__kaomoji_label" translatable="false">(^-^*)/</string>
+</resources>
