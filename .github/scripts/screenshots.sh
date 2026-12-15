@@ -35,11 +35,17 @@ try:
     data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
 except OSError:
     sys.exit(1)
-for node in re.findall(r"<node [^>]+>", data):
+nodes = re.findall(r"<node [^>]+>", data)
+# Exact text/desc match first (e.g. "Start customizing" button vs the
+# summary sentence containing the same words), substring as fallback.
+for exact in (True, False):
+  for node in nodes:
     text = re.search(r'text="([^"]*)"', node)
     desc = re.search(r'content-desc="([^"]*)"', node)
-    label = ((text.group(1) if text else "") + " " + (desc.group(1) if desc else "")).lower()
-    if needle in label:
+    tv = (text.group(1) if text else "").lower()
+    dv = (desc.group(1) if desc else "").lower()
+    label = tv + " " + dv
+    if (needle in (tv, dv)) if exact else (needle in label):
         b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
         if b:
             x1, y1, x2, y2 = map(int, b.groups())
@@ -105,6 +111,7 @@ echo "== 01 launcher =="
 adb shell input keyevent HOME; sleep 2
 swipe_up                      # open app drawer
 sleep 2
+wait_text "Function Ke" 3 || { swipe_up; sleep 2; }
 shot 01-launcher
 adb shell input keyevent HOME; sleep 1
 
