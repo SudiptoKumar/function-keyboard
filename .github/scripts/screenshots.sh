@@ -84,6 +84,19 @@ PY
 
 swipe_up() { adb shell input swipe 540 1800 540 700 400; sleep 1; }
 
+# wait_text <substring> [tries]: poll UI dump until text appears (splash-safe)
+wait_text() {
+  local tries="${2:-15}"
+  for i in $(seq 1 "$tries"); do
+    dump_ui
+    if grep -qi "$1" /tmp/window_dump.xml 2>/dev/null; then
+      echo "wait_text '$1' found (try $i)"; return 0
+    fi
+    sleep 2
+  done
+  echo "wait_text '$1' NOT found after $tries tries"; return 1
+}
+
 echo "== install =="
 adb install -r "$APK" || adb install "$APK"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
@@ -95,54 +108,63 @@ sleep 2
 shot 01-launcher
 adb shell input keyevent HOME; sleep 1
 
+echo "== 02 setup / onboarding =="
+# Order proven by Phase 0 baseline journey: launch, Get started, then
+# enable+select IME via adb, then walk Skip/Start customizing.
+adb shell am start -n "$ACTIVITY" || true
+wait_text "Get started" 20 || true
+shot 02-setup
+tap_text "Get started" || true
+sleep 3
+
 echo "== enable + select IME =="
 adb shell ime enable "$IME" || true
 adb shell ime set "$IME" || true
 adb shell ime list -s || true
-
-echo "== 02 setup / onboarding =="
-adb shell am start -n "$ACTIVITY" || true
-sleep 5
-shot 02-setup
-tap_text "Get started" || true
-tap_text "Skip for now" || true
-tap_text "Start customizing" || tap_text "Finish" || true
 sleep 2
+
+for i in 1 2 3 4 5 6; do
+  if tap_text "Skip for now"; then sleep 2
+  elif tap_text "Start customizing"; then sleep 2; break
+  elif wait_text "Try out your setup" 2; then break
+  else sleep 2; fi
+done
+wait_text "Try out your setup" 10 || true
 
 echo "== 03 settings home =="
 shot 03-settings-home
 
 echo "== 04 about =="
-# About is near the bottom of the settings home list; scroll until found.
-for i in 1 2 3 4 5; do
-  if tap_text "About"; then break; fi
-  swipe_up
-done
-sleep 2
+# About is visible at the bottom of the settings home list (Phase 0 shot).
+tap_text "About" || { swipe_up; tap_text "About" || true; }
+sleep 3
 shot 04-about
 adb shell input keyevent BACK; sleep 2
+wait_text "Try out your setup" 10 || true
 
 echo "== 05 keyboard + smartbar =="
-# Tap the settings preview text field if present; otherwise open a
-# generic text field via the app's own search/preview area.
-tap_class "EditText" || tap_text "Try" || tap_text "Type" || true
-sleep 3
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
 adb shell input text "hello%20function%20keyboard" || true
 sleep 2
 shot 05-keyboard-smartbar
 
-echo "== 06 emoji panel =="
-tap_text "emoji" || tap_text "Emoji" || true
-sleep 2
+# The IME window is not in uiautomator dumps, so smartbar panel taps use
+# coordinates for the 1080x2400 emulator profile (from Phase 0 keyboard
+# screenshot): smartbar row y=1625, clipboard icon x=645, overflow x=885.
+echo "== 06 emoji panel (via smartbar overflow) =="
+adb shell input tap 885 1625; sleep 3
+shot 06a-smartbar-overflow
+# Media/emoji is the first hidden dynamic action in the overflow grid.
+adb shell input tap 135 1780; sleep 3
 shot 06-emoji-panel
 adb shell input keyevent BACK; sleep 2
 
 echo "== 07 clipboard panel =="
-# Re-open keyboard if BACK closed it.
-tap_class "EditText" || true
-sleep 2
-tap_text "clipboard" || tap_text "Clipboard" || true
-sleep 2
+# Re-open keyboard if BACK closed it, then tap clipboard smartbar icon.
+tap_text "Try out your setup" || true
+sleep 3
+adb shell input tap 645 1625; sleep 3
 shot 07-clipboard-panel
 
 ls -lh "$OUT"
