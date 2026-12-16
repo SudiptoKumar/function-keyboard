@@ -147,7 +147,9 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
             }
             .map { suggestion ->
                 WordSuggestionCandidate(
-                    text = AutocorrectRules.applyCasing(typedWord, suggestion.word),
+                    text = dict.learnedForm(suggestion.word)
+                        ?.takeIf { typedWord.none { c -> c.isUpperCase() } }
+                        ?: AutocorrectRules.applyCasing(typedWord, suggestion.word),
                     confidence = if (dict.isLearned(suggestion.word)) {
                         240 / 255.0
                     } else {
@@ -202,7 +204,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
             // learning; counting "hello" would just churn the counts file.
             if (lower.length >= 2 && (!dict.contains(lower) || dict.frequency(lower) < 190)) {
                 if (learnedTracker.recordKept(typedWord)) {
-                    onWordLearned(lower, dict)
+                    onWordLearned(learnedTracker.learnedForm(typedWord) ?: lower, dict)
                 } else {
                     persistCounts()
                 }
@@ -220,13 +222,13 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         if (isPrivateSession) return
         val dict = dictionary ?: return
         if (learnedTracker.recordUndo(typedWord)) {
-            onWordLearned(typedWord.lowercase(), dict)
+            onWordLearned(learnedTracker.learnedForm(typedWord) ?: typedWord.lowercase(), dict)
         }
     }
 
     private fun onWordLearned(word: String, dict: EnglishDictionary) {
         dict.learnWord(word)
-        removedWords.remove(word)
+        removedWords.remove(word.lowercase())
         ioScope.launch {
             persistLearnedWord(word)
             persistCountsNow()
@@ -254,7 +256,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         }.getOrDefault(emptyList())
         learnedTracker.setLearned(learned)
         for (word in learnedTracker.learnedWords()) {
-            dict.learnWord(word)
+            dict.learnWord(learnedTracker.learnedForm(word) ?: word)
         }
     }
 

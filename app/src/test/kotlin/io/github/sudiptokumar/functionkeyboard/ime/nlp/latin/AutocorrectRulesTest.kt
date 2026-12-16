@@ -120,6 +120,32 @@ class AutocorrectRulesTest : FunSpec({
         }
     }
 
+    context("auto-capitalization (Karn v1.2.0: sentence stayed lowercase)") {
+        test("field start and after sentence punctuation") {
+            AutocorrectRules.shouldAutoCapitalize("") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("   ") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("my name is sudipto kumar. ") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("Hello! ") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("Really? ") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("line one\n") shouldBe true
+            AutocorrectRules.shouldAutoCapitalize("\"Quote.\" ") shouldBe true
+        }
+
+        test("mid-sentence stays lowercase") {
+            AutocorrectRules.shouldAutoCapitalize("my name is ") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("hello, ") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("M") shouldBe false
+        }
+
+        test("glued punctuation and abbreviations do not capitalize") {
+            AutocorrectRules.shouldAutoCapitalize("file.") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("3.14 ") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("e.g. ") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("Mr. ") shouldBe false
+            AutocorrectRules.shouldAutoCapitalize("etc. ") shouldBe false
+        }
+    }
+
     context("suggestion casing") {
         test("candidate follows typed casing") {
             AutocorrectRules.applyCasing("teh", "the") shouldBe "the"

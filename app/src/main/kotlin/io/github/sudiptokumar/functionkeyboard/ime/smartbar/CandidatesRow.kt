@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
@@ -40,11 +41,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.ClipboardSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.WordSuggestionCandidate
+import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickAction
+import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionButton
+import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionsRow
 import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
 import io.github.sudiptokumar.functionkeyboard.nlpManager
 import io.github.sudiptokumar.functionkeyboard.subtypeManager
@@ -74,6 +79,12 @@ val CandidatesRowScrollbarHeight = 2.dp
  *
  * Emoji/clipboard candidates keep the legacy dynamic row, where variable
  * widths and scrolling are the point.
+ *
+ * Empty state (Karn, v1.2.0: "sometime blank in word suggested area"):
+ * never blank grey boxes. With no candidates at all (after sentence
+ * punctuation, on the symbols layout, ...) the strip shows the quick
+ * actions row, Gboard-style; a missing slot next to real candidates shows
+ * a tappable clipboard/emoji/settings action instead of empty space.
  */
 @Composable
 fun CandidatesRow(modifier: Modifier = Modifier) {
@@ -88,6 +99,13 @@ fun CandidatesRow(modifier: Modifier = Modifier) {
     val candidates by nlpManager.activeCandidatesFlow.collectAsState()
     val timingOptions by interactionController.activeTimingOptions.collectAsState()
 
+    if (candidates.isEmpty()) {
+        QuickActionsRow(
+            FlorisImeUi.SmartbarSharedActionsRow.elementName,
+            modifier = modifier.fillMaxSize(),
+        )
+        return
+    }
     val isWordCandidates = candidates.all { it is WordSuggestionCandidate }
     if (isWordCandidates) {
         // Slot order: second-best, best (center, highlighted), third-best.
@@ -114,12 +132,23 @@ fun CandidatesRow(modifier: Modifier = Modifier) {
                     )
                 }
                 if (candidate == null) {
-                    SnyggSpacer(
-                        elementName = FlorisImeUi.SmartbarCandidateSpacer.elementName,
+                    // No word for this slot: a useful action, never a blank box.
+                    Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QuickActionButton(
+                            action = QuickAction.InsertK3Descriptor(
+                                when (slotIndex) {
+                                    0 -> ImeActions.ShowClipboardPanel
+                                    1 -> ImeActions.ShowMediaPanel
+                                    else -> ImeActions.Settings
+                                },
+                            ),
+                        )
+                    }
                 } else {
                     CandidateItem(
                         modifier = Modifier

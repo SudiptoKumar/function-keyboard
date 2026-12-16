@@ -34,6 +34,22 @@ class PersonalLearningAndNextWordTest : FunSpec({
             tracker.recordKept("karn") shouldBe false
         }
 
+        test("learned name keeps its capital") {
+            val tracker = LearnedWordTracker()
+            tracker.recordKept("Sudipto")
+            tracker.recordKept("sudipto")
+            tracker.recordKept("sudipto") shouldBe true
+            tracker.learnedForm("sudipto") shouldBe "Sudipto"
+
+            val dictionary = EnglishDictionary(mapOf("hello" to 250))
+            dictionary.learnWord("Sudipto")
+            dictionary.learnedForm("sudipto") shouldBe "Sudipto"
+            // Lowercase typing restores the taught capital...
+            AutocorrectRules.correctionFor("sudipto", dictionary) shouldBe "Sudipto"
+            // ...but the correctly capitalized form is left alone.
+            AutocorrectRules.correctionFor("Sudipto", dictionary) shouldBe null
+        }
+
         test("undoing an autocorrect learns immediately") {
             val tracker = LearnedWordTracker()
             tracker.recordUndo("teh") shouldBe true

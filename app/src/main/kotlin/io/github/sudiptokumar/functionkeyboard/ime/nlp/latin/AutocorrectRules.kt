@@ -93,7 +93,18 @@ object AutocorrectRules {
         if (!isCapitalized && !isLowercase) return null
 
         val lower = typedWord.lowercase()
-        if (dictionary.isLearned(lower)) return null
+        if (dictionary.isLearned(lower)) {
+            // A learned name keeps its capital: typing "sudipto" after
+            // teaching "Sudipto" restores the capital, nothing else changes.
+            val learnedForm = dictionary.learnedForm(lower)
+            return if (learnedForm != null && learnedForm != typedWord &&
+                typedWord.none { it.isUpperCase() }
+            ) {
+                learnedForm
+            } else {
+                null
+            }
+        }
         val detail = dictionary.autocorrectDetail(lower) ?: return null
         if (detail.word == lower) return null
         if (isCapitalized && !dictionary.contains(lower) &&
@@ -134,6 +145,38 @@ object AutocorrectRules {
         val trimmed = textBefore.trimEnd()
         return trimmed.isEmpty() || trimmed.last() in ".!?"
     }
+
+    /**
+     * True when the next typed letter should be capitalized automatically:
+     * at the start of a field, after a newline, or after sentence-ending
+     * punctuation followed by whitespace ("Hello. " -> next letter capital).
+     * Karn v1.2.0: "my name is sudipto kumar." stayed lowercase because the
+     * old wiring only capitalized when the app field itself requested
+     * CAP_SENTENCES, which many fields (including our own try-out field)
+     * do not. Field-type eligibility is the caller's job.
+     *
+     * Guards: no capital glued to punctuation ("file.txt", "3.14",
+     * "hello.world"), and common abbreviations / initials ("e.g. ",
+     * "Mr. ") do not start a sentence.
+     */
+    fun shouldAutoCapitalize(textBefore: String): Boolean {
+        if (textBefore.isBlank()) return true
+        if (textBefore.endsWith('\n')) return true
+        if (!textBefore.last().isWhitespace()) return false
+        val core = textBefore.trimEnd().trimEnd('"', '\'', ')', ']', '}')
+        if (core.isEmpty()) return true
+        if (core.last() !in ".!?") return false
+        if (core.last() == '.') {
+            val word = core.dropLast(1).takeLastWhile { it.isLetter() }.lowercase()
+            if (word.length <= 1 || word in ABBREVIATIONS) return false
+        }
+        return true
+    }
+
+    private val ABBREVIATIONS = setOf(
+        "mr", "mrs", "ms", "dr", "prof", "sr", "jr", "st", "vs", "etc",
+        "approx", "dept", "fig", "no", "vol", "pp",
+    )
 
     /** Applies the casing of [typedWord] to a suggestion-strip candidate. */
     fun applyCasing(typedWord: String, candidate: String): String {
