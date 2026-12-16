@@ -195,7 +195,6 @@ issues in this repository, not upstream.
 
 Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
 
-- Email: [karn.sudipto@gmail.com](mailto:karn.sudipto@gmail.com)
 - X: [@SudiptoKarn](https://x.com/SudiptoKarn)
 - GitHub: [github.com/SudiptoKumar](https://github.com/SudiptoKumar)
 - Portfolio: [sudiptokumar.vercel.app](https://sudiptokumar.vercel.app)
