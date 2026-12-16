@@ -729,6 +729,16 @@ class ImeController(
                 )
             }
             expectedContentQueue.push(state.content)
+            // Resync the K3 content model with the editor after our direct
+            // commit. Without this K3 still believes the composing word is
+            // the original typo, and the next typed letter replaces the
+            // composition region in the editor, resurrecting the typo and
+            // eating the trailing space (Karn bug 2026-12-16, emulator
+            // proof: "teh " -> "the " -> next word merged as "tehsuport").
+            resetContent(
+                K3TextRange(newCursor, newCursor),
+                state.editor.getSurroundingText(50, 10),
+            )
             return true
         }
 
