@@ -226,11 +226,14 @@ adb shell input tap 55 1655; sleep 3
 shot 06z-actions-row
 adb shell input tap 885 1655; sleep 3
 shot 06z2-actions-overflow
-tap_text "Reorder actions" || true
-sleep 3
-shot 06z3-customize-action-order
+shot 06z3-actions-overflow-top
 adb shell input swipe 540 1900 540 900 400; sleep 2
-shot 06z4-customize-action-order-scroll
+shot 06z4-actions-overflow-bottom
+# Green "Reorder actions" button at bottom of overflow grid
+adb shell input tap 540 2225; sleep 3
+shot 06z5-customize-action-order
+adb shell input swipe 540 1900 540 900 400; sleep 2
+shot 06z6-customize-action-order-scroll
 adb shell input keyevent BACK; sleep 2
 
 echo "== 06 smartbar actions / emoji / clipboard =="
