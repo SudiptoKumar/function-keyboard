@@ -265,7 +265,8 @@ sleep 3
 shot 12-function-settings
 # Scroll to preset packs, expand Markdown, toggle it on so Reset enables,
 # then open the labeled Reset confirm dialog and cancel.
-swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 2
+for i in 1 2 3 4 5 6 7; do swipe_up; sleep 1; done
+sleep 2
 shot 12b-function-packs
 tap_text "Show Markdown keys" || tap_text "Show keys" || true
 sleep 2
@@ -273,9 +274,8 @@ shot 12c-markdown-pack-expanded
 tap_text "Markdown" || true
 sleep 2
 # Back to top for the Reset button
-adb shell input swipe 540 700 540 1900 400; sleep 1
-adb shell input swipe 540 700 540 1900 400; sleep 1
-adb shell input swipe 540 700 540 1900 400; sleep 2
+for i in 1 2 3 4 5 6 7 8; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
+sleep 2
 tap_text "Reset" || true
 sleep 2
 shot 12d-reset-confirm
