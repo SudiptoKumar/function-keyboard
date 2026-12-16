@@ -1,71 +1,206 @@
-<img align="left" width="80" height="80" src=".github/repo_icon.png" alt="Function Keyboard app icon">
+<div align="center">
+
+<img src="docs/icon.png" width="120" height="120" alt="Function Keyboard app icon">
 
 # Function Keyboard
 
-**Function Keyboard** is a free, open-source keyboard for Android 8.0+ by
-[Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app). It is built for
-people who type on their phone like they type on a computer: a proper
-daily-typing keyboard today, with a terminal-style function row
-(Esc / Tab / Ctrl / Alt / arrows / F1-F12) and custom macros on the way.
+**Esc, Tab, Ctrl, Alt and F1–F12 — a full function row for every text field.**
 
-- **No INTERNET permission.** The app cannot send your typing anywhere -
-  check the manifest. No ads, no analytics, no tracking, no account.
-- **Free.** No in-app purchases, no premium tier.
-- Package: `io.github.sudiptokumar.functionkeyboard`
+[![Latest release](https://img.shields.io/github/v/release/SudiptoKumar/function-keyboard?label=release&color=blue)](https://github.com/SudiptoKumar/function-keyboard/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
+[![No internet](https://img.shields.io/badge/internet-none%20%7C%20no%20ads-orange.svg)](#privacy)
 
-## Features (v1.0.0)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.3)
 
-Inherited from the upstream base and kept intact:
+Free and open source · No ads · No account · No INTERNET permission
 
-- Many languages and layouts (including Bengali / Unijoy), all upstream
-  layouts included
-- Themes with a built-in theme editor, day/night and Material You support
-- Smartbar with quick actions, clipboard history, emoji panel
-- Glide typing, suggestions and spell checking (upstream beta quality)
-- One-handed and floating keyboard modes, extensive customization
+</div>
 
-Coming in later versions (not in v1.0.0 yet):
+## Screenshots
 
-- Scrollable function row: Esc, Tab, Ctrl, Alt, Shift, Meta, arrow keys,
-  Home/End, PgUp/PgDn, Ins/Del, F1-F12, with sticky modifiers
-- Custom macros: your own text snippets and key combos as keys
+| Function row (light) | Dark theme + number row | Home / End / F-keys | Symbols layout |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/keyboard-light.png" width="220" alt="Function Keyboard light theme with Esc Tab Ctrl Alt row"> | <img src="docs/screenshots/keyboard-dark.png" width="220" alt="Function Keyboard dark theme with number row"> | <img src="docs/screenshots/function-row-fkeys.png" width="220" alt="Function row scrolled to Home End PgUp PgDn Ins Del F1"> | <img src="docs/screenshots/symbols-layout.png" width="220" alt="Symbols layout with function row"> |
+| Esc · Tab · Ctrl · Alt · Shift · Meta | Day / night themes, optional number row | Scroll the row for F1–F12 | Coding symbols one tap away |
 
-## Download
+| Function row settings | Languages | Theme |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/function-row-settings.png" width="220" alt="Function row settings with per-key toggles"> | <img src="docs/screenshots/languages.png" width="220" alt="Languages and layouts settings"> | <img src="docs/screenshots/theme.png" width="220" alt="Theme settings day night accent"> |
+| Show, hide and reorder every key | Add languages in one tap | Day, night and accent color |
 
-Get the APK/AAB from the
-[GitHub releases](https://github.com/SudiptoKumar/function-keyboard/releases).
-Android 8.0+ (API 26+).
+## About this app
+
+> **Short description:** A private Android keyboard with Esc, Ctrl, Alt, F1–F12, macros and autocorrect.
+
+Phone keyboards are missing the keys a computer keyboard has. There is no
+Esc to leave insert mode in Vim, no Ctrl+C to stop a process in Termux, no
+Tab for shell completion, no arrow keys for fixing one letter in the middle
+of a word. Function Keyboard adds a scrollable function row above a full
+daily-typing keyboard, so the same keyboard works for chat, code editors,
+SSH sessions and terminals.
+
+It is also private by construction, not by promise: the app has **no
+INTERNET permission**, so it cannot send your typing anywhere — you can
+check the manifest yourself. No ads, no analytics, no account, no tracking.
+Suggestions, autocorrection and word learning all happen on your device.
+
+## Features
+
+### Function row
+- ✔ Esc, Tab, Ctrl, Alt, Shift, Meta, arrow keys, Home, End, PgUp, PgDn,
+  Ins, Del and F1–F12 in one scrollable row above the keyboard
+- ✔ Sticky modifiers: tap Ctrl once to apply it to the next key,
+  double-tap to lock it, tap again to turn it off
+- ✔ Real key events with modifier flags for Termux, SSH clients and code
+  editors; cut / copy / paste / select-all in normal text fields
+- ✔ Show, hide and reorder every key; turn the whole row off if you want
+- Note: some apps ignore hardware-style key events, so Ctrl shortcuts
+  cannot work literally everywhere (see FAQ)
+
+### Custom macros and preset packs
+- ✔ Build your own keys: insert any text, or send a key combo with
+  Ctrl / Alt / Shift / Meta (up to 8 steps, up to 50 macros)
+- ✔ One-tap preset packs: **Git** (`git status`, `git add`, `git commit`,
+  `git push`), **Terminal** (Ctrl+C, `clear`, `ls`, `cd ..`),
+  **Markdown** (`**`, `##`, `- [ ]`) and **Coding** (`|`, `{}`, `[]`,
+  `=>`, `!=`)
+
+### Typing
+- ✔ Word suggestions and next-word prediction in a stable 3-slot strip
+- ✔ Autocorrection with keyboard-distance ranking — 95.9% correct on a
+  271-case typo test suite that runs in CI (`teh` → `the`,
+  `suport` → `support`, `dont` → `don't`, `im` → `I'm`)
+- ✔ Personal dictionary: words you keep are learned on-device and never
+  corrected again; view, add and delete learned words in settings
+- ✔ Auto-capitalization at sentence start, standalone `i` → `I`
+- ✔ Glide typing (beta, off by default — enable in Gestures settings)
+- ✔ Auto-correction, suggestions and spell check each have an on/off switch
+
+### Gestures
+- ✔ Slide on the spacebar to move the cursor character by character
+  (default, like Gboard), with a small vibration tick per step
+- ✔ Or set spacebar hold to change language instead
+- ✔ Long-press **V** to paste
+- ✔ Globe key: tap to change language, long-press to change keyboard app
+- ✔ Configurable spacebar long-press action and swipe gestures
+
+### Languages
+- ✔ 51 languages with easy add: search, tap **+**, done — including
+  Bangla (Bangladesh) Unijoy
+- Honest limit: word suggestions and autocorrection are English-only for
+  now; other layouts type normally (see Roadmap)
+
+### Everyday tools
+- ✔ Clipboard history with pin and search
+- ✔ Emoji panel with search
+- ✔ Voice typing through your phone's system voice service — no
+  microphone permission needed by this app
+- ✔ Quick-action bar: clipboard, emoji, select all, copy, paste, cut,
+  settings, switch language, one-handed, floating, undo, redo, incognito
+  and more, in your own order
+- ✔ Optional number row, one-handed mode, floating mode, resize
+- ✔ Incognito mode: no clipboard capture, no word learning
+- ✔ Backup and restore settings, macros and personal dictionary to a file
+- ✔ Key sound off and haptic feedback on by default; both adjustable
+
+### Appearance
+- ✔ Day and night themes that follow your system, with accent color
+- ✔ Simple theme screen: mode, day theme, night theme, accent — nothing else
 
 ## Privacy
 
-Function Keyboard collects no data. It has no INTERNET permission (only
-`VIBRATE` and `POST_NOTIFICATIONS` for crash-report notifications), so
-nothing you type can leave your device through this app. Links in the
-About screen (GitHub, email, X, portfolio, Buy Me a Coffee) only open when
-you tap them, in your browser or mail app.
+Function Keyboard collects no data. There is nothing to collect with:
 
-## Contact
+| Permission | Why |
+| --- | --- |
+| `VIBRATE` | Haptic feedback on key presses |
+| `POST_NOTIFICATIONS` | Crash-report notifications |
 
-- Email: karn.sudipto@gmail.com
+That is the complete list. There is **no INTERNET permission** and no
+microphone permission, so nothing you type can leave your device through
+this app. Learned words, clipboard history, macros and settings stay in
+app storage on your phone. Links in the About screen (GitHub, email, X,
+portfolio, Buy Me a Coffee) only open when you tap them, in your browser
+or mail app.
+
+## Install
+
+1. Download the APK from the
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.3).
+2. Open the APK and allow installation from your browser/files app if
+   Android asks.
+3. Open Function Keyboard and follow the setup: enable the keyboard, then
+   select it as your input method.
+4. Optional: open **Languages & layouts** and add your languages.
+
+## Requirements
+
+- Android 8.0 or newer (API 26+)
+- Package: `io.github.sudiptokumar.functionkeyboard`
+
+## FAQ
+
+**Why doesn't Ctrl+C work in some app?**
+Function Keyboard sends real key events. Terminals, SSH clients and code
+editors understand them; some regular apps ignore hardware-style key
+events entirely. In normal text fields, Ctrl+X / C / V / A are handled
+through the standard cut/copy/paste/select-all actions instead.
+
+**Are Bangla suggestions available?**
+Not yet. The Bangla Unijoy layout works fully for typing, but suggestions
+and autocorrection currently use an English dictionary. A freely licensed
+Bangla wordlist is on the roadmap.
+
+**Is glide typing finished?**
+It works, but it is still labelled beta and off by default while it gets
+more real-device testing. Turn it on in **Gestures and glide typing**.
+
+**Does it need internet or an account?**
+No. No INTERNET permission, no ads, no account, no in-app purchases.
+
+**Is it on the Google Play Store?**
+Not yet — for now it is distributed as a signed APK/AAB through GitHub
+releases. Play Store release is on the roadmap.
+
+## Roadmap
+
+- Bangla suggestions and autocorrection
+- Glide typing out of beta
+- Google Play Store release
+
+## Build from source
+
+```bash
+git clone https://github.com/SudiptoKumar/function-keyboard.git
+cd function-keyboard
+./gradlew assembleDebug        # debug APK
+./gradlew testDebugUnitTest    # unit tests, incl. the autocorrect typo suite
+```
+
+Requires JDK 17 and the Android SDK (compile SDK 37). Issues and pull
+requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Credits
+
+Function Keyboard is a rebranded fork of
+[FlorisBoard](https://github.com/florisboard/florisboard) (0.6.0-alpha02),
+used under the Apache License 2.0. All credit for the keyboard engine,
+layouts, themes and translations goes to The FlorisBoard Contributors and
+the layout/theme authors credited inside the app (Settings → About →
+Third-party licenses). Copyright headers and license notices from upstream
+are kept throughout the source. Function Keyboard is not affiliated with
+or endorsed by the FlorisBoard project; please report Function Keyboard
+issues in this repository, not upstream.
+
+Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
+
+- Email: [karn.sudipto@gmail.com](mailto:karn.sudipto@gmail.com)
 - X: [@SudiptoKarn](https://x.com/SudiptoKarn)
-- GitHub: [github.com/SudiptoKumar/function-keyboard](https://github.com/SudiptoKumar/function-keyboard)
-  (issues welcome)
+- GitHub: [github.com/SudiptoKumar](https://github.com/SudiptoKumar)
 - Portfolio: [sudiptokumar.vercel.app](https://sudiptokumar.vercel.app)
 - Support: [buymeacoffee.com/sudiptokumar](https://buymeacoffee.com/sudiptokumar)
 
-## Based on FlorisBoard (Apache-2.0)
-
-Function Keyboard is a rebranded fork of
-[FlorisBoard](https://github.com/florisboard/florisboard)
-(0.6.0-alpha02), used under the Apache License 2.0. All credit for the
-keyboard engine, layouts, themes and translations goes to
-The FlorisBoard Contributors and the layout/theme authors credited inside
-the app (Settings > About > Third-party licenses, and the extension
-metadata). Copyright headers and license notices from upstream are kept
-throughout the source. Function Keyboard is not affiliated with or
-endorsed by the FlorisBoard project; please report Function Keyboard
-issues in this repository, not upstream.
-
 ## License
 
-Apache License 2.0 - see [LICENSE](LICENSE).
+Apache License 2.0 — see [LICENSE](LICENSE).
