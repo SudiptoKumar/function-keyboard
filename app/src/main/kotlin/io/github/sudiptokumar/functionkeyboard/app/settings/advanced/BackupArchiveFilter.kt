@@ -35,6 +35,7 @@ data class BackupArchiveFilter(
     val inclClipboardTextItems: Boolean = false,
     val inclClipboardImageItems: Boolean = false,
     val inclClipboardVideoItems: Boolean = false,
+    val inclPersonalDictionary: Boolean = true,
 ) {
     fun inclClipboard(): ToggleableState {
         return when {
@@ -67,7 +68,8 @@ data class BackupArchiveFilter(
             inclKeyboard3Extensions ||
             inclClipboardTextItems ||
             inclClipboardImageItems ||
-            inclClipboardVideoItems
+            inclClipboardVideoItems ||
+            inclPersonalDictionary
     }
 }
 
@@ -78,7 +80,7 @@ fun BackupArchiveFilterColumn(
     title: String,
 ) {
     SegmentedListColumn(title = title) {
-        val count = 7
+        val count = 8
         CheckboxListItem(
             onClick = {
                 val newFilter = filter.copy(
@@ -112,6 +114,17 @@ fun BackupArchiveFilterColumn(
             checked = filter.inclKeyboard3Extensions,
             text = stringRes(R.string.backup_and_restore__back_up__files_ime_keyboard),
         )
+        CheckboxListItem(
+            onClick = {
+                val newFilter = filter.copy(
+                    inclPersonalDictionary = !filter.inclPersonalDictionary,
+                )
+                onUpdateFilter(newFilter)
+            },
+            shapes = ListItemDefaults.segmentedShapes(3, count),
+            checked = filter.inclPersonalDictionary,
+            text = stringRes(R.string.backup_and_restore__back_up__files_personal_dictionary),
+        )
         TriStateCheckboxListItem(
             onClick = {
                 val inclClipboard = filter.inclClipboard()
@@ -130,7 +143,7 @@ fun BackupArchiveFilterColumn(
                 }
                 onUpdateFilter(newFilter)
             },
-            shapes = ListItemDefaults.segmentedShapes(3, count),
+            shapes = ListItemDefaults.segmentedShapes(4, count),
             state = filter.inclClipboard(),
             text = stringRes(R.string.backup_and_restore__back_up__files_clipboard_history),
         )
@@ -141,7 +154,7 @@ fun BackupArchiveFilterColumn(
                 )
                 onUpdateFilter(newFilter)
             },
-            shapes = ListItemDefaults.segmentedShapes(4, count),
+            shapes = ListItemDefaults.segmentedShapes(5, count),
             checked = filter.inclClipboardTextItems,
             text = stringRes(R.string.backup_and_restore__back_up__files_clipboard_history__clipboard_text_items),
             isSecondaryListItem = true,
@@ -153,7 +166,7 @@ fun BackupArchiveFilterColumn(
                 )
                 onUpdateFilter(newFilter)
             },
-            shapes = ListItemDefaults.segmentedShapes(5, count),
+            shapes = ListItemDefaults.segmentedShapes(6, count),
             checked = filter.inclClipboardImageItems,
             text = stringRes(R.string.backup_and_restore__back_up__files_clipboard_history__clipboard_image_items),
             isSecondaryListItem = true,
@@ -165,7 +178,7 @@ fun BackupArchiveFilterColumn(
                 )
                 onUpdateFilter(newFilter)
             },
-            shapes = ListItemDefaults.segmentedShapes(6, count),
+            shapes = ListItemDefaults.segmentedShapes(7, count),
             checked = filter.inclClipboardVideoItems,
             text = stringRes(R.string.backup_and_restore__back_up__files_clipboard_history__clipboard_video_items),
             isSecondaryListItem = true,

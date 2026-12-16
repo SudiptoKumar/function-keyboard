@@ -26,7 +26,8 @@ import kotlinx.serialization.json.Json
  * Keys are stored by their stable string id instead of the enum name, so
  * unknown ids from a newer version are dropped by [sanitized] instead of
  * failing deserialization, and keys added in a newer version are appended
- * as visible in their default position relative to each other.
+ * in their default position relative to each other, visible unless they
+ * are opt-in macro preset keys (see [FunctionKey.isVisibleByDefault]).
  */
 @Serializable
 data class FunctionRowArrangement(
@@ -44,7 +45,7 @@ data class FunctionRowArrangement(
     /**
      * Returns an arrangement which contains every known [FunctionKey]
      * exactly once: unknown ids and duplicates are dropped, missing keys
-     * are appended as visible in default order.
+     * are appended in default order with their default visibility.
      */
     fun sanitized(): FunctionRowArrangement {
         val seen = mutableSetOf<FunctionKey>()
@@ -54,7 +55,7 @@ data class FunctionRowArrangement(
             entry
         } + FunctionKey.entries
             .filter { it !in seen }
-            .map { Entry(id = it.id, visible = true) }
+            .map { Entry(id = it.id, visible = it.isVisibleByDefault) }
         return FunctionRowArrangement(sanitizedEntries)
     }
 
@@ -71,6 +72,27 @@ data class FunctionRowArrangement(
         return FunctionRowArrangement(
             entries = sanitized().entries.map { entry ->
                 if (entry.key == key) entry.copy(visible = visible) else entry
+            },
+        )
+    }
+
+    /**
+     * Whether every key of [pack] is currently visible, i.e. the pack
+     * has been added to the function row.
+     */
+    fun isPackVisible(pack: MacroPresetPack): Boolean {
+        val entriesById = sanitized().entries.associateBy { it.id }
+        return FunctionKey.keysOf(pack).all { entriesById[it.id]?.visible == true }
+    }
+
+    /**
+     * Shows or hides every key of [pack] at once (one-tap pack add or
+     * remove), keeping each key's configured position.
+     */
+    fun withPackVisibility(pack: MacroPresetPack, visible: Boolean): FunctionRowArrangement {
+        return FunctionRowArrangement(
+            entries = sanitized().entries.map { entry ->
+                if (entry.key?.pack == pack) entry.copy(visible = visible) else entry
             },
         )
     }
@@ -96,7 +118,9 @@ data class FunctionRowArrangement(
 
     companion object {
         val Default = FunctionRowArrangement(
-            entries = FunctionKey.entries.map { Entry(id = it.id, visible = true) },
+            entries = FunctionKey.entries.map {
+                Entry(id = it.id, visible = it.isVisibleByDefault)
+            },
         )
     }
 

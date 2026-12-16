@@ -58,6 +58,7 @@ import io.github.sudiptokumar.functionkeyboard.app.settings.clipboard.ClipboardS
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.DictionaryScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.UserDictionaryScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.UserDictionaryType
+import io.github.sudiptokumar.functionkeyboard.app.settings.functionrow.CustomMacrosScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.functionrow.FunctionRowScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.gestures.GesturesScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.keyboard.FnKeyScreen
@@ -135,7 +136,11 @@ object Routes {
 
         @Serializable
         @Deeplink("settings/function-row")
-        object FunctionRow
+        object FunctionRow {
+            @Serializable
+            @Deeplink("settings/function-row/custom-macros")
+            object CustomMacros
+        }
 
         @Serializable
         @Deeplink("settings/typing")
@@ -283,6 +288,7 @@ object Routes {
             composableWithDeepLink(Settings.Smartbar::class) { SmartbarScreen() }
 
             composableWithDeepLink(Settings.FunctionRow::class) { FunctionRowScreen() }
+            composableWithDeepLink(Settings.FunctionRow.CustomMacros::class) { CustomMacrosScreen() }
 
             composableWithDeepLink(Settings.Typing::class) { TypingScreen() }
 

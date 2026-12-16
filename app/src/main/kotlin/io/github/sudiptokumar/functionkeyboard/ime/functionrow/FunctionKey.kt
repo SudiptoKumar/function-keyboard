@@ -194,12 +194,30 @@ class StickyModifierTracker {
 }
 
 /**
+ * One-tap macro preset packs. Keys belonging to a pack are hidden by
+ * default and only appear in the function row once the user adds the
+ * pack (or enables a single key) in the function row settings.
+ */
+enum class MacroPresetPack(
+    val title: String,
+    val summary: String,
+) {
+    GIT("Git", "git status, git add ., git commit, git push"),
+    TERMINAL("Terminal", "clear, ls -la, cd .., Ctrl+C"),
+    MARKDOWN("Markdown", "Bold, heading and task list markers"),
+    CODING("Coding glyphs", "Pipe, braces, brackets and operators"),
+}
+
+/**
  * A key shown in the function row.
  *
  * Modifier keys have a non-null [modifier] and a null [keyCode], as tapping
  * them only changes the sticky modifier state instead of sending a key
- * event. All other keys send a real [KeyEvent] with [keyCode] and the
- * meta state of the currently active sticky modifiers.
+ * event. Macro preset keys have a non-null [insertText] and insert that
+ * text verbatim, except combo keys such as Ctrl+C which send a real
+ * [KeyEvent] with [keyCode] plus [forcedMetaState]. All other keys send a
+ * real [KeyEvent] with [keyCode] and the meta state of the currently
+ * active sticky modifiers.
  *
  * The declaration order is the default function row order.
  */
@@ -210,6 +228,9 @@ enum class FunctionKey(
     val keyCode: Int? = null,
     val modifier: ModifierKey? = null,
     val isRepeatable: Boolean = false,
+    val insertText: String? = null,
+    val forcedMetaState: Int = 0,
+    val pack: MacroPresetPack? = null,
 ) {
     ESC("esc", "Esc", "Escape", KeyEvent.KEYCODE_ESCAPE),
     TAB("tab", "Tab", "Tab", KeyEvent.KEYCODE_TAB),
@@ -238,11 +259,87 @@ enum class FunctionKey(
     F9("f9", "F9", "F9", KeyEvent.KEYCODE_F9),
     F10("f10", "F10", "F10", KeyEvent.KEYCODE_F10),
     F11("f11", "F11", "F11", KeyEvent.KEYCODE_F11),
-    F12("f12", "F12", "F12", KeyEvent.KEYCODE_F12);
+    F12("f12", "F12", "F12", KeyEvent.KEYCODE_F12),
+
+    // Macro preset packs: hidden by default, added one-tap in settings.
+    MACRO_GIT_STATUS(
+        "macro_git_status", "git status", "Insert: git status",
+        insertText = "git status", pack = MacroPresetPack.GIT,
+    ),
+    MACRO_GIT_ADD(
+        "macro_git_add", "git add .", "Insert: git add .",
+        insertText = "git add .", pack = MacroPresetPack.GIT,
+    ),
+    MACRO_GIT_COMMIT(
+        "macro_git_commit", "git commit", "Insert: git commit -m \"\"",
+        insertText = "git commit -m \"\"", pack = MacroPresetPack.GIT,
+    ),
+    MACRO_GIT_PUSH(
+        "macro_git_push", "git push", "Insert: git push",
+        insertText = "git push", pack = MacroPresetPack.GIT,
+    ),
+    MACRO_TERM_CLEAR(
+        "macro_term_clear", "clear", "Insert: clear",
+        insertText = "clear", pack = MacroPresetPack.TERMINAL,
+    ),
+    MACRO_TERM_LS(
+        "macro_term_ls", "ls -la", "Insert: ls -la",
+        insertText = "ls -la", pack = MacroPresetPack.TERMINAL,
+    ),
+    MACRO_TERM_CD_UP(
+        "macro_term_cd_up", "cd ..", "Insert: cd ..",
+        insertText = "cd ..", pack = MacroPresetPack.TERMINAL,
+    ),
+    MACRO_TERM_CTRL_C(
+        "macro_term_ctrl_c", "Ctrl+C", "Send Ctrl+C",
+        keyCode = KeyEvent.KEYCODE_C,
+        forcedMetaState = KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON,
+        pack = MacroPresetPack.TERMINAL,
+    ),
+    MACRO_MD_BOLD(
+        "macro_md_bold", "**", "Insert: **",
+        insertText = "**", pack = MacroPresetPack.MARKDOWN,
+    ),
+    MACRO_MD_HEADING(
+        "macro_md_heading", "##", "Insert: ## ",
+        insertText = "## ", pack = MacroPresetPack.MARKDOWN,
+    ),
+    MACRO_MD_TASK(
+        "macro_md_task", "- [ ]", "Insert: - [ ] ",
+        insertText = "- [ ] ", pack = MacroPresetPack.MARKDOWN,
+    ),
+    MACRO_CODE_PIPE(
+        "macro_code_pipe", "|", "Insert: |",
+        insertText = "|", pack = MacroPresetPack.CODING,
+    ),
+    MACRO_CODE_BRACES(
+        "macro_code_braces", "{}", "Insert: {}",
+        insertText = "{}", pack = MacroPresetPack.CODING,
+    ),
+    MACRO_CODE_BRACKETS(
+        "macro_code_brackets", "[]", "Insert: []",
+        insertText = "[]", pack = MacroPresetPack.CODING,
+    ),
+    MACRO_CODE_ARROW(
+        "macro_code_arrow", "=>", "Insert: =>",
+        insertText = "=>", pack = MacroPresetPack.CODING,
+    ),
+    MACRO_CODE_NOT_EQUAL(
+        "macro_code_not_equal", "!=", "Insert: !=",
+        insertText = "!=", pack = MacroPresetPack.CODING,
+    );
+
+    /** Macro preset keys are opt-in and hidden until added. */
+    val isVisibleByDefault: Boolean
+        get() = pack == null
 
     companion object {
         fun fromId(id: String): FunctionKey? {
             return entries.firstOrNull { it.id == id }
+        }
+
+        fun keysOf(pack: MacroPresetPack): List<FunctionKey> {
+            return entries.filter { it.pack == pack }
         }
     }
 }
@@ -289,7 +386,7 @@ object FunctionKeyEvents {
         val keyCode = key.keyCode ?: return null
         return FunctionKeyEventSpec(
             keyCode = keyCode,
-            metaState = modifiers.metaState(),
+            metaState = modifiers.metaState() or key.forcedMetaState,
         )
     }
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
@@ -49,6 +50,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard.SpaceBarMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeIcons
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeLayerIds
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideDictionary
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LongPress
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.rememberPointerTracker
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.trackPointerInput
@@ -68,6 +70,7 @@ import io.github.sudiptokumar.functionkeyboard.lib.compose.toMm
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.SnyggQueryAttributes
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.SnyggSelector
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggBox
+import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.rememberSnyggThemeQuery
 import org.k3lp.lib.text.K3String
 import org.k3lp.lib.text.K3StringOrDescriptor
 import org.k3lp.lib.text.asK3String
@@ -124,6 +127,17 @@ fun ImeKeyboardBox(
         }
     }
 
+    val glideEnabled by prefs.glide.enabled.collectAsState()
+    val glideShowTrail by prefs.glide.showTrail.collectAsState()
+    val glideTrailColor = rememberSnyggThemeQuery(FlorisImeUi.GlideTrail.elementName)
+        .foreground(default = Color.Green)
+    val context = LocalContext.current
+    LaunchedEffect(glideEnabled) {
+        if (glideEnabled) {
+            GlideDictionary.preload(context)
+        }
+    }
+
     val devtoolsEnabled by prefs.devtools.enabled.collectAsState()
     val debugShowTouchBoundaries by prefs.devtools.showKeyTouchBoundaries.collectAsState()
 
@@ -156,6 +170,7 @@ fun ImeKeyboardBox(
         val trackedOutputPointer by pointerTracker.trackedOutputPointer.collectAsState()
         val trackedPeekPointer by pointerTracker.trackedPeekPointer.collectAsState()
         val trackedMultiTapSeq by pointerTracker.trackedMultiTapSeq.collectAsState()
+        val glideTrail by pointerTracker.glideTrail.collectAsState()
 
         val keyboardRowHeightDp = FlorisImeSizing.keyboardRowBaseHeight
         val peekLineWidthPx = with(density) { 8.dp.toPx() }
@@ -175,6 +190,19 @@ fun ImeKeyboardBox(
                 .trackPointerInput(pointerTracker, model)
                 .drawWithContent {
                     drawContent()
+                    if (glideEnabled && glideShowTrail && glideTrail.size > 1) {
+                        val trailPath = Path().apply {
+                            moveTo(glideTrail.first().x, glideTrail.first().y)
+                            for (point in glideTrail.drop(1)) {
+                                lineTo(point.x, point.y)
+                            }
+                        }
+                        drawPath(
+                            path = trailPath,
+                            color = glideTrailColor,
+                            style = Stroke(width = peekLineWidthPx, cap = StrokeCap.Round),
+                        )
+                    }
                     trackedPeekPointer?.let { trackedPeekPointer ->
                         val peekLine = trackedPeekPointer.peekLine
                         if (peekLine != null) {

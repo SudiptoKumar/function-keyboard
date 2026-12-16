@@ -42,11 +42,11 @@ fun GesturesScreen() = FlorisScreen {
         FlorisInfoCard(
             modifier = Modifier.padding(8.dp),
             text = """
-                Glide typing is not included in this version yet. The swipe gestures below still work, and word suggestions and auto-correction are available in Typing settings.
+                Glide typing (beta) works on English letter layouts in normal text fields. It never runs in password, email or web address fields, and nothing you glide is stored or learned.
             """.trimIndent()
         )
 
-        /*PreferenceGroup(title = stringRes(R.string.pref__glide__title)) {
+        PreferenceGroup(title = stringRes(R.string.pref__glide__title)) {
             SwitchPreference(
                 prefs.glide.enabled,
                 title = stringRes(R.string.pref__glide__enabled__label),
@@ -58,37 +58,7 @@ fun GesturesScreen() = FlorisScreen {
                 summary = stringRes(R.string.pref__glide__show_trail__summary),
                 enabledIf = { prefs.glide.enabled isEqualTo true },
             )
-            DialogSliderPreference(
-                prefs.glide.trailDuration,
-                title = stringRes(R.string.pref__glide_trail_fade_duration),
-                valueLabel = { stringRes(R.string.unit__milliseconds__symbol, "v" to it) },
-                min = 0,
-                max = 500,
-                stepIncrement = 10,
-                enabledIf = { prefs.glide.enabled isEqualTo true && prefs.glide.showTrail isEqualTo true },
-            )
-            SwitchPreference(
-                prefs.glide.showPreview,
-                title = stringRes(R.string.pref__glide__show_preview),
-                summary = "Word suggestions must be enabled for this to take effect!",
-                enabledIf = { prefs.glide.enabled isEqualTo true },
-            )
-            DialogSliderPreference(
-                prefs.glide.previewRefreshDelay,
-                title = stringRes(R.string.pref__glide_preview_refresh_delay),
-                valueLabel = { stringRes(R.string.unit__milliseconds__symbol, "v" to it) },
-                min = 50,
-                max = 500,
-                stepIncrement = 25,
-                enabledIf = { prefs.glide.enabled isEqualTo true && prefs.glide.showPreview isEqualTo true },
-            )
-            SwitchPreference(
-                prefs.glide.immediateBackspaceDeletesWord,
-                title = stringRes(R.string.pref__glide__immediate_backspace_deletes_word__label),
-                summary = stringRes(R.string.pref__glide__immediate_backspace_deletes_word__summary),
-                enabledIf = { prefs.glide.enabled isEqualTo true },
-            )
-        }*/
+        }
 
         PreferenceGroup(title = stringRes(R.string.pref__gestures__general_title)) {
             ListPreference(

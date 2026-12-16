@@ -17,63 +17,53 @@
 package io.github.sudiptokumar.functionkeyboard.ime.media.emoji
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.getSelectedText
-import androidx.compose.ui.text.input.getTextAfterSelection
-import androidx.compose.ui.text.input.getTextBeforeSelection
 import androidx.compose.ui.unit.dp
+import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
-import io.github.sudiptokumar.functionkeyboard.ime.editor.FlorisEditorInfo
-import io.github.sudiptokumar.functionkeyboard.ime.io.LocalStorageController
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard.FlorisImeSizing
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
-import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeController
-import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeEditor
-import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.ImeKeyButton
-import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.ImeKeyboardBox
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.rememberInImeSearchState
 import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
-import kotlinx.coroutines.launch
-import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggButton
+import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggColumn
-import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggText
+import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggIcon
+import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggIconButton
 import org.k3lp.lib.text.asK3String
-import org.k3lp.runtime.K3SurroundingText
-import org.k3lp.runtime.K3TextRange
-import java.lang.ref.WeakReference
 
-// TODO: this is a proff-of-concept / feasibility check for in-ime-ui text fields
-//  a proper nice UX for this layout and official release with follow in a separate PR
-//  See upstream issue #45.
+/**
+ * Emoji search: type a name or keyword on the keyboard below, tap a
+ * result to insert it. The query is typed into a private in-IME field
+ * (see rememberInImeSearchState), never into the real editor.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EmojiSearchLayout(
+    onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val imeController = LocalImeController.current
-    val storageController = LocalStorageController.current
-    val imeState by imeController.activeState.collectAsState()
-
     val prefs by FlorisPreferenceStore
     val preferredSkinTone = prefs.emoji.preferredSkinTone.get()
 
@@ -85,117 +75,61 @@ fun EmojiSearchLayout(
         emojiData.bySkinTone[preferredSkinTone] ?: emptyList()
     }
 
-    val scope = rememberCoroutineScope()
-    val editor = remember {
-        object : ImeEditor(WeakReference(null), FlorisEditorInfo.Unspecified) {
-            var value by mutableStateOf(TextFieldValue())
-
-            override fun replaceSelection(text: String, newComposition: K3TextRange?) {
-                replaceText(
-                    range = K3TextRange(value.selection.min, value.selection.max).asRange(),
-                    text = text,
-                    newSelection = K3TextRange(value.selection.min + text.length),
-                    newComposition = newComposition,
-                )
-            }
-
-            override fun replaceText(range: IntRange, text: String, newSelection: K3TextRange, newComposition: K3TextRange?) {
-                value = value.copy(
-                    text = value.text.replaceRange(range, text),
-                    selection = newSelection.let { TextRange(it.start, it.end) },
-                    composition = newComposition?.let { TextRange(it.start, it.end) },
-                )
-            }
-
-            override fun setComposition(newComposition: K3TextRange?) {
-                value = value.copy(
-                    composition = newComposition?.let { TextRange(it.start, it.end) },
-                )
-            }
-        }
-    }
-    val inputMethod = remember {
-        ImeController(storageController, imeController.clipboardManager, ImeState(editor = editor), imeController.touchModelCache)
-    }
-
-    LaunchedEffect(imeState.model) {
-        inputMethod.updateState {
-            switchModel(imeState.model)
-        }
-    }
-
-    val searchQuery = editor.value
+    val search = rememberInImeSearchState()
     var searchResults by remember { mutableStateOf(emptyList<Emoji>()) }
-    LaunchedEffect(emojiData, searchQuery) {
-        searchResults = emojis.searchByInput(searchQuery.text, 10)
+    LaunchedEffect(emojiData, search.query) {
+        searchResults = if (search.query.isBlank()) {
+            emptyList()
+        } else {
+            emojis.searchByInput(search.query, 24)
+        }
     }
 
     SnyggColumn(
         elementName = FlorisImeUi.Media.elementName,
-        modifier = modifier
-            .fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        BasicTextField(
-            modifier = Modifier
-                .fillMaxWidth(),
-            value = editor.value,
-            minLines = 3,
-            maxLines = 3,
-            onValueChange = { newValue ->
-                scope.launch {
-                    inputMethod.updateState {
-                        editor.value = newValue
-                        resetContent(
-                            newSelection = newValue.selection.toK3TextRange(),
-                            newSurrounding = newValue.getSurroundingText(50, 10),
-                        )
-                    }
-                }
-            },
-            keyboardOptions = KeyboardOptions(
-                showKeyboardOnFocus = null,
-            ),
-            textStyle = TextStyle(color = Color.Black),
-        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
+                .height(FlorisImeSizing.smartbarHeight),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SnyggButton(
-                onClick = {
-                    imeController.updateStateBlocking {
-                        emitDescriptor(ImeActions.ShowTextPanel)
-                    }
-                }
+            SnyggIconButton(
+                elementName = FlorisImeUi.MediaBottomRowButton.elementName,
+                onClick = onClose,
             ) {
-                SnyggText(text = "BACK")
+                SnyggIcon(imageVector = Icons.AutoMirrored.Filled.ArrowBack)
             }
+            search.Field(
+                placeholder = stringRes(R.string.emoji__search_hint),
+                modifier = Modifier.weight(1f),
+            )
+            ImeKeyButton(
+                elementName = FlorisImeUi.MediaBottomRowButton.elementName,
+                output = ImeActions.Backspace,
+            )
+        }
+        FlowRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.Start,
+        ) {
             searchResults.forEach { emoji ->
                 EmojiText(
-                    modifier = Modifier.clickable {
-                        imeController.updateStateBlocking {
-                            emitText(emoji.value.asK3String())
+                    modifier = Modifier
+                        .clickable {
+                            imeController.updateStateBlocking {
+                                emitText(emoji.value.asK3String())
+                            }
                         }
-                    },
+                        .padding(6.dp),
                     text = emoji.value,
                     emojiCompatInstance = null,
                 )
             }
-            ImeKeyButton(
-                output = ImeActions.Backspace,
-            )
         }
-        CompositionLocalProvider(LocalImeController provides inputMethod) {
-            ImeKeyboardBox()
-        }
+        search.Keyboard()
     }
 }
-
-fun TextRange.toK3TextRange() = K3TextRange(start, end)
-
-fun TextFieldValue.getSurroundingText(charsBefore: Int, charsAfter: Int) = K3SurroundingText(
-    textBefore = getTextBeforeSelection(charsBefore).text,
-    textSelected = getSelectedText().text,
-    textAfter = getTextAfterSelection(charsAfter).text,
-)

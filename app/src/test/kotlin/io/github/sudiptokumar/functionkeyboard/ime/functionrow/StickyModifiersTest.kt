@@ -132,7 +132,7 @@ class StickyModifiersTest : FunSpec({
 
     context("function key event construction") {
         test("default order matches the specification") {
-            FunctionKey.entries.map { it.label } shouldBe listOf(
+            FunctionRowArrangement.Default.visibleKeys().map { it.label } shouldBe listOf(
                 "Esc", "Tab", "Ctrl", "Alt", "Shift", "Meta",
                 "←", "↑", "↓", "→", "Home", "End", "PgUp", "PgDn", "Ins", "Del",
                 "F1", "F2", "F3", "F4", "F5", "F6",

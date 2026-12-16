@@ -17,31 +17,19 @@
 package io.github.sudiptokumar.functionkeyboard.app.settings.theme
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Input
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Brightness2
 import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.ColorLens
 import androidx.compose.material.icons.filled.DarkMode
-import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.LightMode
-import androidx.compose.material.icons.filled.Shop
 import androidx.compose.material.icons.filled.WbTwilight
-import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.SegmentedListItem
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.style.TextOverflow
-import io.github.sudiptokumar.functionkeyboard.BuildConfig
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.app.LocalNavController
@@ -49,9 +37,7 @@ import io.github.sudiptokumar.functionkeyboard.app.Routes
 import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
 import io.github.sudiptokumar.functionkeyboard.app.enumDisplayEntriesOf
-import io.github.sudiptokumar.functionkeyboard.app.ext.ExtensionImportScreenType
 import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionComponentName
-import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionType
 import io.github.sudiptokumar.functionkeyboard.ime.theme.LocalThemeController
 import io.github.sudiptokumar.functionkeyboard.ime.theme.PreferredThemeMode
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
@@ -70,7 +56,6 @@ fun ThemeScreen() {
     val context = LocalContext.current
     val navController = LocalNavController.current
     val themeController = LocalThemeController.current
-    val uriHandler = LocalUriHandler.current
 
     val themeIndex by themeController.effectiveThemeIndex.collectAsState()
     val mode by prefs.theme.mode.collectAsState()
@@ -155,50 +140,6 @@ fun ThemeScreen() {
                 )
             }
 
-            SegmentedListColumn {
-                val count = 3
-                SegmentedListItem(
-                    onClick = { uriHandler.openUri(BuildConfig.REPO_URL) },
-                    shapes = ListItemDefaults.segmentedShapes(0, count),
-                    verticalAlignment = Alignment.CenterVertically,
-                    leadingContent = { Icon(Icons.Default.Shop, null) },
-                    content = { Text("Need inspiration?") },
-                    supportingContent = { Text("Visit the Function Keyboard repository on GitHub for themes, issues and updates.") },
-                )
-                SegmentedListItem(
-                    onClick = { navController.navigate(Routes.Ext.Import(ExtensionImportScreenType.EXT_THEME)) },
-                    shapes = ListItemDefaults.segmentedShapes(1, count),
-                    verticalAlignment = Alignment.CenterVertically,
-                    leadingContent = { Icon(Icons.AutoMirrored.Filled.Input, null) },
-                    content = { Text("Already have a theme downloaded?") },
-                    supportingContent = { Text("Click here to import it.") },
-                )
-                SegmentedListItem(
-                    onClick = { navController.navigate(Routes.Ext.Edit(null, ExtensionType.THEME)) },
-                    shapes = ListItemDefaults.segmentedShapes(2, count),
-                    verticalAlignment = Alignment.CenterVertically,
-                    leadingContent = { Icon(Icons.Filled.Add, null) },
-                    content = { Text("Feeling creative?") },
-                    supportingContent = { Text("Create your own theme with the advanced built-in theme editor.") },
-                )
-            }
-
-            SegmentedListColumn(title = "Installed themes") {
-                val extensions = themeIndex.extensions.values.toList()
-                for ((index, extension) in extensions.withIndex()) key(extension.manifest.meta.id) {
-                    SegmentedListItem(
-                        onClick = { navController.navigate(Routes.Ext.Detail(extension.manifest.meta.id)) },
-                        shapes = ListItemDefaults.segmentedShapes(index, extensions.size),
-                        verticalAlignment = Alignment.CenterVertically,
-                        leadingContent = { Icon(Icons.Default.Extension, null) },
-                        overlineContent = { Text(extension.manifest.meta.id) },
-                        content = { Text(extension.manifest.meta.title) },
-                        supportingContent = extension.manifest.meta.description?.let { description ->
-                            { Text(description, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                        },
-                    )
-                }
-            }
         }
     }
 }

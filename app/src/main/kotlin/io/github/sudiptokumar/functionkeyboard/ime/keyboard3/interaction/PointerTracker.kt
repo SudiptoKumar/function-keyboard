@@ -40,7 +40,12 @@ import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideDictionary
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeLayerIds
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideTyping
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideWordMatcher
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
+import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.EnglishDictionary
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKey
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKeyboard
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.SwipeAction
@@ -123,6 +128,11 @@ class PointerTracker(
     private val prefs by FlorisPreferenceStore
     private val mutationGuard = Mutex()
 
+    private companion object {
+        /** Minimum spacing between recorded glide path points, in pixels. */
+        const val GLIDE_MIN_POINT_DISTANCE_PX = 4f
+    }
+
     val trackedPeekPointer: StateFlow<TrackedPointer.Peek?>
         field = MutableStateFlow(null)
 
@@ -133,6 +143,22 @@ class PointerTracker(
         field = MutableStateFlow(null)
 
     private var lastUpKeyState: LastUpKey? = null
+
+    /**
+     * Glide typing state for the current output pointer. A glide starts as
+     * a pending candidate on a letter key down and only activates once the
+     * finger has travelled past the activation threshold, so taps, long
+     * presses and popups behave exactly as before until then.
+     */
+    val glideTrail: StateFlow<List<Offset>>
+        field = MutableStateFlow(emptyList())
+
+    private var glidePointerId: PointerId? = null
+    private var glidePath = mutableListOf<Offset>()
+    private var glideActive = false
+    private var glideLayerId: K3LayerId? = null
+    private var glideShiftState = InputShiftState.UNSHIFTED
+    private var glideActivationDistancePx = 0f
 
     suspend fun mutateLocked(action: suspend PointerTracker.() -> Unit) {
         mutationGuard.withLock { action() }
@@ -190,6 +216,22 @@ class PointerTracker(
             )
             interactionController.performFeedback(InteractionKind.KeyPress)
         } else {
+            // Glide typing candidate: only from a plain a-z letter key, only
+            // in eligible (non-password etc.) text fields. Activation needs
+            // real travel (see handleMove), so this changes nothing yet.
+            clearGlide()
+            if (prefs.glide.enabled.get() &&
+                downKey.multiTapKeys.isEmpty() &&
+                GlideTyping.letterOf(downKey.attrs.output) != null &&
+                GlideTyping.isEligibleEditor(imeController.snapshotState().editor.info)
+            ) {
+                glidePointerId = down.id
+                glidePath = mutableListOf(down.position)
+                glideLayerId = downLayerId
+                glideShiftState = imeController.snapshotState().flags.inputShiftState
+                // ~0.9 key widths of travel before a slide counts as a glide.
+                glideActivationDistancePx = downKey.bounds.width * size.width * 0.9f
+            }
             // Configurable long-press gestures (v = paste, space bar = chosen
             // action). When one applies it takes precedence over the extended
             // long-press popup characters of this key; see KeyLongPressGestures.
@@ -306,8 +348,33 @@ class PointerTracker(
             }
         }
         trackedOutputPointer.value?.takeIf { it.id == move.id }?.let { trackedPointer ->
+            if (glidePointerId == move.id) {
+                if (glidePath.isEmpty() ||
+                    (move.position - glidePath.last()).getDistance() >= GLIDE_MIN_POINT_DISTANCE_PX
+                ) {
+                    glidePath.add(move.position)
+                }
+                if (!glideActive) {
+                    val travel = (move.position - trackedPointer.down.position).getDistance()
+                    // A long-press popup/gesture that already fired wins:
+                    // sliding inside the popup must never become a glide.
+                    val longPressAlreadyFired = trackedPointer.longPress.shouldShowExtendedPopup() ||
+                        trackedPointer.longPressGestureFired
+                    if (travel >= glideActivationDistancePx && !longPressAlreadyFired) {
+                        glideActive = true
+                        trackedPointer.longPress.extendedJob?.cancel()
+                        trackedPointer.longPressGestureJob?.cancel()
+                        trackedPointer.repeatJob?.cancel()
+                        // Hide the key popup: this touch is a glide now.
+                        trackedOutputPointer.value = trackedPointer.copy(longPress = LongPress.None)
+                    }
+                }
+                if (glideActive) {
+                    glideTrail.value = glidePath.toList()
+                }
+            }
             val longPress = trackedPointer.longPress
-            if (longPress.shouldShowExtendedPopup()) {
+            if (!glideActive && longPress.shouldShowExtendedPopup()) {
                 val position = move.position.normalized(size).let { position ->
                     Offset(
                         x = (position.x)
@@ -348,6 +415,23 @@ class PointerTracker(
             trackedPointer.longPress.extendedJob?.cancel()
             trackedPointer.longPressGestureJob?.cancel()
             trackedPointer.repeatJob?.cancel()
+            if (glideActive && glidePointerId == up.id) {
+                // Glide release: commit the matched word instead of the
+                // down key. No match (or dictionary still loading) inserts
+                // nothing rather than a wrong letter or gibberish.
+                glidePath.add(up.position)
+                val words = matchGlide(size)
+                val shiftState = glideShiftState
+                clearGlide()
+                trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
+                trackedOutputPointer.value = null
+                lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
+                if (words.isNotEmpty()) {
+                    GlideTyping.commitGlideWord(imeController, words, shiftState)
+                }
+                return@let
+            }
+            clearGlide()
             imeController.updateState {
                 val output = when {
                     // The long-press gesture already fired (paste / space bar
@@ -416,7 +500,39 @@ class PointerTracker(
         }
     }
 
+    private fun clearGlide() {
+        glidePointerId = null
+        glidePath = mutableListOf()
+        glideActive = false
+        glideLayerId = null
+        if (glideTrail.value.isNotEmpty()) {
+            glideTrail.value = emptyList()
+        }
+    }
+
+    /** Matches the finished glide path against the dictionary. */
+    private fun matchGlide(size: IntSize): List<GlideWordMatcher.ScoredWord> {
+        val matcher = GlideDictionary.matcherOrNull() ?: return emptyList()
+        val layerId = glideLayerId ?: return emptyList()
+        val layer = touchKeyboard.layers[layerId]
+            ?: touchKeyboard.layers[ImeLayerIds.Base]
+            ?: return emptyList()
+        val keyWidthNorm = GlideTyping.keyWidthNorm(layer) ?: return emptyList()
+        val keys = GlideTyping.letterKeys(layer, size)
+        if (keys.isEmpty()) return emptyList()
+        val points = glidePath.map { GlideTyping.pointInKeyUnits(it, size, keyWidthNorm) }
+        val results = matcher.match(points, keys, maxResults = 8)
+        // Same possibly-offensive filtering as word suggestions.
+        val filtered = if (prefs.suggestion.blockPossiblyOffensive.get()) {
+            results.filter { it.word !in EnglishDictionary.POSSIBLY_OFFENSIVE_WORDS }
+        } else {
+            results
+        }
+        return filtered.take(5)
+    }
+
     private suspend fun cancelOutput() {
+        clearGlide()
         cancelMultiTap()
         val trackedPointer = trackedOutputPointer.getAndUpdate { null } ?: return
         trackedPointer.longPress.extendedJob?.cancel()

@@ -21,16 +21,45 @@ import io.kotest.matchers.shouldBe
 
 class FunctionRowArrangementTest : FunSpec({
     context("default arrangement") {
-        test("contains every key exactly once, all visible, in default order") {
+        test("contains every key exactly once in default order") {
             val arrangement = FunctionRowArrangement.Default
             arrangement.entries.map { it.id } shouldBe FunctionKey.entries.map { it.id }
-            arrangement.entries.all { it.visible } shouldBe true
-            arrangement.visibleKeys() shouldBe FunctionKey.entries
+            // Regular keys are visible, macro preset keys are opt-in.
+            arrangement.visibleKeys() shouldBe
+                FunctionKey.entries.filter { it.isVisibleByDefault }
+            arrangement.entries
+                .filter { it.key?.pack != null }
+                .all { !it.visible } shouldBe true
+        }
+    }
+
+    context("macro preset packs") {
+        test("adding a pack shows exactly its keys, removing hides them") {
+            val added = FunctionRowArrangement.Default
+                .withPackVisibility(MacroPresetPack.GIT, visible = true)
+            added.isPackVisible(MacroPresetPack.GIT) shouldBe true
+            added.isPackVisible(MacroPresetPack.TERMINAL) shouldBe false
+            added.visibleKeys().containsAll(FunctionKey.keysOf(MacroPresetPack.GIT)) shouldBe true
+            val removed = added.withPackVisibility(MacroPresetPack.GIT, visible = false)
+            removed shouldBe FunctionRowArrangement.Default
+        }
+
+        test("macro keys insert text, Ctrl+C is a combo key event") {
+            FunctionKey.MACRO_GIT_STATUS.insertText shouldBe "git status"
+            FunctionKey.MACRO_GIT_COMMIT.insertText shouldBe "git commit -m \"\""
+            FunctionKey.MACRO_TERM_CTRL_C.insertText shouldBe null
+            val spec = FunctionKeyEvents.specFor(
+                FunctionKey.MACRO_TERM_CTRL_C,
+                ModifierStates.None,
+            )
+            spec?.keyCode shouldBe android.view.KeyEvent.KEYCODE_C
+            (spec!!.metaState and android.view.KeyEvent.META_CTRL_ON) shouldBe
+                android.view.KeyEvent.META_CTRL_ON
         }
     }
 
     context("sanitized") {
-        test("drops unknown ids and duplicates, appends missing keys as visible") {
+        test("drops unknown ids and duplicates, appends missing keys with default visibility") {
             val arrangement = FunctionRowArrangement(
                 entries = listOf(
                     FunctionRowArrangement.Entry(id = "f5", visible = false),
@@ -60,7 +89,8 @@ class FunctionRowArrangementTest : FunSpec({
             val hidden = FunctionRowArrangement.Default
                 .withVisibility(FunctionKey.F12, visible = false)
             hidden.visibleKeys().contains(FunctionKey.F12) shouldBe false
-            hidden.entries.last().id shouldBe "f12"
+            hidden.entries.indexOfFirst { it.id == "f12" } shouldBe
+                FunctionRowArrangement.Default.entries.indexOfFirst { it.id == "f12" }
             val shown = hidden.withVisibility(FunctionKey.F12, visible = true)
             shown shouldBe FunctionRowArrangement.Default
         }

@@ -77,10 +77,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Width of every function row key. All keys share the same width and the
- * row height, so the row stays symmetrical regardless of the label.
+ * Width of a function row key. Regular keys share the same width and the
+ * row height, so the row stays symmetrical; macro keys with a longer
+ * label (e.g. "git status") grow just enough to fit their text.
  */
-private val FunctionKeyWidth = 52.dp
+private fun functionKeyWidth(label: String) =
+    maxOf(52, label.length * 8 + 20).dp
 
 /**
  * The scrollable function row shown above the smartbar.
@@ -96,6 +98,7 @@ fun FunctionRow() {
     val imeController = LocalImeController.current
     val enabled by prefs.functionRow.enabled.collectAsState()
     val arrangement by prefs.functionRow.arrangement.collectAsState()
+    val customMacros by prefs.functionRow.customMacros.collectAsState()
     val modifierStates by imeController.activeModifierStates.collectAsState()
 
     LaunchedEffect(enabled) {
@@ -119,9 +122,35 @@ fun FunctionRow() {
         ) {
             for (key in arrangement.visibleKeys()) {
                 FunctionRowKey(
-                    key = key,
+                    identity = key.id,
+                    label = key.label,
+                    description = key.description,
+                    isRepeatable = key.isRepeatable,
                     modifierState = key.modifier?.let { modifierStates.stateOf(it) }
                         ?: ModifierState.OFF,
+                    arrowKey = key,
+                    onDispatch = { imeController.onFunctionKeyTap(key) },
+                    onModifierTap = key.modifier?.let { modifier ->
+                        { doubleTapTimeoutMs: Long ->
+                            imeController.onModifierKeyTap(modifier, doubleTapTimeoutMs)
+                        }
+                    },
+                )
+            }
+            // Enabled custom macros follow the arranged keys (presets
+            // included) in creation order.
+            for (macro in customMacros.enabledMacros()) {
+                FunctionRowKey(
+                    // Content in the identity so editing a macro rebinds
+                    // its tap handler instead of dispatching the old macro.
+                    identity = "custom_macro_${macro.id}_${macro.hashCode()}",
+                    label = macro.label,
+                    description = macro.summaryText(),
+                    isRepeatable = false,
+                    modifierState = ModifierState.OFF,
+                    arrowKey = null,
+                    onDispatch = { imeController.onCustomMacroTap(macro) },
+                    onModifierTap = null,
                 )
             }
         }
@@ -130,10 +159,15 @@ fun FunctionRow() {
 
 @Composable
 private fun FunctionRowKey(
-    key: FunctionKey,
+    identity: String,
+    label: String,
+    description: String,
+    isRepeatable: Boolean,
     modifierState: ModifierState,
+    arrowKey: FunctionKey?,
+    onDispatch: () -> Unit,
+    onModifierTap: ((doubleTapTimeoutMs: Long) -> Unit)?,
 ) {
-    val imeController = LocalImeController.current
     val interactionController = LocalInteractionController.current
     val scope = rememberCoroutineScope()
     val timingOptions by interactionController.activeTimingOptions.collectAsState()
@@ -151,14 +185,10 @@ private fun FunctionRowKey(
     )
 
     fun dispatch() {
-        val modifier = key.modifier
-        if (modifier != null) {
-            imeController.onModifierKeyTap(
-                modifier,
-                timingOptions.doubleTapTimeout.inWholeMilliseconds,
-            )
+        if (onModifierTap != null) {
+            onModifierTap(timingOptions.doubleTapTimeout.inWholeMilliseconds)
         } else {
-            imeController.onFunctionKeyTap(key)
+            onDispatch()
         }
     }
 
@@ -167,15 +197,15 @@ private fun FunctionRowKey(
         attributes = attributes,
         selector = selector,
         modifier = Modifier
-            .width(FunctionKeyWidth)
+            .width(functionKeyWidth(label))
             .fillMaxHeight()
             .semantics {
-                contentDescription = key.description
+                contentDescription = description
                 role = Role.Button
             },
         clickAndSemanticsModifier = Modifier
             .indication(interactionSource, ripple())
-            .pointerInput(key, timingOptions) {
+            .pointerInput(identity, timingOptions) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = true)
                     down.consume()
@@ -183,7 +213,7 @@ private fun FunctionRowKey(
                     interactionSource.tryEmit(press)
                     interactionController.performFeedback(InteractionKind.KeyPress)
                     var didRepeatTrigger = false
-                    val repeatJob = if (key.isRepeatable) {
+                    val repeatJob = if (isRepeatable) {
                         scope.launch {
                             delay(timingOptions.keyRepeatTimeout)
                             while (isActive) {
@@ -216,7 +246,7 @@ private fun FunctionRowKey(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            val arrowIcon = when (key) {
+            val arrowIcon = when (arrowKey) {
                 FunctionKey.ARROW_LEFT -> Icons.AutoMirrored.Default.KeyboardArrowLeft
                 FunctionKey.ARROW_RIGHT -> Icons.AutoMirrored.Default.KeyboardArrowRight
                 FunctionKey.ARROW_UP -> Icons.Default.KeyboardArrowUp
@@ -231,7 +261,7 @@ private fun FunctionRowKey(
             } else {
                 SnyggText(
                     elementName = FlorisImeUi.FunctionRowKeyText.elementName,
-                    text = key.label,
+                    text = label,
                 )
             }
             // One-shot modifiers show a dot, locked modifiers a bar, so the

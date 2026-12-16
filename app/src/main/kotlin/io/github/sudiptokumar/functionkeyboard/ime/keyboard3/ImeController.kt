@@ -36,14 +36,17 @@ import io.github.sudiptokumar.functionkeyboard.ime.core.SubtypeManager
 import io.github.sudiptokumar.functionkeyboard.ime.editor.FlorisEditorInfo
 import io.github.sudiptokumar.functionkeyboard.ime.editor.ImeOptions
 import io.github.sudiptokumar.functionkeyboard.ime.editor.InputAttributes
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.CustomMacro
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKey
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKeyEvents
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.MacroAction
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierKey
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierStates
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.StickyModifierTracker
 import io.github.sudiptokumar.functionkeyboard.ime.io.StorageController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.extension.loadFoundationKeyboard
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.hint.FlickKeyHintPlacement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.hint.LongPressKeyHintPlacement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.FnKeyArrangement
@@ -167,6 +170,12 @@ class ImeController(
     fun onFunctionKeyTap(key: FunctionKey) {
         updateStateBlocking {
             dispatchFunctionKey(key)
+        }
+    }
+
+    fun onCustomMacroTap(macro: CustomMacro) {
+        updateStateBlocking {
+            dispatchCustomMacro(macro)
         }
     }
 
@@ -377,6 +386,9 @@ class ImeController(
                         }
                     )
             )
+            // Clipboard history capture must follow the effective
+            // incognito state, including editor-requested no-learning.
+            clipboardManager.isIncognitoMode = state.flags.isIncognitoMode
             lastAutocorrect = null
             resetContent(initialSelection, initialSurrounding)
             expectedContentQueue.clear()
@@ -425,12 +437,65 @@ class ImeController(
          * sticky state (see [onModifierKeyTap]) and are ignored here.
          */
         fun dispatchFunctionKey(key: FunctionKey) {
+            val insertText = key.insertText
+            if (insertText != null) {
+                // Macro preset key: insert its text verbatim. Sticky
+                // modifiers do not apply to inserted text.
+                stickyModifiers.consumeOneShots()
+                syncModifierStates()
+                state.editor.finishComposingText()
+                emitText(insertText.asK3String())
+                return
+            }
             val spec = FunctionKeyEvents.specFor(key, stickyModifiers.states) ?: return
             stickyModifiers.consumeOneShots()
             syncModifierStates()
             state.editor.finishComposingText()
             state.editor.sendDownUpKeyEvent(spec.keyCode, spec.metaState)
             expectedContentQueue.clear()
+        }
+
+        /**
+         * Dispatches a custom macro: insert-text macros insert verbatim
+         * (same path as macro preset keys), step macros send each step as
+         * a key event with the step's own meta flags, in sequence. The
+         * step modifiers are authoritative, so armed sticky one-shots are
+         * consumed without being applied on top, exactly as for preset
+         * insert-text keys. Ctrl+X/C/V/A steps use the editor context
+         * menu actions in normal editors and are swallowed in password
+         * fields, mirroring [tryHandleStickyModifierChar].
+         */
+        fun dispatchCustomMacro(macro: CustomMacro) {
+            val plan = macro.dispatchPlan()
+            if (plan.isEmpty()) return
+            stickyModifiers.consumeOneShots()
+            syncModifierStates()
+            state.editor.finishComposingText()
+            for (action in plan) {
+                when (action) {
+                    is MacroAction.InsertText -> emitText(action.text.asK3String())
+                    is MacroAction.KeyEvent -> {
+                        val clipboardShortcut = action.clipboardShortcut
+                        when {
+                            clipboardShortcut == null -> state.editor.sendDownUpKeyEvent(
+                                action.spec.keyCode,
+                                action.spec.metaState,
+                            )
+                            // No clipboard side effects in password fields.
+                            state.editor.info.isPasswordEditor -> Unit
+                            state.editor.info.isRawInputEditor -> state.editor.sendDownUpKeyEvent(
+                                action.spec.keyCode,
+                                action.spec.metaState,
+                            )
+                            else -> state.editor.performContextMenuAction(
+                                clipboardShortcut.contextMenuActionId,
+                            )
+                        }
+                    }
+                }
+            }
+            expectedContentQueue.clear()
+            reevaluateInputShiftState()
         }
 
         /**
@@ -601,7 +666,7 @@ class ImeController(
             val typedWord = AutocorrectRules.wordBeforeCursor(state.content.surroundingText.textBefore)
                 ?: return false
             val correctedWord = nlpManager.autocorrect(typedWord) ?: return false
-            if (!replaceWordBeforeCursor(typedWord.length, correctedWord + separator)) return false
+            if (!replaceWordBeforeCursor(typedWord.length, AutocorrectRules.commitText(correctedWord, separator))) return false
             lastAutocorrect = LastAutocorrect(
                 originalWord = typedWord,
                 correctedWord = correctedWord,
@@ -757,6 +822,33 @@ class ImeController(
                 ImeActions.ToggleAutocorrect -> scope.launch {
                     prefs.correction.autoCorrection.set(!prefs.correction.autoCorrection.get())
                 }
+                ImeActions.TogglePersonalizedLearning -> {
+                    // Flip the effective incognito state immediately (the
+                    // smartbar/key icon read the state flag) and persist
+                    // the choice so it survives the next input field.
+                    // FORCE_ON/FORCE_OFF from Typing settings are switched
+                    // to the opposite forced state; DYNAMIC keeps following
+                    // the editor's no-learning flag plus the forced flag.
+                    val nowIncognito = !state.flags.isIncognitoMode
+                    state = state.copy(
+                        flags = state.flags.withIncognitoMode(nowIncognito),
+                    )
+                    clipboardManager.isIncognitoMode = nowIncognito
+                    scope.launch {
+                        when (prefs.suggestion.incognitoMode.get()) {
+                            IncognitoMode.DYNAMIC_ON_OFF ->
+                                prefs.suggestion.forceIncognitoModeFromDynamic.set(nowIncognito)
+                            IncognitoMode.FORCE_ON, IncognitoMode.FORCE_OFF ->
+                                prefs.suggestion.incognitoMode.set(
+                                    if (nowIncognito) {
+                                        IncognitoMode.FORCE_ON
+                                    } else {
+                                        IncognitoMode.FORCE_OFF
+                                    }
+                                )
+                        }
+                    }
+                }
                 else -> super.emitDescriptor(descriptor)
             }
             reevaluateInputShiftState()
@@ -779,6 +871,9 @@ class ImeController(
                 state.content.surroundingText.textBefore.endsWith(undo.correctedWord + undo.separator) &&
                 replaceWordBeforeCursor(undo.correctedWord.length + 1, undo.originalWord)
             ) {
+                // Undoing an autocorrect teaches the personal dictionary:
+                // this word is never auto-corrected again.
+                nlpManager.notifyAutocorrectUndone(undo.originalWord)
                 reevaluateInputShiftState()
                 requestSuggestions()
                 return
@@ -914,6 +1009,12 @@ class ImeController(
             val content = state.content
             val composition = content.composition
             val wordLength = when {
+                // Glide alternative: replace the word the glide committed
+                // plus its trailing space, but only while that exact text
+                // is still immediately before the cursor.
+                candidate is GlideSuggestionCandidate &&
+                    content.surroundingText.textBefore.endsWith("${candidate.committedWord} ") ->
+                    candidate.committedWord.length + 1
                 composition != null && composition.end == content.selection.min ->
                     content.compositionText?.length ?: 0
                 else -> AutocorrectRules.wordBeforeCursor(content.surroundingText.textBefore)?.length ?: 0

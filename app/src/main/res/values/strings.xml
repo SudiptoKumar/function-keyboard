@@ -466,6 +466,41 @@
     <string name="pref__function_row__keys_group__summary" comment="Preference group summary">Show or hide keys and change their order with the arrow buttons</string>
     <string name="function_row__move_up__content_description" comment="Content description for moving a function row key up in settings">Move key up</string>
     <string name="function_row__move_down__content_description" comment="Content description for moving a function row key down in settings">Move key down</string>
+    <string name="pref__function_row__macro_packs_group__label" comment="Preference group title">Macro preset packs</string>
+    <string name="pref__function_row__macro_packs_group__summary" comment="Preference group summary">Add a whole pack of insert-text keys to the function row with one tap. Individual keys can still be shown, hidden and reordered below.</string>
+    <string name="settings__custom_macros__title" comment="Title of Custom macros screen">Custom macros</string>
+    <string name="settings__custom_macros__spotlight_text" comment="Spotlight text of Custom macros screen">Create your own function row keys. A macro either inserts text or sends a sequence of key steps with modifiers. Enabled macros appear at the end of the function row.</string>
+    <string name="pref__function_row__custom_macros_group__label" comment="Preference group title">Custom macros</string>
+    <string name="pref__function_row__custom_macros__summary" comment="Preference summary">Create, enable and delete your own macro keys</string>
+    <string name="custom_macros__your_macros__label" comment="Preference group title">Your macros</string>
+    <string name="custom_macros__empty" comment="Shown when no custom macros exist yet">No custom macros yet. Create one below.</string>
+    <string name="custom_macros__create__label" comment="Preference group title">Create macro</string>
+    <string name="custom_macros__edit__label" comment="Preference group title when editing a macro">Edit macro</string>
+    <string name="custom_macros__label__label" comment="Text field label">Label</string>
+    <string name="custom_macros__label__hint" comment="Text field hint">Shown on the key, up to 24 characters</string>
+    <string name="custom_macros__insert_text__label" comment="Text field label">Text to insert</string>
+    <string name="custom_macros__insert_text__hint" comment="Text field hint">Inserted exactly as written. Leave empty to use key steps instead.</string>
+    <string name="custom_macros__steps__label" comment="Section label">Key steps</string>
+    <string name="custom_macros__steps__hint" comment="Section hint">Pick modifiers and a key, then add the step. Steps run in order.</string>
+    <string name="custom_macros__key__label" comment="Dropdown label">Key</string>
+    <string name="custom_macros__add_step" comment="Button label">Add step</string>
+    <string name="custom_macros__save" comment="Button label">Save macro</string>
+    <string name="custom_macros__cancel_edit" comment="Button label">Cancel editing</string>
+    <string name="custom_macros__edit" comment="Content description for editing a macro">Edit macro</string>
+    <string name="custom_macros__delete" comment="Content description for deleting a macro">Delete macro</string>
+    <string name="custom_macros__remove_step" comment="Content description for removing a macro step">Remove step</string>
+    <string name="custom_macros__error__label_empty" comment="Validation message">Give the macro a label.</string>
+    <string name="custom_macros__error__label_too_long" comment="Validation message">Label is too long (24 characters max).</string>
+    <string name="custom_macros__error__insert_text_too_long" comment="Validation message">Insert text is too long (500 characters max).</string>
+    <string name="custom_macros__error__no_action" comment="Validation message">Enter text to insert or add at least one key step.</string>
+    <string name="custom_macros__error__too_many_steps" comment="Validation message">A macro can have at most 8 steps.</string>
+    <string name="custom_macros__error__unknown_key" comment="Validation message">One step uses an unknown key. Remove it and add it again.</string>
+    <string name="custom_macros__error__too_many_macros" comment="Validation message">You already have 50 macros. Delete one first.</string>
+    <string name="custom_macros__error__both_actions" comment="Validation message">Use either insert text or key steps, not both. Clear one of them.</string>
+    <string name="clipboard__search_hint" comment="Placeholder of the clipboard history search field">Search clipboard</string>
+    <string name="clipboard__search__content_description" comment="Content description for the clipboard search button">Search clipboard history</string>
+    <string name="emoji__search_hint" comment="Placeholder of the emoji search field">Search emoji</string>
+    <string name="backup_and_restore__back_up__files_personal_dictionary" comment="Backup filter item">Personal dictionary</string>
 
     <!-- Typing strings -->
     <string name="settings__typing__title" comment="Title of Typing screen">Typing</string>
@@ -537,8 +572,8 @@
 
     <string name="settings__gestures__title" comment="Title of Gestures screen">Gestures and glide typing</string>
     <string name="pref__glide__title" comment="Preference group title">Glide typing</string>
-    <string name="pref__glide__enabled__label" comment="Preference title">Enable glide typing</string>
-    <string name="pref__glide__enabled__summary" comment="Preference summary">Type in a word by sliding your finger through its letters</string>
+    <string name="pref__glide__enabled__label" comment="Preference title">Enable glide typing (beta)</string>
+    <string name="pref__glide__enabled__summary" comment="Preference summary">Slide your finger through the letters of a word, then lift. English layouts only; the best match and alternatives appear in the suggestion strip</string>
     <string name="pref__glide__show_trail__label" comment="Preference title">Show glide trail</string>
     <string name="pref__glide__show_trail__summary" comment="Preference summary">Will disappear after each word</string>
     <string name="pref__glide_trail_fade_duration">Glide trail fade time</string>

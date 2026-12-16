@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.app.settings.advanced
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -100,6 +101,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedRadioList
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardFileStorage
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardItem
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
+import io.github.sudiptokumar.functionkeyboard.ime.dictionary.DictionaryManager
 import io.github.sudiptokumar.functionkeyboard.ime.extension.LocalExtensionController
 import io.github.sudiptokumar.functionkeyboard.ime.io.AndroidStorage
 import io.github.sudiptokumar.functionkeyboard.ime.io.FlorisRef
@@ -254,6 +256,21 @@ fun RestoreScreen(isSetup: Boolean) {
                 filter = state.filter,
                 isLegacyMode = state.metadata.versionCode <= BackupDefaults.OLD_EXT_VERSION_CODE_CUTOFF,
             )
+        }
+
+        if (state.filter.inclPersonalDictionary) {
+            // Merge into the personal dictionary (existing words are
+            // updated, new words inserted) if the archive contains one.
+            // Older backups without the file restore as before.
+            val dictRef = state.backupDirRef.subRef(BackupDefaults.PERSONAL_DICTIONARY_FILE_NAME)
+            if (storage.exists(dictRef)) {
+                val dictionaryManager = DictionaryManager.default()
+                dictionaryManager.loadUserDictionariesIfNecessary()
+                dictionaryManager.florisUserDictionaryDatabase()?.let { db ->
+                    val (_, dictPath) = storage.resolve(dictRef)
+                    db.importCombinedList(context, Uri.fromFile(dictPath.toFile()))
+                }
+            }
         }
 
         val clipboardManager = context.inferFlorisApplication().clipboardManager.value
