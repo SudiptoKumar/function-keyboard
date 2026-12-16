@@ -4,8 +4,8 @@ No INTERNET permission: the app cannot send your typing anywhere. No ads, no ana
 
 Features: many languages and layouts (including Bengali/Unijoy), themes with a built-in editor, Smartbar quick actions, clipboard history, emoji panel, glide typing, one-handed and floating modes.
 
-Coming soon: a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12) and custom macros.
+Includes a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12), custom macros, autocorrection, long-press numbers and Gboard-style symbols pages.
 
 Based on FlorisBoard (Apache-2.0), with full credit to The FlorisBoard Contributors.
 
-Contact: karn.sudipto@gmail.com - X @SudiptoKarn - github.com/SudiptoKumar/function-keyboard
+Contact: X @SudiptoKarn - github.com/SudiptoKumar/function-keyboard - sudiptokumar.vercel.app

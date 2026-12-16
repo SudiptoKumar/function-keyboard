@@ -121,13 +121,32 @@ jobs:
           else
             signing_note="**Debug-signed build** (release signing secrets are not configured yet). Install \`function-keyboard-v${version}-debug-signed.apk\`; it cannot be upgraded in place by a later signed release without uninstalling first."
           fi
-          notes="Function Keyboard ${version} - a free, offline keyboard for Android by Sudipto Kumar (Karn).
+          notes="## Function Keyboard ${version}
+
+          Esc, Tab, Ctrl, Alt and F1-F12 - a full function row for every text field. A free, offline Android keyboard by Sudipto Kumar (Karn).
 
           ${signing_note}
 
-          Android 8.0+ - No ads, no account, no analytics, no internet permission.
+          ### Highlights
+          - Function row: Esc, Tab, Ctrl, Alt, Shift, Meta, arrows, Home/End, PgUp/PgDn, Ins, Del, F1-F12 with sticky modifiers and real key events for Termux, SSH and code editors
+          - Custom macros plus Git, Terminal, Markdown and Coding preset packs
+          - Smart typing: suggestions, autocorrection, next-word prediction, personal dictionary learning, auto-capitalization, glide typing (beta)
+          - Gboard-style long-press numbers on the top row and complete symbols pages
+          - Spacebar slide moves the cursor; optional hold-spacebar language switch
+          - Voice typing through your system voice service
+          - Many languages with easy add (including Bangla Unijoy), clipboard history with pin and search, emoji search, themes, number row, one-handed and floating modes, incognito mode, backup/restore to file
+
+          ### Privacy
+          No INTERNET permission, no ads, no analytics, no account. Suggestions and learning stay on your device. Permissions: vibration and notifications only.
+
+          ### Install
+          1. Download the APK below.
+          2. Open it and allow install from your browser/files app if Android asks.
+          3. Open Function Keyboard, enable it, then switch to it as your keyboard.
+          Requires Android 8.0 or newer. Installing over an older Function Keyboard keeps your settings.
+
           Based on FlorisBoard (Apache-2.0); see README attribution.
-          Contact: karn.sudipto@gmail.com - https://x.com/SudiptoKarn"
+          Contact: GitHub issues - https://x.com/SudiptoKarn - https://sudiptokumar.vercel.app - https://buymeacoffee.com/sudiptokumar"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber
           else

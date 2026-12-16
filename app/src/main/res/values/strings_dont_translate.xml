@@ -7,8 +7,6 @@
     <string name="functionkeyboard__changelog_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/releases/tag/v{version}</string>
     <string name="functionkeyboard__commit_by_hash_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/commit/{hash}</string>
 
-    <string name="functionkeyboard__contact_email" translatable="false">karn.sudipto@gmail.com</string>
-    <string name="functionkeyboard__contact_email_url" translatable="false">mailto:karn.sudipto@gmail.com</string>
     <string name="functionkeyboard__x_url" translatable="false">https://x.com/SudiptoKarn</string>
     <string name="functionkeyboard__portfolio_url" translatable="false">https://sudiptokumar.vercel.app</string>
     <string name="functionkeyboard__coffee_url" translatable="false">https://buymeacoffee.com/sudiptokumar</string>

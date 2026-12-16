@@ -11,7 +11,7 @@ https://github.com/SudiptoKumar/function-keyboard/issues
   open an issue before large translation changes.
 - Code: keep changes small and focused. The function row and macros are
   planned features - open an issue to discuss before building them.
-- Contact: karn.sudipto@gmail.com, X @SudiptoKarn.
+- Contact: X @SudiptoKarn, https://sudiptokumar.vercel.app
 
 Function Keyboard is based on FlorisBoard (Apache-2.0); upstream copyright
 headers and attribution must stay in every file you touch.

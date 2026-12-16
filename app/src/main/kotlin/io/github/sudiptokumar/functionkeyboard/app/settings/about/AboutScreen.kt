@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Coffee
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Person
@@ -89,7 +88,7 @@ fun AboutScreen() {
                 )
             }
             SegmentedListColumn {
-                val count = 11
+                val count = 10
                 Preference(
                     onClick = {
                         try {
@@ -163,18 +162,10 @@ fun AboutScreen() {
                     title = "Report an issue",
                     summary = "github.com/SudiptoKumar/function-keyboard/issues",
                 )
-                val contactEmailUrl = stringRes(R.string.functionkeyboard__contact_email_url)
-                Preference(
-                    onClick = { uriHandler.openUri(contactEmailUrl) },
-                    shapes = ListItemDefaults.segmentedShapes(7, count),
-                    icon = Icons.Default.AlternateEmail,
-                    title = "Email",
-                    summary = stringRes(R.string.functionkeyboard__contact_email),
-                )
                 val xUrl = stringRes(R.string.functionkeyboard__x_url)
                 Preference(
                     onClick = { uriHandler.openUri(xUrl) },
-                    shapes = ListItemDefaults.segmentedShapes(8, count),
+                    shapes = ListItemDefaults.segmentedShapes(7, count),
                     icon = Icons.Default.Person,
                     title = "X (Twitter)",
                     summary = "@SudiptoKarn",
@@ -182,7 +173,7 @@ fun AboutScreen() {
                 val portfolioUrl = stringRes(R.string.functionkeyboard__portfolio_url)
                 Preference(
                     onClick = { uriHandler.openUri(portfolioUrl) },
-                    shapes = ListItemDefaults.segmentedShapes(9, count),
+                    shapes = ListItemDefaults.segmentedShapes(8, count),
                     icon = Icons.Default.Language,
                     title = "Portfolio",
                     summary = "sudiptokumar.vercel.app",
@@ -190,7 +181,7 @@ fun AboutScreen() {
                 val coffeeUrl = stringRes(R.string.functionkeyboard__coffee_url)
                 Preference(
                     onClick = { uriHandler.openUri(coffeeUrl) },
-                    shapes = ListItemDefaults.segmentedShapes(10, count),
+                    shapes = ListItemDefaults.segmentedShapes(9, count),
                     icon = Icons.Default.Coffee,
                     title = "Buy Me a Coffee",
                     summary = "buymeacoffee.com/sudiptokumar",
