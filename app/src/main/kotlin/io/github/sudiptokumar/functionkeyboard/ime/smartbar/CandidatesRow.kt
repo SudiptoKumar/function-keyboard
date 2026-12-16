@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.InteractionKind
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.ClipboardSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
@@ -255,6 +256,11 @@ private fun CandidateItem(
     onLongPress: () -> Boolean = { false },
     longPressTimeout: Duration,
 ) {
+    // Karn v1.2.0: tapping a suggested word had no haptic feedback,
+    // unlike every key. Same KeyPress feedback as a normal key press
+    // (respects the haptic on/off + key-press settings), LongPress
+    // feedback when the long-press removal fires.
+    val interactionController = LocalInteractionController.current
     var isPressed by remember { mutableStateOf(false) }
     // pointerInput(Unit) below never restarts, so it must read the latest
     // callbacks through updated state; capturing onClick directly would keep
@@ -282,6 +288,7 @@ private fun CandidateItem(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    interactionController.performFeedback(InteractionKind.KeyPress)
                     isPressed = true
                     if (down.pressed != down.previousPressed) down.consume()
                     var upOrCancel: PointerInputChange? = null
@@ -292,6 +299,7 @@ private fun CandidateItem(
                         upOrCancel?.let { if (it.pressed != it.previousPressed) it.consume() }
                     } catch (_: PointerEventTimeoutCancellationException) {
                         if (currentOnLongPress()) {
+                            interactionController.performFeedback(InteractionKind.LongPress)
                             upOrCancel = null
                             isPressed = false
                         }
