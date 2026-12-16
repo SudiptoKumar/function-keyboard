@@ -127,11 +127,13 @@ open class ImeEditor(
      */
     fun replaceRangeCommit(range: IntRange, text: String) {
         val ic = ic.get() ?: return
-        ic.batchEdit {
-            ic.finishComposingText()
-            ic.setSelection(range.first, range.last + 1)
-            ic.commitText(text, 1)
-        }
+        // AOSP-style autocorrect commit: delete the typed word, then commit
+        // the replacement. setSelection+commit inside a batch was ignored /
+        // reverted by Compose-based editors, resurrecting the original word
+        // and eating the trailing space (Karn bug 2026-12-16).
+        ic.finishComposingText()
+        ic.deleteSurroundingText(range.last - range.first + 1, 0)
+        ic.commitText(text, 1)
     }
 
     fun finishComposingText() {
