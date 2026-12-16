@@ -11,7 +11,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
 [![No internet](https://img.shields.io/badge/internet-none%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.3)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.4)
 
 Free and open source · No ads · No account · No INTERNET permission
 
@@ -79,6 +79,8 @@ Suggestions, autocorrection and word learning all happen on your device.
 
 ### Gestures
 - ✔ Slide on the spacebar to move the cursor character by character
+- ✔ Long-press the top row (q–p) to type 1–0, Gboard-style, with number hints on each key
+- ✔ Complete Gboard-style symbols pages (?123 and =\<): • √ π ÷ × § ∆, £ ¢ € ¥, © ® ™ ✓ and more
   (default, like Gboard), with a small vibration tick per step
 - ✔ Or set spacebar hold to change language instead
 - ✔ Long-press **V** to paste
@@ -127,7 +129,7 @@ or mail app.
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.3).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.4).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then

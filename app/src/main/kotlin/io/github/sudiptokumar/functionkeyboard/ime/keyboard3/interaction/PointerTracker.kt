@@ -69,6 +69,7 @@ import org.k3lp.model.K3Model
 import org.k3lp.model.layer.K3LayerId
 import kotlin.math.pow
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 
 sealed interface TrackedPointer {
     val id: PointerId
@@ -204,7 +205,11 @@ class PointerTracker(
         val timingOptions = interactionController.activeTimingOptions.value
         val keyRepeatTimeout = timingOptions.getKeyRepeatTimeout(downKey.attrs.output)
         val keyRepeatDelay = timingOptions.getKeyRepeatDelay(downKey.attrs.output)
-        val longPressTimeout = timingOptions.getLongPressTimeout(downKey.attrs.output)
+        val longPressTimeout = timingOptions.getLongPressTimeout(downKey.attrs.output).let { timeout ->
+            // Gboard-fast number entry: top-row digit keys never wait longer
+            // than 300 ms, even when the system long-press timeout is slower.
+            if (downKey.longPressNumber != null) minOf(timeout, 300.milliseconds) else timeout
+        }
         val doubleTapTimeout = timingOptions.doubleTapTimeout
 
         val peekLayerId = downKey.attrs.layerId
@@ -732,6 +737,7 @@ class PointerTracker(
                     extendedKeys = extendedKeys,
                 ),
             )
+            interactionController.performFeedback(InteractionKind.LongPress)
         }
     }
 }

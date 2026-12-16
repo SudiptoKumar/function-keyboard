@@ -167,7 +167,7 @@ fun KeyboardScreen() {
             }
 
             SegmentedListColumn(title = stringRes(R.string.pref__keyboard__group_long_press__label)) {
-                val count = 3
+                val count = 4
                 TimeoutPreference(
                     prefs.keyboard.longPressTimeoutUseSystem,
                     prefs.keyboard.longPressTimeout,
@@ -179,14 +179,20 @@ fun KeyboardScreen() {
                     systemTimeout = systemTimingOptions.longPressTimeout,
                 )
                 SwitchPreference(
-                    prefs.keyboard.longPressKeyHintEnabled,
+                    prefs.keyboard.longPressNumbers,
                     shapes = ListItemDefaults.segmentedShapes(1, count),
+                    title = stringRes(R.string.pref__keyboard__long_press_numbers__label),
+                    summary = stringRes(R.string.pref__keyboard__long_press_numbers__summary),
+                )
+                SwitchPreference(
+                    prefs.keyboard.longPressKeyHintEnabled,
+                    shapes = ListItemDefaults.segmentedShapes(2, count),
                     title = stringRes(R.string.pref__keyboard__long_press_key_hint_enabled__label),
                     summary = stringRes(R.string.pref__keyboard__long_press_key_hint_enabled__summary),
                 )
                 ListPreference(
                     prefs.keyboard.longPressKeyHintPlacement,
-                    shapes = ListItemDefaults.segmentedShapes(2, count),
+                    shapes = ListItemDefaults.segmentedShapes(3, count),
                     title = stringRes(R.string.pref__keyboard__long_press_key_hint_placement__label),
                     entries = enumDisplayEntriesOf(LongPressKeyHintPlacement::class),
                     enabledIf = { prefs.keyboard.longPressKeyHintEnabled isEqualTo true },

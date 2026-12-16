@@ -123,6 +123,7 @@ class TouchKey(
     val shouldOverrideDisplayWithMultiTapKeys: Boolean,
     val shouldHighlightPendingMultiTapKey: Boolean,
     val multiTapKeys: List<TouchMultiTapKey>,
+    val longPressNumber: String? = null,
 ) {
     val isSuitableForPopup: Boolean
         get() = isSuitableForSimplePopup || isSuitableForExtendedPopup
@@ -228,7 +229,11 @@ private fun computeTouchKeyboard(
             val keyHeight = 1f / rows.size
             val touchKeys = mutableListOf<TouchKey>()
             var currentY = 0f
-            for (row in rows) {
+            val letterRowIndex = if (numberRow != null &&
+                (layer.id == ImeLayerIds.Base || layer.id == ImeLayerIds.Shift)
+            ) 1 else 0
+            for ((rowIndex, row) in rows.withIndex()) {
+                val rowOutputs = row.map { key -> (key.output as? K3String)?.toText() }
                 val desiredWeightSum = 10f
                 val fullWeightSum = row.fold(0f) { acc, key -> acc + key.width.toFloat() }
                 val stretchWeightSum = row.fold(0f) { acc, key -> acc + (if (key.stretch) key.width.toFloat() else 0f) }
@@ -283,7 +288,11 @@ private fun computeTouchKeyboard(
                         // else same as bounds
                         else -> keyBoundsPx
                     }
-                    val popups = when {
+                    val longPressNumber = if (options.longPressNumbersEnabled && !isFnKey &&
+                        rowIndex == letterRowIndex &&
+                        (layer.id == ImeLayerIds.Base || layer.id == ImeLayerIds.Shift)
+                    ) TopRowNumbers.digitFor(rowOutputs, i) else null
+                    val basePopups = when {
                         isFnKey -> options.fnKeyArrangement.longPressActions.map { action ->
                             val key = action.asK3Key()
                             TouchPopupKey(
@@ -312,6 +321,23 @@ private fun computeTouchKeyboard(
                             }
                         } ?: emptyList()
                     }
+                    // Gboard-style: number first (hint + default on release),
+                    // existing accents stay in the popup, slide to pick them.
+                    val popups = if (longPressNumber != null) {
+                        val digitKey = K3Key(
+                            id = K3KeyId("long-press-number-$longPressNumber"),
+                            output = longPressNumber.asK3String(),
+                            width = 1.0,
+                            origin = TouchModelComputeRef,
+                        )
+                        listOf(
+                            TouchPopupKey(
+                                bounds = Rect.Zero,
+                                display = longPressNumber.asK3String(),
+                                data = digitKey,
+                            )
+                        ) + basePopups
+                    } else basePopups
                     val multiTapKeys = when {
                         isFnKey -> emptyList() // no support for multi-tap on fn key
                         else -> key.multiTapKeyIds?.let { multiTapKeyIds ->
@@ -363,6 +389,7 @@ private fun computeTouchKeyboard(
                             model.displays.byKeyId[key.id] == null && multiTapKeys.isNotEmpty(),
                         shouldHighlightPendingMultiTapKey = options.multiTapHighlightEnabled,
                         multiTapKeys = multiTapKeys,
+                        longPressNumber = longPressNumber,
                     )
                     touchKeys.add(touchKey)
                     currentX += keyWidthPx

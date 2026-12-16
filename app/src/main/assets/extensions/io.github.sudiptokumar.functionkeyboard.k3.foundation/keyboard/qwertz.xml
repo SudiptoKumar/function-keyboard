@@ -293,9 +293,9 @@
         </layer>
 
         <layer id="symbol-2">
-            <row keys="tilde grave pipe gap gap gap gap gap gap gap" />
-            <row keys="yen pound dollar cent caret degree equal open-curly close-curly backslash" />
-            <row keys="symbol-1 underscore gap gap gap gap open-square close-square bksp" />
+            <row keys="tilde grave pipe sym-bullet sym-sqrt sym-pi sym-divide sym-multiply sym-section sym-delta" />
+            <row keys="pound cent euro yen caret degree equal open-curly close-curly backslash" />
+            <row keys="symbol-1 sym-percent sym-copyright sym-registered sym-trademark sym-check open-square close-square bksp" />
             <row keys="base open-angle numeric space close-angle enter" />
         </layer>
 

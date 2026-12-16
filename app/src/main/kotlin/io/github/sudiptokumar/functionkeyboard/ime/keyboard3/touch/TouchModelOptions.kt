@@ -28,6 +28,7 @@ data class TouchModelOptions(
     val multiTapHighlightEnabled: Boolean,
     val flickKeyHintEnabled: Boolean,
     val flickKeyHintPlacement: FlickKeyHintPlacement,
+    val longPressNumbersEnabled: Boolean = true,
 ) {
     companion object {
         val Default = TouchModelOptions(
