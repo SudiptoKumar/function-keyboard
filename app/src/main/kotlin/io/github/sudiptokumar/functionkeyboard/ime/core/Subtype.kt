@@ -28,6 +28,9 @@ import kotlinx.serialization.Serializable
  * @property primaryLocale The primary locale of this subtype.
  * @property secondaryLocales The secondary locales of this subtype. May be an empty list.
  * @property nlpProviders The NLP provider map to instantiate the correct provider for each category.
+ * @property layoutId The keyboard layout this language types with, as a
+ *  [LanguageCatalog] layout id. Blank in subtypes stored before layouts
+ *  existed; those resolve through their locale in [LanguageCatalog.layoutFor].
  */
 @Serializable
 data class Subtype(
@@ -35,16 +38,20 @@ data class Subtype(
     val primaryLocale: FlorisLocale,
     val secondaryLocales: List<FlorisLocale>,
     val nlpProviders: SubtypeNlpProviderMap = SubtypeNlpProviderMap(),
+    val layoutId: String = "",
 ) {
     companion object {
         /**
          * Subtype to use when prefs do not contain any valid subtypes.
+         * English with the QWERTY layout; also seeded as the first added
+         * language on a fresh install so the language list is never empty.
          */
         val DEFAULT = Subtype(
             id = -1,
             primaryLocale = FlorisLocale.from("en", "US"),
             secondaryLocales = emptyList(),
             nlpProviders = SubtypeNlpProviderMap(),
+            layoutId = "qwerty",
         )
     }
 
@@ -70,6 +77,10 @@ data class Subtype(
         if (other.primaryLocale != primaryLocale) return false
         if (other.secondaryLocales != secondaryLocales) return false
         if (other.nlpProviders != nlpProviders) return false
+        // A blank layout id resolves through the locale, so compare resolved
+        // layouts: a legacy English subtype and a new English/QWERTY one are
+        // the same added language, not two.
+        if (LanguageCatalog.layoutFor(other).layoutId != LanguageCatalog.layoutFor(this).layoutId) return false
 
         return true
     }

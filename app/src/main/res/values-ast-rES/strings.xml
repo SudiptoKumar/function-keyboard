@@ -241,7 +241,6 @@
     <string name="ext__editor__title_create_any">Creación d\'una estensión</string>
     <string name="ext__editor__metadata__title_invalid">Los metadatos nun son válidos</string>
     <string name="ext__editor__metadata__message_invalid">Los metadatos d\'esta estensión nun son válidos. ¡Consulta l\'editor de metadatos pa consiguir más detalles!</string>
-    <string name="ext__editor__dependencies__title">Xestionar les dependencies</string>
     <string name="ext__editor__create_component__title_theme">Creación d\'un estilu</string>
     <string name="ext__export__failure">La esportación de la estensión falló: {error_message}</string>
     <string name="ext__import__failure">La importación de la estensión falló: {error_message}</string>

@@ -111,6 +111,16 @@ open class ImeEditor(
         }
     }
 
+    fun finishComposingText() {
+        val ic = ic.get() ?: return
+        ic.finishComposingText()
+    }
+
+    fun performContextMenuAction(actionId: Int): Boolean {
+        val ic = ic.get() ?: return false
+        return ic.performContextMenuAction(actionId)
+    }
+
     fun performClipboardCopy(): Boolean {
         val ic = ic.get() ?: return false
         return ic.performContextMenuAction(android.R.id.copy)

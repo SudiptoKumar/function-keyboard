@@ -47,7 +47,6 @@ import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
-import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisErrorCard
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 
 @Composable
@@ -81,14 +80,6 @@ fun TypingScreen() {
                     entries = enumDisplayEntriesOf(ShiftKeyBehavior::class),
                 )
             }
-
-            // This card is temporary and is therefore not using a string resource (not so temporary as we thought...)
-            FlorisErrorCard(
-                modifier = Modifier.padding(top = 32.dp),
-                text = """
-                Suggestions (except system autofill) and spell checking are not available in this release.
-            """.trimIndent().replace('\n', ' '),
-            )
 
             SegmentedListColumn(title = stringRes(R.string.pref__suggestion__title)) {
                 val countOffset = if (AndroidVersion.ATLEAST_API30_R) 1 else 0
@@ -124,11 +115,17 @@ fun TypingScreen() {
             }
 
             SegmentedListColumn(title = stringRes(R.string.pref__correction__title)) {
-                val count = 2
+                val count = 3
                 val isAutoSpacePunctuationEnabled by prefs.correction.autoSpacePunctuation.collectAsState()
                 SwitchPreference(
-                    prefs.correction.autoSpacePunctuation,
+                    prefs.correction.autoCorrection,
                     shapes = ListItemDefaults.segmentedShapes(0, count),
+                    title = stringRes(R.string.pref__correction__auto_correction__label),
+                    summary = stringRes(R.string.pref__correction__auto_correction__summary),
+                )
+                SwitchPreference(
+                    prefs.correction.autoSpacePunctuation,
+                    shapes = ListItemDefaults.segmentedShapes(1, count),
                     icon = Icons.Default.SpaceBar,
                     title = stringRes(R.string.pref__correction__auto_space_punctuation__label),
                     summary = stringRes(R.string.pref__correction__auto_space_punctuation__summary),
@@ -152,23 +149,31 @@ fun TypingScreen() {
                 }
                 SwitchPreference(
                     prefs.correction.doubleSpacePeriod,
-                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    shapes = ListItemDefaults.segmentedShapes(2, count),
                     title = stringRes(R.string.pref__correction__double_space_period__label),
                     summary = stringRes(R.string.pref__correction__double_space_period__summary),
                 )
             }
 
             SegmentedListColumn(title = stringRes(R.string.pref__spelling__title)) {
-                val count = 2
+                val count = 3
                 val florisSpellCheckerEnabled = remember { mutableStateOf(false) }
                 SpellCheckerServiceSelector(florisSpellCheckerEnabled)
+                SwitchPreference(
+                    prefs.spelling.enabled,
+                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    title = stringRes(R.string.pref__spelling__enabled__label),
+                    summary = stringRes(R.string.pref__spelling__enabled__summary),
+                )
                 ListPreference(
                     prefs.spelling.languageMode,
-                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    shapes = ListItemDefaults.segmentedShapes(2, count),
                     icon = Icons.Default.Language,
                     title = stringRes(R.string.pref__spelling__language_mode__label),
                     entries = enumDisplayEntriesOf(SpellingLanguageMode::class),
-                    enabledIf = { florisSpellCheckerEnabled.value },
+                    enabledIf = {
+                        florisSpellCheckerEnabled.value && (prefs.spelling.enabled isEqualTo true)
+                    },
                 )
                 /*
                 SwitchPreference(

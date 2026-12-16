@@ -257,6 +257,7 @@ private fun EditAttributesColumn(
                 is ImeUiAttrs.ClipboardDialogAction -> EditEnumAttrBox(attrSpec, attributes, updateAttributes)
                 is ImeUiAttrs.ClipboardItemType -> EditEnumAttrBox(attrSpec, attributes, updateAttributes)
                 is ImeUiAttrs.ClipboardFilterState -> EditEnumAttrBox(attrSpec, attributes, updateAttributes)
+                is ImeUiAttrs.FunctionModifierState -> EditEnumAttrBox(attrSpec, attributes, updateAttributes)
             }
         }
     }

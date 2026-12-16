@@ -637,7 +637,6 @@
     <string name="ext__editor__metadata__title">Gestiona les metadades</string>
     <string name="ext__editor__metadata__title_invalid">Metadades no vàlides</string>
     <string name="ext__editor__metadata__message_invalid">Les metadades per a aquesta extensió no són vàlides, comprova l\'editor de metadades per obtenir-ne més detalls!</string>
-    <string name="ext__editor__dependencies__title">Gestiona les dependències</string>
     <string name="ext__editor__files__title">Gestiona els fitxers d\'arxius</string>
     <string name="ext__editor__files__type_fonts">Fonts</string>
     <string name="ext__editor__files__type_images">Imatges</string>

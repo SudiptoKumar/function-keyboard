@@ -18,19 +18,29 @@ import io.github.sudiptokumar.functionkeyboard.ime.text.key.KeyCode
 package io.github.sudiptokumar.functionkeyboard.ime.keyboard3
 
 import android.icu.text.BreakIterator
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
 import androidx.compose.runtime.staticCompositionLocalOf
+import io.github.sudiptokumar.functionkeyboard.FlorisApplication
 import io.github.sudiptokumar.functionkeyboard.FlorisImeService
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.ImeUiMode
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardManager
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardItem
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
+import io.github.sudiptokumar.functionkeyboard.ime.core.LanguageCatalog
+import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
+import io.github.sudiptokumar.functionkeyboard.ime.core.SubtypeManager
 import io.github.sudiptokumar.functionkeyboard.ime.editor.FlorisEditorInfo
 import io.github.sudiptokumar.functionkeyboard.ime.editor.ImeOptions
 import io.github.sudiptokumar.functionkeyboard.ime.editor.InputAttributes
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKey
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKeyEvents
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierKey
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierStates
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.StickyModifierTracker
 import io.github.sudiptokumar.functionkeyboard.ime.io.StorageController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.extension.loadFoundationKeyboard
@@ -45,6 +55,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.media.emoji.EmojiSuggestionTy
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.BreakIterators
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.ClipboardSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
+import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.AutocorrectRules
 import io.github.sudiptokumar.functionkeyboard.ime.text.key.KeyVariation
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
@@ -85,6 +96,7 @@ class ImeController(
     val clipboardManager: ClipboardManager, // TODO ClipboardController
     initialState: ImeState = ImeState(),
     val touchModelCache: TouchModelCache = TouchModelCache(),
+    private val subtypeManager: SubtypeManager? = null,
 ) : K3InputMethod<ImeState, ImeEditor, ImeController.UpdateImeStateScope>(
     initialState = initialState,
 ) {
@@ -93,6 +105,20 @@ class ImeController(
     private val breakIterators = BreakIterators()
     private val expectedContentQueue = ExpectedContentQueue()
     private var emitInterceptor = AtomicReference<EmitInterceptor?>(null)
+
+    // Resolved lazily through the application because NlpManager itself holds a
+    // reference back to this controller.
+    private val nlpManager get() = FlorisApplication.getHack().nlpManager.value
+
+    /** Last autocorrect applied, so an immediate backspace can undo it. */
+    private var lastAutocorrect: LastAutocorrect? = null
+
+    private data class LastAutocorrect(
+        val originalWord: String,
+        val correctedWord: String,
+        val separator: Char,
+        val cursorAfter: Int,
+    )
 
     val activeTouchModelOptions = combine<Any, TouchModelOptions>(
         prefs.keyboard.numberRow.asFlow(),
@@ -119,6 +145,36 @@ class ImeController(
     // TODO check if we can implement this differently
     val activeSmartbarVisibleDynamicActionsCount = MutableStateFlow(0)
 
+    private val stickyModifiers = StickyModifierTracker()
+
+    /**
+     * The currently active sticky modifiers of the function row.
+     * Observed by the function row UI to render modifier states; the
+     * interception of normal keyboard keys happens in
+     * [UpdateImeStateScope.emit].
+     */
+    val activeModifierStates = MutableStateFlow(ModifierStates.None)
+
+    private fun syncModifierStates() {
+        activeModifierStates.value = stickyModifiers.states
+    }
+
+    fun onModifierKeyTap(modifier: ModifierKey, doubleTapTimeoutMs: Long) {
+        stickyModifiers.onTap(modifier, SystemClock.uptimeMillis(), doubleTapTimeoutMs)
+        syncModifierStates()
+    }
+
+    fun onFunctionKeyTap(key: FunctionKey) {
+        updateStateBlocking {
+            dispatchFunctionKey(key)
+        }
+    }
+
+    fun clearStickyModifiers() {
+        stickyModifiers.clear()
+        syncModifierStates()
+    }
+
     init {
         combine(
             prefs.devtools.enabled.asFlow(),
@@ -134,9 +190,33 @@ class ImeController(
             }
         }
 
-        // TODO proper stateful compilation
+        // Load the keyboard of the active language, and reload whenever the
+        // active language (or its layout) changes, e.g. via the globe key.
+        // Languages sharing one keyboard file (plain QWERTY locales) do not
+        // reload; only the spacebar name follows the language. Without a
+        // subtype manager (previews) the English/QWERTY default is loaded.
         scope.launch {
-            loadFoundationKeyboard(this@ImeController, storageController.activeStorage.value)
+            var loadedKeyboardFile: String? = null
+            val activeSubtypes = subtypeManager?.activeSubtypeFlow
+            if (activeSubtypes == null) {
+                loadFoundationKeyboard(
+                    this@ImeController,
+                    storageController.activeStorage.value,
+                    LanguageCatalog.keyboardFileFor(Subtype.DEFAULT),
+                )
+            } else {
+                activeSubtypes.collect { subtype ->
+                    val keyboardFile = LanguageCatalog.keyboardFileFor(subtype)
+                    if (keyboardFile != loadedKeyboardFile) {
+                        loadedKeyboardFile = keyboardFile
+                        loadFoundationKeyboard(
+                            this@ImeController,
+                            storageController.activeStorage.value,
+                            keyboardFile,
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -200,6 +280,9 @@ class ImeController(
             ic: WeakReference<InputConnection>,
             info: FlorisEditorInfo,
         ) {
+            // Sticky modifiers must never leak into another editor,
+            // especially not into a password field.
+            clearStickyModifiers()
             val newTouchLayerId: K3LayerId
             val keyVariation: KeyVariation
             when (info.inputAttributes.type) {
@@ -294,8 +377,12 @@ class ImeController(
                         }
                     )
             )
+            lastAutocorrect = null
             resetContent(initialSelection, initialSurrounding)
             expectedContentQueue.clear()
+            // Warm the offline dictionary so suggestions/autocorrect are ready
+            // for the first word typed in this field.
+            nlpManager.preload(subtypeManager?.activeSubtype ?: Subtype.DEFAULT)
         }
 
         fun handleUpdateSelection(newSelection: K3TextRange) {
@@ -325,16 +412,246 @@ class ImeController(
                 interceptor.onEmit(value)
                 return
             }
+            if (tryHandleStickyModifiers(value)) {
+                return
+            }
             super.emit(value)
         }
 
+        /**
+         * Sends a function row key as a real key event with the meta state
+         * of the currently active sticky modifiers, consuming one-shot
+         * modifiers afterwards. Modifier keys themselves only change the
+         * sticky state (see [onModifierKeyTap]) and are ignored here.
+         */
+        fun dispatchFunctionKey(key: FunctionKey) {
+            val spec = FunctionKeyEvents.specFor(key, stickyModifiers.states) ?: return
+            stickyModifiers.consumeOneShots()
+            syncModifierStates()
+            state.editor.finishComposingText()
+            state.editor.sendDownUpKeyEvent(spec.keyCode, spec.metaState)
+            expectedContentQueue.clear()
+        }
+
+        /**
+         * Intercepts normal keyboard keys while sticky modifiers of the
+         * function row are active, so combinations such as Ctrl+C work
+         * with the letter keys. Returns true if the key was handled and
+         * must not be emitted through the normal pipeline.
+         *
+         * Shift alone never turns letters into key events: it uppercases
+         * the next letter through the normal text pipeline instead, which
+         * keeps composing and autocorrect intact. Ctrl/Alt/Meta turn the
+         * key into a real key event with the corresponding meta flags,
+         * except Ctrl+X/C/V/A which use the editor context menu actions
+         * in normal editors. In password fields those clipboard shortcuts
+         * are swallowed without any side effect.
+         */
+        private fun tryHandleStickyModifiers(value: K3StringOrDescriptor): Boolean {
+            if (!stickyModifiers.states.isAnyActive) {
+                return false
+            }
+            if (!prefs.functionRow.enabled.get()) {
+                clearStickyModifiers()
+                return false
+            }
+            val modifiers = stickyModifiers.states
+            return when (value) {
+                is K3String -> {
+                    val text = value.toText()
+                    if (text.length != 1) {
+                        false
+                    } else {
+                        tryHandleStickyModifierChar(text[0], modifiers)
+                    }
+                }
+                is K3Descriptor -> {
+                    val keyCode = when (value) {
+                        ImeActions.ArrowDown -> KeyEvent.KEYCODE_DPAD_DOWN
+                        ImeActions.ArrowLeft -> KeyEvent.KEYCODE_DPAD_LEFT
+                        ImeActions.ArrowRight -> KeyEvent.KEYCODE_DPAD_RIGHT
+                        ImeActions.ArrowUp -> KeyEvent.KEYCODE_DPAD_UP
+                        ImeActions.Backspace -> KeyEvent.KEYCODE_DEL
+                        ImeActions.Delete -> KeyEvent.KEYCODE_FORWARD_DEL
+                        ImeActions.Enter -> KeyEvent.KEYCODE_ENTER
+                        else -> null
+                    }
+                    val isArrow = value == ImeActions.ArrowDown || value == ImeActions.ArrowLeft ||
+                        value == ImeActions.ArrowRight || value == ImeActions.ArrowUp
+                    when {
+                        keyCode == null -> false
+                        // Shift+arrow selects text; Shift alone must not
+                        // change backspace/delete/enter behavior.
+                        !modifiers.hasNonShiftActive && !isArrow -> false
+                        else -> {
+                            stickyModifiers.consumeOneShots()
+                            syncModifierStates()
+                            state.editor.finishComposingText()
+                            state.editor.sendDownUpKeyEvent(keyCode, modifiers.metaState())
+                            expectedContentQueue.clear()
+                            true
+                        }
+                    }
+                }
+            }
+        }
+
+        private fun tryHandleStickyModifierChar(char: Char, modifiers: ModifierStates): Boolean {
+            if (!modifiers.hasNonShiftActive) {
+                // Shift only: uppercase the next letter through the normal
+                // text pipeline, everything else behaves as usual.
+                if (!char.isLetter()) {
+                    return false
+                }
+                stickyModifiers.consumeOneShots()
+                syncModifierStates()
+                emitText(char.uppercaseChar().toString().asK3String())
+                return true
+            }
+            val clipboardShortcut = FunctionKeyEvents.clipboardShortcutFor(char, modifiers)
+            if (clipboardShortcut != null) {
+                stickyModifiers.consumeOneShots()
+                syncModifierStates()
+                when {
+                    // No clipboard side effects in password fields: the
+                    // shortcut is swallowed instead of copying, cutting,
+                    // pasting or selecting, and no letter is inserted.
+                    state.editor.info.isPasswordEditor -> Unit
+                    state.editor.info.isRawInputEditor -> {
+                        val spec = FunctionKeyEvents.specForChar(char, modifiers)
+                        if (spec != null) {
+                            state.editor.sendDownUpKeyEvent(spec.keyCode, spec.metaState)
+                        }
+                    }
+                    else -> {
+                        state.editor.finishComposingText()
+                        state.editor.performContextMenuAction(clipboardShortcut.contextMenuActionId)
+                    }
+                }
+                expectedContentQueue.clear()
+                reevaluateInputShiftState()
+                return true
+            }
+            val spec = FunctionKeyEvents.specForChar(char, modifiers) ?: return false
+            stickyModifiers.consumeOneShots()
+            syncModifierStates()
+            state.editor.finishComposingText()
+            state.editor.sendDownUpKeyEvent(spec.keyCode, spec.metaState)
+            expectedContentQueue.clear()
+            reevaluateInputShiftState()
+            return true
+        }
+
         override fun emitText(value: K3String) {
+            val separator = SEPARATORS_BY_K3_STRING[value]
+            if (separator != null && tryAutocorrect(separator)) {
+                requestSuggestions()
+                return
+            }
+            lastAutocorrect = null
             super.emitText(value)
             expectedContentQueue.push(state.content)
             reevaluateInputShiftState()
+            requestSuggestions()
+        }
+
+        /**
+         * Suggestions and autocorrect only run in plain text fields: never in
+         * password, email, URL, person-name or filter fields, and never when
+         * the editor asked for no suggestions or provides its own completions.
+         */
+        private fun isEligibleForSuggestions(): Boolean {
+            val info = state.editor.info
+            if (info.isRawInputEditor) return false
+            val attributes = info.inputAttributes
+            if (attributes.type != InputAttributes.Type.TEXT) return false
+            if (attributes.flagTextNoSuggestions || attributes.flagTextAutoComplete) return false
+            return when (attributes.variation) {
+                InputAttributes.Variation.PASSWORD,
+                InputAttributes.Variation.VISIBLE_PASSWORD,
+                InputAttributes.Variation.WEB_PASSWORD,
+                InputAttributes.Variation.EMAIL_ADDRESS,
+                InputAttributes.Variation.WEB_EMAIL_ADDRESS,
+                InputAttributes.Variation.URI,
+                InputAttributes.Variation.PERSON_NAME,
+                InputAttributes.Variation.FILTER,
+                InputAttributes.Variation.PHONETIC,
+                    -> false
+                else -> true
+            }
+        }
+
+        private fun requestSuggestions() {
+            if (!state.content.selection.isCollapsed() || !isEligibleForSuggestions()) {
+                nlpManager.clearSuggestions()
+                return
+            }
+            if (prefs.suggestion.enabled.get() || prefs.emoji.suggestionEnabled.get()) {
+                nlpManager.suggest(subtypeManager?.activeSubtype ?: Subtype.DEFAULT, state.content)
+            }
+        }
+
+        /**
+         * If the separator finishes a word that should be auto-corrected,
+         * commits the corrected word plus the separator instead of the raw
+         * separator. Returns true when autocorrect handled the emission.
+         */
+        private fun tryAutocorrect(separator: Char): Boolean {
+            if (!state.content.selection.isCollapsed() || !isEligibleForSuggestions()) return false
+            val typedWord = AutocorrectRules.wordBeforeCursor(state.content.surroundingText.textBefore)
+                ?: return false
+            val correctedWord = nlpManager.autocorrect(typedWord) ?: return false
+            if (!replaceWordBeforeCursor(typedWord.length, correctedWord + separator)) return false
+            lastAutocorrect = LastAutocorrect(
+                originalWord = typedWord,
+                correctedWord = correctedWord,
+                separator = separator,
+                cursorAfter = state.content.selection.min,
+            )
+            reevaluateInputShiftState()
+            return true
+        }
+
+        /**
+         * Replaces the [wordLength] characters before the cursor with
+         * [replacement] (insertion when [wordLength] is 0), keeping the local
+         * content state in sync with the editor.
+         */
+        private fun replaceWordBeforeCursor(wordLength: Int, replacement: String): Boolean {
+            val content = state.content
+            val textBefore = content.surroundingText.textBefore
+            if (wordLength > textBefore.length) return false
+            val cursor = content.selection.min
+            val newCursor = cursor - wordLength + replacement.length
+            state = state.copy(
+                content = content.copy(
+                    surroundingText = content.surroundingText.copy(
+                        textBefore = textBefore.dropLast(wordLength) + replacement,
+                    ),
+                    selection = K3TextRange(newCursor, newCursor),
+                    composition = null,
+                ),
+            )
+            if (wordLength == 0) {
+                state.editor.replaceSelection(replacement, null)
+            } else {
+                state.editor.replaceText(
+                    range = (cursor - wordLength)..(cursor - 1),
+                    text = replacement,
+                    newSelection = K3TextRange(newCursor, newCursor),
+                    newComposition = null,
+                )
+            }
+            expectedContentQueue.push(state.content)
+            return true
         }
 
         override fun emitDescriptor(descriptor: K3Descriptor) {
+            // Backspace must not clear the autocorrect undo record: it is the
+            // gesture that triggers the undo in emitBackspace().
+            if (descriptor != ImeActions.Backspace && descriptor != ImeActions.BackspaceWord) {
+                lastAutocorrect = null
+            }
             val windowController = FlorisImeService.windowControllerOrNull()
             when (descriptor) {
                 // TODO once k3lp supports this remove
@@ -413,9 +730,12 @@ class ImeController(
                 ImeActions.ShowInputMethodPicker -> FlorisImeService.showImePicker()
                 ImeActions.SwitchToPrevInputMethod -> FlorisImeService.switchToPrevInputMethod()
                 ImeActions.SwitchToNextInputMethod -> FlorisImeService.switchToNextInputMethod()
-                ImeActions.ShowSubtypePicker -> {} // TODO
-                ImeActions.SwitchToPrevSubtype -> {} // TODO
-                ImeActions.SwitchToNextSubtype -> {} // TODO
+                // Globe key: tap switches to the next added language; its
+                // long-press action (ShowInputMethodPicker, handled above)
+                // opens the system keyboard picker. See FnKeyArrangement.Default.
+                ImeActions.ShowSubtypePicker -> subtypeManager?.switchToNextSubtype()
+                ImeActions.SwitchToPrevSubtype -> subtypeManager?.switchToPrevSubtype()
+                ImeActions.SwitchToNextSubtype -> subtypeManager?.switchToNextSubtype()
                 ImeActions.ToggleActionsEditor -> {
                     state = state.copy(
                         flags = state.flags
@@ -434,6 +754,9 @@ class ImeController(
                 ImeActions.CompactLayoutToLeft -> windowController?.actions?.compactLayoutToLeft()
                 ImeActions.CompactLayoutToRight -> windowController?.actions?.compactLayoutToRight()
                 ImeActions.ExternalVoiceInput -> FlorisImeService.switchToVoiceInputMethod()
+                ImeActions.ToggleAutocorrect -> scope.launch {
+                    prefs.correction.autoCorrection.set(!prefs.correction.autoCorrection.get())
+                }
                 else -> super.emitDescriptor(descriptor)
             }
             reevaluateInputShiftState()
@@ -442,7 +765,22 @@ class ImeController(
         override fun emitBackspace() {
             val info = state.editor.info
             if (info.isRawInputEditor) {
+                lastAutocorrect = null
                 state.editor.sendDownUpKeyEvent(KeyEvent.KEYCODE_DEL)
+                return
+            }
+            // Immediate backspace after an autocorrect undoes it, restoring the
+            // word exactly as typed (without the separator).
+            val undo = lastAutocorrect
+            lastAutocorrect = null
+            if (undo != null &&
+                state.content.selection.isCollapsed() &&
+                state.content.selection.min == undo.cursorAfter &&
+                state.content.surroundingText.textBefore.endsWith(undo.correctedWord + undo.separator) &&
+                replaceWordBeforeCursor(undo.correctedWord.length + 1, undo.originalWord)
+            ) {
+                reevaluateInputShiftState()
+                requestSuggestions()
                 return
             }
             val textBefore = state.content.surroundingText.textBefore
@@ -455,6 +793,7 @@ class ImeController(
             }
             super.emitBackspace()
             expectedContentQueue.push(state.content)
+            requestSuggestions()
         }
 
         fun emitForwardDelete() {
@@ -566,23 +905,27 @@ class ImeController(
         fun emitCompletion(candidate: SuggestionCandidate): Boolean {
             val text = candidate.text.toString()
             if (text.isEmpty() || state.editor.info.isRawInputEditor) return false
-//            val content = activeContent
-//            return if (content.composing.isValid) {
-//                phantomSpace.setActive(showComposingRegion = false, candidate = candidate)
-//                super.finalizeComposingText(text)
-//            } else {
-//                val isPhantomSpaceActive = phantomSpace.determine(text)
-//                phantomSpace.setActive(showComposingRegion = false, candidate = candidate)
-//                return if (isPhantomSpaceActive) {
-//                    super.commitText("$SPACE$text")
-//                } else {
-//                    super.commitText(text)
-//                }.also {
-//                    // handled in finalizeComposingText if content.composing.isValid
-//                    updateLastCommitPosition()
-//                }
-//            }
-            return false
+            if (!state.content.selection.isCollapsed()) return false
+            lastAutocorrect = null
+            // Replace the word being typed (the composition if there is one,
+            // which also covers emoji-shortcode queries like ":smi"), otherwise
+            // insert at the cursor. A trailing space is added unless the next
+            // character already separates words.
+            val content = state.content
+            val composition = content.composition
+            val wordLength = when {
+                composition != null && composition.end == content.selection.min ->
+                    content.compositionText?.length ?: 0
+                else -> AutocorrectRules.wordBeforeCursor(content.surroundingText.textBefore)?.length ?: 0
+            }
+            val nextChar = content.surroundingText.textAfter.firstOrNull()
+            val needsSpace = nextChar == null ||
+                (!nextChar.isWhitespace() && nextChar !in ".,!?;:%)]}")
+            val replacement = if (needsSpace) "$text " else text
+            if (!replaceWordBeforeCursor(wordLength, replacement)) return false
+            reevaluateInputShiftState()
+            requestSuggestions()
+            return true
         }
 
         override fun switchTouchLayer(newTouchLayerId: K3LayerId) {
@@ -649,6 +992,7 @@ class ImeController(
         override fun resetContent(newSelection: K3TextRange, newSurrounding: K3SurroundingText) {
             super.resetContent(newSelection, newSurrounding)
             reevaluateInputShiftState()
+            requestSuggestions()
         }
 
         override fun resetContent() {
@@ -657,6 +1001,9 @@ class ImeController(
         }
 
         fun handleFinishInputView() {
+            clearStickyModifiers()
+            lastAutocorrect = null
+            nlpManager.clearSuggestions()
             resetContent()
             state = state.copy(editor = ImeEditor.Disconnected)
             expectedContentQueue.clear()
@@ -695,6 +1042,10 @@ class ImeController(
 
     companion object {
         private val NEWLINE_SEQ = "\n".asK3String()
+
+        /** Separator emissions that finish a word and trigger autocorrect. */
+        private val SEPARATORS_BY_K3_STRING: Map<K3String, Char> =
+            AutocorrectRules.SEPARATORS.associateBy { it.toString().asK3String() }
     }
 }
 

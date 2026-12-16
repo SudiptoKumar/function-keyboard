@@ -50,5 +50,10 @@ enum class SwipeAction {
     SWITCH_TO_PREV_KEYBOARD,
     TOGGLE_COMPACT_LAYOUT,
     TOGGLE_SMARTBAR_VISIBILITY,
-    UNDO;
+    UNDO,
+    // Added for the configurable space bar long-press action (see KeyLongPressGestures).
+    // These are only offered for that gesture, not for general swipe gestures.
+    VOICE_INPUT,
+    OPEN_SETTINGS,
+    TOGGLE_FUNCTION_ROW;
 }

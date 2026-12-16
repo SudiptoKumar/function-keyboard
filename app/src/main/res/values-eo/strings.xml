@@ -511,7 +511,6 @@
     <string name="ext__editor__metadata__title">Mastrumi metadatumojn</string>
     <string name="ext__editor__metadata__title_invalid">Malvalidaj metadatumoj</string>
     <string name="ext__editor__metadata__message_invalid">La metadatumoj de tiu etendaĵo estas malvalida, bonvolu kontroli la metadatumredaktilo por detaloj!</string>
-    <string name="ext__editor__dependencies__title">Mastrumi dependaĵojn</string>
     <string name="ext__editor__files__title">Mastrumi arkivajn dosierojn</string>
     <string name="ext__editor__create_component__title">Krei komponanton</string>
     <string name="ext__editor__create_component__title_theme">Krei etoson</string>

@@ -37,11 +37,13 @@ import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastFold
 import androidx.compose.ui.util.fastForEach
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKey
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKeyboard
+import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.SwipeAction
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -86,6 +88,9 @@ sealed interface TrackedPointer {
         override val downKey: TouchKey,
         val longPress: LongPress,
         val repeatJob: Job?,
+        val longPressGesture: LongPressGesture = LongPressGesture.NONE,
+        val longPressGestureJob: Job? = null,
+        val longPressGestureFired: Boolean = false,
     ) : TrackedPointer
 }
 
@@ -115,6 +120,7 @@ class PointerTracker(
     val showSimplePopups: Boolean,
     val peekDistanceSqMin: Float,
 ) {
+    private val prefs by FlorisPreferenceStore
     private val mutationGuard = Mutex()
 
     val trackedPeekPointer: StateFlow<TrackedPointer.Peek?>
@@ -184,6 +190,14 @@ class PointerTracker(
             )
             interactionController.performFeedback(InteractionKind.KeyPress)
         } else {
+            // Configurable long-press gestures (v = paste, space bar = chosen
+            // action). When one applies it takes precedence over the extended
+            // long-press popup characters of this key; see KeyLongPressGestures.
+            val longPressGesture = resolveLongPressGesture(
+                output = downKey.attrs.output,
+                vKeyLongPressPasteEnabled = prefs.gestures.vKeyLongPressPaste.get(),
+                spaceBarLongPressAction = prefs.gestures.spaceBarLongPress.get(),
+            )
             trackedOutputPointer.value = TrackedPointer.Output(
                 id = down.id,
                 down = down,
@@ -208,15 +222,24 @@ class PointerTracker(
                             )
                         } else Rect.Zero,
                         simpleLabel = downKey.display,
-                        simpleIndicateExtended = downKey.isSuitableForExtendedPopup,
+                        simpleIndicateExtended = longPressGesture == LongPressGesture.NONE &&
+                            downKey.isSuitableForExtendedPopup,
                         extendedBounds = Rect.Zero,
-                        extendedKeys = downKey.extendedPopupKeys,
+                        extendedKeys = if (longPressGesture == LongPressGesture.NONE) {
+                            downKey.extendedPopupKeys
+                        } else emptyList(),
                         extendedFocusedIndex = 0,
-                        extendedJob = if (downKey.isSuitableForExtendedPopup) {
+                        extendedJob = if (longPressGesture == LongPressGesture.NONE &&
+                            downKey.isSuitableForExtendedPopup
+                        ) {
                             launchExtendedLongPressJob(longPressTimeout)
                         } else null,
                     )
                 } else LongPress.None,
+                longPressGesture = longPressGesture,
+                longPressGestureJob = if (longPressGesture != LongPressGesture.NONE) {
+                    launchLongPressGestureJob(down.id, longPressGesture, longPressTimeout)
+                } else null,
                 repeatJob = if (downKey.isRepeatable) {
                     scope.launch {
                         delay(keyRepeatTimeout)
@@ -323,9 +346,13 @@ class PointerTracker(
         }
         trackedOutputPointer.value?.takeIf { it.id == up.id }?.let { trackedPointer ->
             trackedPointer.longPress.extendedJob?.cancel()
+            trackedPointer.longPressGestureJob?.cancel()
             trackedPointer.repeatJob?.cancel()
             imeController.updateState {
                 val output = when {
+                    // The long-press gesture already fired (paste / space bar
+                    // action); do not also type the key itself.
+                    trackedPointer.longPressGestureFired -> null
                     trackedPointer.downKey == trackedMultiTapSeq.value?.touchKey -> null
                     trackedPointer.longPress.shouldShowExtendedPopup() -> {
                         trackedPointer.longPress.extendedKeys.getOrNull(trackedPointer.longPress.extendedFocusedIndex)
@@ -393,6 +420,7 @@ class PointerTracker(
         cancelMultiTap()
         val trackedPointer = trackedOutputPointer.getAndUpdate { null } ?: return
         trackedPointer.longPress.extendedJob?.cancel()
+        trackedPointer.longPressGestureJob?.cancel()
         trackedPointer.repeatJob?.cancel()
     }
 
@@ -403,6 +431,49 @@ class PointerTracker(
 
     private fun Offset.normalized(size: IntSize): Offset {
         return Offset(x / size.width, y / size.height)
+    }
+
+    context(scope: CoroutineScope)
+    private fun launchLongPressGestureJob(
+        pointerId: PointerId,
+        gesture: LongPressGesture,
+        longPressTimeout: Duration,
+    ): Job = scope.launch(Dispatchers.Default) {
+        delay(longPressTimeout)
+        mutateLocked {
+            val trackedPointer = trackedOutputPointer.value
+                ?.takeIf { it.id == pointerId && it.longPressGesture == gesture }
+                ?: return@mutateLocked
+            trackedMultiTapSeq.value?.let { multiTapSeq ->
+                multiTapSeq.commitJob?.cancel()
+                trackedMultiTapSeq.value = null
+            }
+            // Mark as fired first so handleUp suppresses the normal key output
+            // even if the action below switches panels or opens settings.
+            trackedOutputPointer.value = trackedPointer.copy(longPressGestureFired = true)
+            when (gesture) {
+                LongPressGesture.PASTE -> imeController.updateState {
+                    emit(ImeActions.ClipboardPaste)
+                }
+                LongPressGesture.SPACE_BAR_ACTION -> {
+                    val action = prefs.gestures.spaceBarLongPress.get()
+                    val descriptor = action.toSpaceBarLongPressDescriptor()
+                    when {
+                        descriptor != null -> imeController.updateState {
+                            emit(descriptor)
+                        }
+                        action == SwipeAction.TOGGLE_FUNCTION_ROW -> {
+                            prefs.functionRow.enabled.set(
+                                !prefs.functionRow.enabled.get()
+                            )
+                        }
+                        else -> Unit // NO_ACTION / legacy value: nothing to do
+                    }
+                }
+                LongPressGesture.NONE -> Unit
+            }
+            interactionController.performFeedback(InteractionKind.LongPress)
+        }
     }
 
     context(scope: CoroutineScope)

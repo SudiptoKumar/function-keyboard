@@ -628,6 +628,44 @@ private val ENUM_DISPLAY_ENTRIES = mapOf<Pair<KClass<*>, String>, @Composable ()
             )
         }
     },
+    SwipeAction::class to "spaceBarLongPress" to {
+        // Curated choices for the space bar long-press action; keep in sync
+        // with SpaceBarLongPressChoices in KeyLongPressGestures.kt.
+        listPrefEntries {
+            entry(
+                key = SwipeAction.SWITCH_TO_NEXT_SUBTYPE,
+                label = stringRes(R.string.enum__swipe_action__switch_language),
+            )
+            entry(
+                key = SwipeAction.SHOW_INPUT_METHOD_PICKER,
+                label = stringRes(R.string.enum__swipe_action__show_input_method_picker),
+            )
+            entry(
+                key = SwipeAction.SWITCH_TO_CLIPBOARD_CONTEXT,
+                label = stringRes(R.string.enum__swipe_action__switch_to_clipboard_context),
+            )
+            entry(
+                key = SwipeAction.SWITCH_TO_MEDIA_CONTEXT,
+                label = stringRes(R.string.enum__swipe_action__switch_to_media_context),
+            )
+            entry(
+                key = SwipeAction.VOICE_INPUT,
+                label = stringRes(R.string.enum__swipe_action__voice_input),
+            )
+            entry(
+                key = SwipeAction.OPEN_SETTINGS,
+                label = stringRes(R.string.enum__swipe_action__open_settings),
+            )
+            entry(
+                key = SwipeAction.TOGGLE_FUNCTION_ROW,
+                label = stringRes(R.string.enum__swipe_action__toggle_function_row),
+            )
+            entry(
+                key = SwipeAction.NO_ACTION,
+                label = stringRes(R.string.enum__swipe_action__no_action),
+            )
+        }
+    },
     SwipeAction::class to "deleteLongPress" to {
         listPrefEntries {
             entry(

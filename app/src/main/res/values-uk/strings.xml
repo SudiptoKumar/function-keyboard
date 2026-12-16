@@ -614,7 +614,6 @@
     <string name="ext__editor__metadata__title">Керування метаданими</string>
     <string name="ext__editor__metadata__title_invalid">Невірні метадані</string>
     <string name="ext__editor__metadata__message_invalid">Метадані для цього розширення недійсні, перевірте їх у редакторі метаданих!</string>
-    <string name="ext__editor__dependencies__title">Керування залежностями</string>
     <string name="ext__editor__files__title">Керування файлами архівів</string>
     <string name="ext__editor__create_component__title">Створити компонент</string>
     <string name="ext__editor__create_component__title_theme">Створити тему</string>

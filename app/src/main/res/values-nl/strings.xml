@@ -660,7 +660,6 @@ Deze toestemming kan op elk moment worden gewijzigd in de systeeminstellingen.  
     <string name="ext__editor__metadata__title">Metagegevens beheren</string>
     <string name="ext__editor__metadata__title_invalid">Ongeldige metagegevens</string>
     <string name="ext__editor__metadata__message_invalid">De metagegevens voor deze extensie zijn niet geldig, controleer de metagegevenseditor voor details!</string>
-    <string name="ext__editor__dependencies__title">Afhankelijkheden beheren</string>
     <string name="ext__editor__files__title">Archiefbestanden beheren</string>
     <string name="ext__editor__files__type_fonts">Lettertypes</string>
     <string name="ext__editor__files__type_images">Afbeeldingen</string>

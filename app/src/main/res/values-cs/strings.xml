@@ -753,7 +753,6 @@
     <string name="ext__editor__metadata__title">Spravovat metadata</string>
     <string name="ext__editor__metadata__title_invalid">Neplatná metadata</string>
     <string name="ext__editor__metadata__message_invalid">Metadata tohoto rozšíření nejsou platná, zkontrolujte prosím editor metadat pro podrobnosti!</string>
-    <string name="ext__editor__dependencies__title">Spravovat závislosti</string>
     <string name="ext__editor__files__title">Spravovat soubory archivu</string>
     <string name="ext__editor__files__type_fonts">Písma</string>
     <string name="ext__editor__files__type_images">Obrázky</string>

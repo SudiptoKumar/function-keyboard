@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionRow
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.ImeKeyboardBox
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.IncognitoDisplayMode
@@ -62,6 +63,7 @@ fun TextInputLayout(
             .fillMaxWidth()
             .wrapContentHeight(),
     ) {
+        FunctionRow()
         Smartbar()
         if (isActionsOverflowVisible) {
             QuickActionsOverflowPanel()

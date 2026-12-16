@@ -32,6 +32,15 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
     val isRawInputEditor: Boolean
         get() = !isRichInputEditor
 
+    val isPasswordEditor: Boolean
+        get() = when (inputAttributes.variation) {
+            InputAttributes.Variation.PASSWORD,
+            InputAttributes.Variation.VISIBLE_PASSWORD,
+            InputAttributes.Variation.WEB_PASSWORD,
+                -> true
+            else -> false
+        }
+
     val packageName: String?
         get() = base.packageName
 

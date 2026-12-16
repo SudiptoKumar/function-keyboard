@@ -639,7 +639,6 @@
     <string name="ext__editor__metadata__title">Metadaten verwalten</string>
     <string name="ext__editor__metadata__title_invalid">Ungültige Metadaten</string>
     <string name="ext__editor__metadata__message_invalid">Die Meta-Daten für diese Erweiterunf ist nicht gültig, bitte den Meta-Daten-Editor für Details überprüfen!</string>
-    <string name="ext__editor__dependencies__title">Abhängigkeiten verwalten</string>
     <string name="ext__editor__files__title">Archivdateien verwalten</string>
     <string name="ext__editor__files__type_fonts">Schriftarten</string>
     <string name="ext__editor__files__type_images">Bilder</string>

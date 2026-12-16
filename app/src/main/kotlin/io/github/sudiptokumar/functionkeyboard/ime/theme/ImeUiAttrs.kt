@@ -17,6 +17,7 @@
 package io.github.sudiptokumar.functionkeyboard.ime.theme
 
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.asAttrValue
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowMode
@@ -88,6 +89,15 @@ sealed interface ImeUiAttrs {
         allowedValues = ItemType.entries.map { it.name.lowercase() },
     ), ImeUiAttrs {
         override fun encode(value: ItemType): String {
+            return value.name.lowercase()
+        }
+    }
+
+    data object FunctionModifierState : ImeUiAttr.Enumeration<ModifierState>(
+        name = "modifierstate",
+        allowedValues = ModifierState.entries.map { it.name.lowercase() },
+    ), ImeUiAttrs {
+        override fun encode(value: ModifierState): String {
             return value.name.lowercase()
         }
     }

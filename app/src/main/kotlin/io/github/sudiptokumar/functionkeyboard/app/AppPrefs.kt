@@ -28,10 +28,13 @@ import io.github.sudiptokumar.functionkeyboard.ime.core.DisplayLanguageNamesIn
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
 import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionComponentName
 import io.github.sudiptokumar.functionkeyboard.ime.extension.extCoreTheme
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionRowArrangement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.SpaceBarMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.InteractionTimingOptions
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.DEFAULT_SPACE_BAR_LONG_PRESS_ACTION
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.DEFAULT_V_KEY_LONG_PRESS_PASTE
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.FnKeyAction
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.FnKeyArrangement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.ShiftKeyBehavior
@@ -157,6 +160,10 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
 
     val correction = Correction()
     inner class Correction {
+        val autoCorrection = boolean(
+            key = "correction__auto_correction",
+            default = true,
+        )
         val autoSpacePunctuation = boolean(
             key = "correction__auto_space_punctuation",
             default = false,
@@ -281,6 +288,19 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
     }
 
+    val functionRow = FunctionRow()
+    inner class FunctionRow {
+        val enabled = boolean(
+            key = "function_row__enabled",
+            default = true,
+        )
+        val arrangement = custom(
+            key = "function_row__arrangement",
+            default = FunctionRowArrangement.Default,
+            serializer = FunctionRowArrangement.Serializer,
+        )
+    }
+
     val gestures = Gestures()
     inner class Gestures {
         val swipeUp = enum(
@@ -313,7 +333,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
         val spaceBarLongPress = enum(
             key = "gestures__space_bar_long_press",
-            default = SwipeAction.SHOW_INPUT_METHOD_PICKER,
+            default = DEFAULT_SPACE_BAR_LONG_PRESS_ACTION,
+        )
+        val vKeyLongPressPaste = boolean(
+            key = "gestures__v_key_long_press_paste",
+            default = DEFAULT_V_KEY_LONG_PRESS_PASTE,
         )
         val deleteKeySwipeLeft = enum(
             key = "gestures__delete_key_swipe_left",
@@ -363,9 +387,10 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
 
     val inputFeedback = InputFeedback()
     inner class InputFeedback {
+        // Karn default: keyboard sounds OFF, haptic feedback ON.
         val audioEnabled = boolean(
             key = "input_feedback__audio_enabled",
-            default = true,
+            default = false,
         )
         val audioVolume = int(
             key = "input_feedback__audio_volume",
@@ -373,7 +398,7 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
         val audioFeatKeyPress = boolean(
             key = "input_feedback__audio_feat_key_press",
-            default = true,
+            default = false,
         )
         val audioFeatKeyLongPress = boolean(
             key = "input_feedback__audio_feat_key_long_press",
@@ -609,6 +634,10 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
 
     val spelling = Spelling()
     inner class Spelling {
+        val enabled = boolean(
+            key = "spelling__enabled",
+            default = true,
+        )
         val languageMode = enum(
             key = "spelling__language_mode",
             default = SpellingLanguageMode.USE_KEYBOARD_SUBTYPES,
@@ -631,7 +660,9 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         )
         val enabled = boolean(
             key = "suggestion__enabled",
-            default = false,
+            // Suggestions are implemented (bundled offline dictionary), so they
+            // are on by default; existing installs keep their stored choice.
+            default = true,
         )
         val displayMode = enum(
             key = "suggestion__display_mode",

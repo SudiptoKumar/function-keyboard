@@ -750,7 +750,6 @@
     <string name="ext__editor__metadata__title">Управление на мета данни</string>
     <string name="ext__editor__metadata__title_invalid">Недействителни мета данни</string>
     <string name="ext__editor__metadata__message_invalid">Описателните данни на резширението са недействителни. Проверете редактора за описателни данни за подробности!</string>
-    <string name="ext__editor__dependencies__title">Управление на зависимости</string>
     <string name="ext__editor__files__title">Управление на архиви</string>
     <string name="ext__editor__files__type_fonts">Шрифтове</string>
     <string name="ext__editor__files__type_images">Изображения</string>

@@ -139,6 +139,16 @@ class FlorisImeService : LifecycleInputMethodService() {
             return InputMethodUtils.showImePicker(ims)
         }
 
+        fun switchToNextSubtype() {
+            val ims = FlorisImeServiceReference.get() ?: return
+            ims.subtypeManager.switchToNextSubtype()
+        }
+
+        fun switchToPrevSubtype() {
+            val ims = FlorisImeServiceReference.get() ?: return
+            ims.subtypeManager.switchToPrevSubtype()
+        }
+
         fun windowControllerOrNull(): ImeWindowController? {
             val ims = FlorisImeServiceReference.get() ?: return null
             return ims.windowController

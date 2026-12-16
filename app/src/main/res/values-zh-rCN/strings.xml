@@ -751,7 +751,6 @@
     <string name="ext__editor__metadata__title">管理元数据</string>
     <string name="ext__editor__metadata__title_invalid">无效的元数据</string>
     <string name="ext__editor__metadata__message_invalid">此扩展的元数据无效，详情请查看元数据编辑器！</string>
-    <string name="ext__editor__dependencies__title">管理依赖项</string>
     <string name="ext__editor__files__title">管理档案文件</string>
     <string name="ext__editor__files__type_fonts">字体</string>
     <string name="ext__editor__files__type_images">图片</string>

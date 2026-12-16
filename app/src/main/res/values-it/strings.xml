@@ -606,7 +606,6 @@
     <string name="ext__editor__metadata__title">Gestisci metadati</string>
     <string name="ext__editor__metadata__title_invalid">Metadati non validi</string>
     <string name="ext__editor__metadata__message_invalid">I metadati per questa estensione non sono validi, Si prega di controllare l\'editor dei metadati per i dettagli!</string>
-    <string name="ext__editor__dependencies__title">Gestire le dipendenze</string>
     <string name="ext__editor__files__title">Gestire i file di archivio</string>
     <string name="ext__editor__create_component__title">Crea componente</string>
     <string name="ext__editor__create_component__title_theme">Crea tema</string>

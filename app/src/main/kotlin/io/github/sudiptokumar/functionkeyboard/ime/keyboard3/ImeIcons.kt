@@ -52,6 +52,7 @@ object ImeIcons {
     val ToggleAutocorrect = flIcon("toggle_autocorrect")
     val ToggleCompactLayout = flIcon("toggle_compact_layout")
     val ToggleFloatingWindow = flIcon("toggle_floating_window")
+    val ToggleIncognitoMode = flIcon("toggle_incognito_mode")
     val ToggleResizeMode = flIcon("toggle_resize_mode")
     val Undo = flIcon("undo")
     val Voice = flIcon("voice")

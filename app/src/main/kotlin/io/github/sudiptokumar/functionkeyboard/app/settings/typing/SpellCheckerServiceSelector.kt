@@ -37,9 +37,8 @@ import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.lib.util.launchActivity
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidSettings
 import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisCanvasIcon
-import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisErrorCard
+import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisInfoCard
 import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisSimpleCard
-import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisWarningCard
 import io.github.sudiptokumar.functionkeyboard.lib.compose.observeAsState
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 
@@ -77,7 +76,7 @@ fun SpellCheckerServiceSelector(florisSpellCheckerEnabled: MutableState<Boolean>
     Column(modifier = Modifier.padding(horizontal = 8.dp)) {
         if (systemSpellCheckerEnabled == "1") {
             if (systemSpellCheckerId == null) {
-                FlorisWarningCard(
+                FlorisInfoCard(
                     text = stringRes(R.string.pref__spelling__active_spellchecker__summary_none),
                     onClick = openSystemSpellCheckerSettings,
                 )
@@ -118,7 +117,7 @@ fun SpellCheckerServiceSelector(florisSpellCheckerEnabled: MutableState<Boolean>
                 )
             }
         } else {
-            FlorisErrorCard(
+            FlorisInfoCard(
                 text = stringRes(R.string.pref__spelling__active_spellchecker__summary_disabled),
                 onClick = openSystemSpellCheckerSettings,
             )

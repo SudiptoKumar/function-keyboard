@@ -134,6 +134,37 @@
     "font-size": "16sp"
   },
 
+  "function-row": {
+    "font-size": "14sp"
+  },
+  "function-row-key": {
+    "background": "transparent",
+    "foreground": "var(--on-surface)",
+    "font-size": "14sp",
+    "margin": "2dp",
+    "shape": "var(--shape)",
+    "text-align": "center",
+    "text-max-lines": "1"
+  },
+  "function-row-key:pressed": {
+    "background": "var(--surface)",
+    "foreground": "var(--on-surface)"
+  },
+  "function-row-key[modifierstate=`one_shot`]": {
+    "background": "var(--primary)",
+    "foreground": "var(--on-primary)"
+  },
+  "function-row-key[modifierstate=`locked`]": {
+    "background": "var(--primary)",
+    "foreground": "var(--on-primary)",
+    "font-weight": "bold"
+  },
+  "function-row-key-text": {
+    "font-size": "14sp",
+    "text-align": "center",
+    "text-max-lines": "1"
+  },
+
   "smartbar": {
     "font-size": "18sp"
   },
