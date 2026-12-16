@@ -430,8 +430,11 @@ adb shell input swipe 1026 1785 1026 1785 700; sleep 2
 shot 20d-longpress-q-p-numbers
 
 echo "== 21 v1.2.4: symbols pages (dark) =="
+adb shell input keyevent BACK; sleep 2
 adb shell cmd uimode night yes || true
 sleep 3
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
 shot 21-dark-letters-number-hints
 adb shell input tap 80 2225; sleep 3
 shot 21b-symbols1-dark
