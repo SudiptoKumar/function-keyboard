@@ -116,6 +116,18 @@ class ImeController(
     /** Last autocorrect applied, so an immediate backspace can undo it. */
     private var lastAutocorrect: LastAutocorrect? = null
 
+    /**
+     * Selection range spanned by an in-flight autocorrect/suggestion commit.
+     * The editor reports intermediate selections (finish-composing,
+     * set-selection over the old word, commit) before the final one; if
+     * handleUpdateSelection treats those as user cursor moves it re-queries
+     * the editor mid-commit, resurrects the original word ("teh") in local
+     * state, and the next typed letter merges into it, eating the space
+     * (Karn bug 2026-12-16). Selections inside this range are echoes of our
+     * own commit and are ignored; a selection outside it is a real move.
+     */
+    private var pendingCommitRange: IntRange? = null
+
     private data class LastAutocorrect(
         val originalWord: String,
         val correctedWord: String,
@@ -398,6 +410,13 @@ class ImeController(
         }
 
         fun handleUpdateSelection(newSelection: K3TextRange) {
+            val pending = pendingCommitRange
+            if (pending != null) {
+                if (newSelection.min in pending && newSelection.max in pending) {
+                    return
+                }
+                pendingCommitRange = null
+            }
             val content = expectedContentQueue.popUntilOrNull { it.selection == newSelection }
             if (content != null) {
                 if (content.hasSufficientCtx()) {
@@ -697,6 +716,7 @@ class ImeController(
                     composition = null,
                 ),
             )
+            pendingCommitRange = (cursor - wordLength)..newCursor
             if (wordLength == 0) {
                 state.editor.replaceSelection(replacement, null)
             } else {
