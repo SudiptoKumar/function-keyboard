@@ -28,6 +28,7 @@ import dev.patrickgold.jetpref.datastore.ui.DialogSliderPreference
 import dev.patrickgold.jetpref.datastore.ui.ExperimentalJetPrefDatastoreUi
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
 import dev.patrickgold.jetpref.datastore.ui.PreferenceGroup
+import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisInfoCard
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 
@@ -41,7 +42,7 @@ fun GesturesScreen() = FlorisScreen {
         FlorisInfoCard(
             modifier = Modifier.padding(8.dp),
             text = """
-                Glide typing is currently not available and will be re-implemented from the ground up with word suggestions & the new keyboard layout engine. DO NOT file an issue for this missing functionality.
+                Glide typing is not included in this version yet. The swipe gestures below still work, and word suggestions and auto-correction are available in Typing settings.
             """.trimIndent()
         )
 
@@ -135,11 +136,16 @@ fun GesturesScreen() = FlorisScreen {
             ListPreference(
                 prefs.gestures.spaceBarLongPress,
                 title = stringRes(R.string.pref__gestures__space_bar_long_press__label),
-                entries = enumDisplayEntriesOf(SwipeAction::class, "general"),
+                entries = enumDisplayEntriesOf(SwipeAction::class, "spaceBarLongPress"),
             )
         }
 
         PreferenceGroup(title = stringRes(R.string.pref__gestures__other_title)) {
+            SwitchPreference(
+                prefs.gestures.vKeyLongPressPaste,
+                title = stringRes(R.string.pref__gestures__v_key_long_press_paste__label),
+                summary = stringRes(R.string.pref__gestures__v_key_long_press_paste__summary),
+            )
             ListPreference(
                 prefs.gestures.deleteKeySwipeLeft,
                 title = stringRes(R.string.pref__gestures__delete_key_swipe_left__label),

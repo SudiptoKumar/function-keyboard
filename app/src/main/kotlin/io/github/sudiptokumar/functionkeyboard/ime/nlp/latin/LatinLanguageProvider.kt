@@ -1,5 +1,5 @@
 /*
- * Copyright (C) 2022-2025 The FlorisBoard Contributors
+ * Copyright (C) 2022-2026 The FlorisBoard Contributors
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,58 +23,66 @@ import io.github.sudiptokumar.functionkeyboard.ime.nlp.SpellingProvider
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SpellingResult
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionProvider
+import io.github.sudiptokumar.functionkeyboard.ime.nlp.WordSuggestionCandidate
+import io.github.sudiptokumar.functionkeyboard.lib.android.readText
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
-import io.github.sudiptokumar.functionkeyboard.lib.android.readText
-import io.github.sudiptokumar.functionkeyboard.lib.kotlin.guardedByLock
 import org.k3lp.runtime.K3Content
 
+/**
+ * Offline English suggestion/spelling provider backed by the bundled
+ * word-frequency dictionary asset (`ime/dict/data.json`, ~50k words).
+ *
+ * Only English subtypes are served; other languages honestly return no
+ * suggestions and unspecified spelling results instead of wrong-language ones.
+ */
 class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProvider {
     companion object {
-        // Default user ID used for all subtypes, unless otherwise specified.
-        // See `ime/core/Subtype.kt` Line 210 and 211 for the default usage
         const val ProviderId = "io.github.sudiptokumar.functionkeyboard.nlp.providers.latin"
+        private const val DICTIONARY_ASSET_PATH = "ime/dict/data.json"
     }
 
     private val appContext by context.appContext()
 
-    private val wordData = guardedByLock { mutableMapOf<String, Int>() }
-    private val wordDataSerializer = MapSerializer(String.serializer(), Int.serializer())
+    private val loadMutex = Mutex()
+    @Volatile
+    private var dictionary: EnglishDictionary? = null
+
+    /** Words the user long-pressed to remove; kept for the process lifetime. */
+    private val removedWords = mutableSetOf<String>()
 
     override val providerId = ProviderId
 
     override suspend fun create() {
-        // Here we initialize our provider, set up all things which are not language dependent.
+        // Nothing language independent to set up; the dictionary loads lazily.
     }
 
-    override suspend fun preload(subtype: Subtype) = withContext(Dispatchers.IO) {
-        // Here we have the chance to preload dictionaries and prepare a neural network for a specific language.
-        // Is kept in sync with the active keyboard subtype of the user, however a new preload does not necessary mean
-        // the previous language is not needed anymore (e.g. if the user constantly switches between two subtypes)
+    override suspend fun preload(subtype: Subtype) {
+        if (isEnglish(subtype)) ensureDictionaryLoaded()
+    }
 
-        // To read a file from the APK assets the following methods can be used:
-        // appContext.assets.open()
-        // appContext.assets.reader()
-        // appContext.assets.bufferedReader()
-        // appContext.assets.readText()
-        // To copy an APK file/dir to the file system cache (appContext.cacheDir), the following methods are available:
-        // appContext.assets.copy()
-        // appContext.assets.copyRecursively()
+    private fun isEnglish(subtype: Subtype): Boolean =
+        subtype.locales().any { it.language == "en" }
 
-        // The subtype we get here contains a lot of data, however we are only interested in subtype.primaryLocale and
-        // subtype.secondaryLocales.
-
-        wordData.withLock { wordData ->
-            if (wordData.isEmpty()) {
-                // Here we use readText() because the test dictionary is a json dictionary
-                val rawData = appContext.assets.readText("ime/dict/data.json")
-                val jsonData = Json.decodeFromString(wordDataSerializer, rawData)
-                wordData.putAll(jsonData)
-            }
+    private suspend fun ensureDictionaryLoaded(): EnglishDictionary? {
+        dictionary?.let { return it }
+        return loadMutex.withLock {
+            dictionary ?: withContext(Dispatchers.IO) {
+                runCatching {
+                    val rawData = appContext.assets.readText(DICTIONARY_ASSET_PATH)
+                    val wordData = Json.decodeFromString(
+                        MapSerializer(String.serializer(), Int.serializer()),
+                        rawData,
+                    )
+                    EnglishDictionary(wordData)
+                }.getOrNull()
+            }.also { dictionary = it }
         }
     }
 
@@ -87,14 +95,17 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         allowPossiblyOffensive: Boolean,
         isPrivateSession: Boolean,
     ): SpellingResult {
-        return when (word.lowercase()) {
-            // Use typo for typing errors
-            "typo" -> SpellingResult.typo(arrayOf("typo1", "typo2", "typo3"))
-            // Use grammar error if the algorithm can detect this. On Android 11 and lower grammar errors are visually
-            // marked as typos due to a lack of support
-            "gerror" -> SpellingResult.grammarError(arrayOf("grammar1", "grammar2", "grammar3"))
-            // Use valid word for valid input
-            else -> SpellingResult.validWord()
+        if (!isEnglish(subtype)) return SpellingResult.unspecified()
+        val dict = ensureDictionaryLoaded() ?: return SpellingResult.unspecified()
+        return when (val verdict = dict.spellCheck(word)) {
+            is EnglishDictionary.SpellVerdict.Valid -> SpellingResult.validWord()
+            is EnglishDictionary.SpellVerdict.Typo -> SpellingResult.typo(
+                verdict.suggestions
+                    .filter { allowPossiblyOffensive || it !in EnglishDictionary.POSSIBLY_OFFENSIVE_WORDS }
+                    .take(maxSuggestionCount.coerceAtLeast(0))
+                    .toTypedArray(),
+                isHighConfidenceResult = verdict.suggestions.isNotEmpty(),
+            )
         }
     }
 
@@ -105,25 +116,42 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         allowPossiblyOffensive: Boolean,
         isPrivateSession: Boolean,
     ): List<SuggestionCandidate> {
-        return emptyList()
-        /*val word = content.composingText.ifBlank { "next" }
-        val suggestions = buildList {
-            for (n in 0 until maxCandidateCount) {
-                add(WordSuggestionCandidate(
-                    text = "$word$n",
-                    secondaryText = if (n % 2 == 1) "secondary" else null,
-                    confidence = 0.5,
-                    isEligibleForAutoCommit = false,//n == 0 && word.startsWith("auto"),
-                    // We set ourselves as the source provider so we can get notify events for our candidate
-                    sourceProvider = this@LatinLanguageProvider,
-                ))
+        if (!isEnglish(subtype) || maxCandidateCount <= 0) return emptyList()
+        val typedWord = content.compositionText?.takeIf { it.isNotBlank() }
+            ?: AutocorrectRules.wordBeforeCursor(content.surroundingText.textBefore)
+            ?: return emptyList()
+        // Only plain letter words get dictionary suggestions (no emails, URLs,
+        // numbers or emoji-shortcode queries, which other providers handle).
+        if (typedWord.any { !it.isLetter() && it != '\'' }) return emptyList()
+        val dict = ensureDictionaryLoaded() ?: return emptyList()
+        return dict.suggestWords(typedWord.lowercase(), maxCandidateCount)
+            .filter { suggestion ->
+                suggestion.word !in removedWords &&
+                    (allowPossiblyOffensive ||
+                        suggestion.word == typedWord.lowercase() ||
+                        suggestion.word !in EnglishDictionary.POSSIBLY_OFFENSIVE_WORDS)
             }
-        }
-        return suggestions*/
+            .map { suggestion ->
+                WordSuggestionCandidate(
+                    text = AutocorrectRules.applyCasing(typedWord, suggestion.word),
+                    confidence = dict.frequency(suggestion.word) / 255.0,
+                    isEligibleForAutoCommit = suggestion.isAutoCommitEligible,
+                    sourceProvider = this,
+                )
+            }
+    }
+
+    /**
+     * Synchronous autocorrect lookup for the typing path. Returns null when the
+     * dictionary has not finished loading yet or the word must not be corrected;
+     * never blocks the caller on asset IO.
+     */
+    fun autocorrect(typedWord: String): String? {
+        val dict = dictionary ?: return null
+        return AutocorrectRules.correctionFor(typedWord, dict)
     }
 
     override suspend fun notifySuggestionAccepted(subtype: Subtype, candidate: SuggestionCandidate) {
-        // We can use flogDebug, flogInfo, flogWarning and flogError for debug logging, which is a wrapper for Logcat
         flogDebug { candidate.toString() }
     }
 
@@ -132,20 +160,22 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
     }
 
     override suspend fun removeSuggestion(subtype: Subtype, candidate: SuggestionCandidate): Boolean {
-        flogDebug { candidate.toString() }
-        return false
+        removedWords.add(candidate.text.toString().lowercase())
+        return true
     }
 
     override suspend fun getListOfWords(subtype: Subtype): List<String> {
-        return wordData.withLock { it.keys.toList() }
+        if (!isEnglish(subtype)) return emptyList()
+        return ensureDictionaryLoaded()?.allWords() ?: emptyList()
     }
 
     override suspend fun getFrequencyForWord(subtype: Subtype, word: String): Double {
-        return wordData.withLock { it.getOrDefault(word, 0) / 255.0 }
+        if (!isEnglish(subtype)) return 0.0
+        val dict = ensureDictionaryLoaded() ?: return 0.0
+        return dict.frequency(word.lowercase()) / 255.0
     }
 
     override suspend fun destroy() {
-        // Here we have the chance to de-allocate memory and finish our work. However this might never be called if
-        // the app process is killed (which will most likely always be the case).
+        dictionary = null
     }
 }

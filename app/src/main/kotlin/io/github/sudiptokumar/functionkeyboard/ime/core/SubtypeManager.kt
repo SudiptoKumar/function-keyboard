@@ -57,12 +57,27 @@ class SubtypeManager(context: Context) {
         prefs.localization.subtypes.asFlow().collectLatestIn(scope) { listRaw ->
             flogDebug { listRaw }
             val list = if (listRaw.isNotBlank()) {
-                SubtypeJsonConfig.decodeFromString<List<Subtype>>(listRaw)
+                runCatching {
+                    SubtypeJsonConfig.decodeFromString<List<Subtype>>(listRaw)
+                }.getOrDefault(emptyList())
             } else {
                 emptyList()
             }
-            subtypes = list
-            evaluateActiveSubtype(list)
+            if (list.isEmpty()) {
+                // Fresh install (or every language removed under an older
+                // version): seed English/QWERTY as a real added language so
+                // the list is never empty and the keyboard that loads is the
+                // one the settings screen shows. Persisting re-emits through
+                // this flow with the seeded list. A stored non-empty list is
+                // never touched.
+                val seeded = listOf(Subtype.DEFAULT.copy(id = SEEDED_DEFAULT_ID))
+                subtypes = seeded
+                persistNewSubtypeList(seeded)
+                evaluateActiveSubtype(seeded)
+            } else {
+                subtypes = list
+                evaluateActiveSubtype(list)
+            }
         }
     }
 
@@ -95,11 +110,17 @@ class SubtypeManager(context: Context) {
      *  that the subtype already exists.
      */
     fun addSubtype(subtype: Subtype): Boolean {
-        val subtypeToAdd = subtype.copy(id = System.currentTimeMillis())
         val subtypeList = subtypes
         if (subtypeList.find { it.equalsExcludingId(subtype) } != null) {
             return false
         }
+        // Store the resolved layout explicitly and keep ids unique even for
+        // two languages added within the same millisecond.
+        val newId = maxOf(System.currentTimeMillis(), (subtypeList.maxOfOrNull { it.id } ?: 0L) + 1)
+        val subtypeToAdd = subtype.copy(
+            id = newId,
+            layoutId = subtype.layoutId.ifBlank { LanguageCatalog.layoutFor(subtype).layoutId },
+        )
         val newSubtypeList = subtypeList + subtypeToAdd
         persistNewSubtypeList(newSubtypeList)
         return true
@@ -145,6 +166,11 @@ class SubtypeManager(context: Context) {
      */
     fun removeSubtype(subtypeToRemove: Subtype) {
         val subtypeList = subtypes
+        // The last remaining language cannot be removed; the keyboard must
+        // always have a language to type with.
+        if (subtypeList.size <= 1) {
+            return
+        }
         val indexToRemove = subtypeList.indexOf(subtypeToRemove)
         if (indexToRemove in subtypeList.indices) {
             val newSubtypeList = subtypeList.mapIndexedNotNull { n, subtype ->
@@ -164,6 +190,7 @@ class SubtypeManager(context: Context) {
      */
     fun switchToPrevSubtype() = scope.launch {
         val subtypeList = subtypes
+        if (subtypeList.size < 2) return@launch
         val cachedActiveSubtype = activeSubtype
         var triggerNextSubtype = false
         var newActiveSubtype: Subtype = Subtype.DEFAULT
@@ -187,6 +214,7 @@ class SubtypeManager(context: Context) {
      */
     fun switchToNextSubtype() = scope.launch {
         val subtypeList = subtypes
+        if (subtypeList.size < 2) return@launch
         val cachedActiveSubtype = activeSubtype
         var triggerNextSubtype = false
         var newActiveSubtype: Subtype = Subtype.DEFAULT
@@ -210,5 +238,10 @@ class SubtypeManager(context: Context) {
             activeSubtype = getSubtypeById(id)!!
             prefs.localization.activeSubtypeId.set(id)
         }
+    }
+
+    private companion object {
+        /** Stable id for the English/QWERTY language seeded on a fresh install. */
+        const val SEEDED_DEFAULT_ID = 1L
     }
 }

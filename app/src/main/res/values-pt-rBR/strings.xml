@@ -619,7 +619,6 @@
     <string name="ext__editor__metadata__title">Gerenciar metadados</string>
     <string name="ext__editor__metadata__title_invalid">Metadados inválidos</string>
     <string name="ext__editor__metadata__message_invalid">Os metadados para esta extensão não são válidos, verifique o editor de metadados para obter detalhes!</string>
-    <string name="ext__editor__dependencies__title">Gerenciar dependências</string>
     <string name="ext__editor__files__title">Gerenciar arquivos compactados</string>
     <string name="ext__editor__create_component__title">Criar componente</string>
     <string name="ext__editor__create_component__title_theme">Criar tema</string>

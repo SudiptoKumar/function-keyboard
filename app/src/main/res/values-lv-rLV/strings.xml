@@ -698,7 +698,6 @@
     <string name="ext__editor__metadata__title">Pārvaldīt metadatus</string>
     <string name="ext__editor__metadata__title_invalid">Nederīgi metadati</string>
     <string name="ext__editor__metadata__message_invalid">Šī paplašinājuma metadati ir nederīgi. Lūgums skatīt izklāstu metadatu labotājā.</string>
-    <string name="ext__editor__dependencies__title">Pārvaldīt atkarības</string>
     <string name="ext__editor__files__title">Pārvaldīt arhīva datnes</string>
     <string name="ext__editor__files__type_fonts">Fonti</string>
     <string name="ext__editor__files__type_images">Attēli</string>

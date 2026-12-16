@@ -65,6 +65,12 @@ object FlorisImeSizing {
         return remember { derivedStateOf { imeState.effRowCount } }
     }
 
+    /**
+     * The number of smartbar-height rows above the keyboard. This counts
+     * the smartbar rows plus the function row, which has the same height
+     * as a smartbar row, so window resize math and [imeUiHeight] stay
+     * correct when the function row is shown.
+     */
     @Composable
     fun smartbarRowCountAsState(): State<Int> {
         val prefs by FlorisPreferenceStore
@@ -72,9 +78,10 @@ object FlorisImeSizing {
         val smartbarLayout by prefs.smartbar.layout.collectAsState()
         val extendedActionsExpanded by prefs.smartbar.extendedActionsExpanded.collectAsState()
         val extendedActionsPlacement by prefs.smartbar.extendedActionsPlacement.collectAsState()
+        val functionRowEnabled by prefs.functionRow.enabled.collectAsState()
         return remember {
             derivedStateOf {
-                if (smartbarEnabled) {
+                val smartbarRowCount = if (smartbarEnabled) {
                     if (smartbarLayout == SmartbarLayout.SUGGESTIONS_ACTIONS_EXTENDED && extendedActionsExpanded &&
                         extendedActionsPlacement != ExtendedActionsPlacement.OVERLAY_APP_UI) {
                         2
@@ -84,6 +91,7 @@ object FlorisImeSizing {
                 } else {
                     0
                 }
+                smartbarRowCount + if (functionRowEnabled) 1 else 0
             }
         }
     }

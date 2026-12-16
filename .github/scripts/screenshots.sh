@@ -156,22 +156,110 @@ adb shell input text "hello%sfunction%skeyboard" || true
 sleep 2
 shot 05-keyboard-smartbar
 
-# The IME window is not in uiautomator dumps, so smartbar panel taps use
-# coordinates for the 1080x2400 emulator profile (from Phase 0 keyboard
-# screenshot): smartbar row y=1625, clipboard icon x=645, overflow x=885.
-echo "== 06 emoji panel (via smartbar overflow) =="
-adb shell input tap 885 1625; sleep 3
-shot 06a-smartbar-overflow
-# Media/emoji is the first hidden dynamic action in the overflow grid.
+# IME window not in uiautomator dumps: coordinates for 1080x2400 profile
+# from run1 screenshots: function row y=1545 (Ctrl x=340), smartbar
+# suggestions strip y=1655 (expand arrow x=55), globe key (320,2225).
+echo "== 05b Ctrl one-shot / locked / F-keys =="
+adb shell input tap 340 1545; sleep 2
+shot 05b-ctrl-oneshot
+adb shell input tap 340 1545; sleep 1
+adb shell "input tap 340 1545; input tap 340 1545"; sleep 2
+shot 05c-ctrl-locked
+adb shell input tap 340 1545; sleep 1
+adb shell input swipe 950 1545 150 1545 300; sleep 2
+adb shell input swipe 950 1545 150 1545 300; sleep 2
+shot 05d-function-fkeys
+adb shell input swipe 150 1545 950 1545 300; sleep 1
+adb shell input swipe 150 1545 950 1545 300; sleep 2
+
+echo "== 05e autocorrect teh -> the =="
+# tap real keys (adb input text bypasses the IME): space t e h space
+adb shell input tap 590 2225; sleep 1
+adb shell input tap 485 1775; sleep 1
+adb shell input tap 270 1775; sleep 1
+adb shell input tap 700 1885; sleep 1
+shot 05e0-suggestions-teh
+adb shell input tap 590 2225; sleep 2
+shot 05e-autocorrect
+
+echo "== 06 smartbar actions / emoji / clipboard =="
+shot 06a-smartbar-actions
+# actions row icons (from 05e): clipboard x=645, overflow x=885
+adb shell input tap 885 1655; sleep 3
+shot 06a2-smartbar-overflow
 adb shell input tap 135 1780; sleep 3
 shot 06-emoji-panel
-
-echo "== 07 clipboard panel =="
-# ABC key (bottom-left of emoji panel) returns to the keyboard, then tap
-# the clipboard smartbar icon. (BACK would hide the IME entirely.)
 adb shell input tap 70 2220; sleep 3
-adb shell input tap 645 1625; sleep 3
+adb shell input tap 645 1655; sleep 3
 shot 07-clipboard-panel
+adb shell input keyevent BACK; sleep 2
+
+echo "== 08 languages: add Bangla =="
+tap_text "Languages" || true
+sleep 3
+shot 08-languages
+tap_text "Add language" || true
+sleep 3
+shot 08b-add-language
+tap_class "EditText" || true
+sleep 2
+adb shell input text "Bangla" || true
+sleep 2
+shot 08c-add-language-search
+adb shell input tap 1005 1145; sleep 2
+sleep 3
+shot 08d-languages-added
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 09 globe tap switches language =="
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+adb shell input tap 320 2225; sleep 3
+shot 09-globe-bangla
+adb shell input tap 320 2225; sleep 3
+shot 09b-globe-back-english
+adb shell input keyevent BACK; sleep 2
+
+echo "== 10 typing settings (no red banners) =="
+tap_text "Typing" || { swipe_up; tap_text "Typing" || true; }
+sleep 3
+shot 10-typing
+swipe_up; sleep 2
+shot 10b-typing-scroll
+adb shell input keyevent BACK; sleep 2
+
+echo "== 11 gestures settings =="
+tap_text "Gestures and glide typing" || { swipe_up; tap_text "Gestures and glide typing" || true; }
+sleep 3
+shot 11-gestures
+swipe_up; sleep 2
+shot 11b-gestures-scroll
+adb shell input keyevent BACK; sleep 2
+
+echo "== 12 function row settings =="
+tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
+sleep 3
+shot 12-function-settings
+adb shell input keyevent BACK; sleep 2
+
+echo "== 13 sounds and vibration (sound off, haptic on) =="
+tap_text "Keyboard" || { swipe_up; tap_text "Keyboard" || true; }
+sleep 3
+tap_text "Sounds and vibration" || { swipe_up; tap_text "Sounds and vibration" || true; }
+sleep 3
+shot 13-sounds-vibration
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 14 dark mode keyboard =="
+adb shell cmd uimode night yes || true
+sleep 3
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+shot 14-dark-keyboard
+adb shell cmd uimode night no || true
+sleep 2
 
 ls -lh "$OUT"
 echo "journey done"

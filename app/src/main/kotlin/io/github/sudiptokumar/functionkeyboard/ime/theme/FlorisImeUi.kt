@@ -259,6 +259,22 @@ enum class FlorisImeUi(
         resId = R.string.snygg__rule_element__extracted_landscape_input_action,
     ),
 
+    FunctionRow(
+        elementName = "function-row",
+        resId = R.string.snygg__rule_element__function_row,
+    ),
+    FunctionRowKey(
+        elementName = "function-row-key",
+        resId = R.string.snygg__rule_element__function_row_key,
+        attributes = listOf(
+            ImeUiAttrs.FunctionModifierState,
+        ),
+    ),
+    FunctionRowKeyText(
+        elementName = "function-row-key-text",
+        resId = R.string.snygg__rule_element__function_row_key_text,
+    ),
+
     GlideTrail(
         elementName = "glide-trail",
         resId = R.string.snygg__rule_element__glide_trail,

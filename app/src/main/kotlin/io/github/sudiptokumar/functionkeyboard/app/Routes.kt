@@ -58,15 +58,12 @@ import io.github.sudiptokumar.functionkeyboard.app.settings.clipboard.ClipboardS
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.DictionaryScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.UserDictionaryScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.dictionary.UserDictionaryType
+import io.github.sudiptokumar.functionkeyboard.app.settings.functionrow.FunctionRowScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.gestures.GesturesScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.keyboard.FnKeyScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.keyboard.InputFeedbackScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.keyboard.KeyboardScreen
-import io.github.sudiptokumar.functionkeyboard.app.settings.localization.LanguagePackManagerScreen
-import io.github.sudiptokumar.functionkeyboard.app.settings.localization.LanguagePackManagerScreenAction
 import io.github.sudiptokumar.functionkeyboard.app.settings.localization.LocalizationScreen
-import io.github.sudiptokumar.functionkeyboard.app.settings.localization.SelectLocaleScreen
-import io.github.sudiptokumar.functionkeyboard.app.settings.localization.SubtypeEditorScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.media.MediaScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.smartbar.SmartbarScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.ThemeScreen
@@ -113,22 +110,6 @@ object Routes {
         object Localization
 
         @Serializable
-        @Deeplink("settings/localization/select-locale")
-        object SelectLocale
-
-        @Serializable
-        @Deeplink("settings/localization/language-pack-manage")
-        data class LanguagePackManager(val action: LanguagePackManagerScreenAction)
-
-        @Serializable
-        @Deeplink("settings/localization/subtype/add")
-        object SubtypeAdd
-
-        @Serializable
-        @Deeplink("settings/localization/subtype/edit")
-        data class SubtypeEdit(val id: Long)
-
-        @Serializable
         @Deeplink("settings/theme")
         object Theme
 
@@ -151,6 +132,10 @@ object Routes {
         @Serializable
         @Deeplink("settings/smartbar")
         object Smartbar
+
+        @Serializable
+        @Deeplink("settings/function-row")
+        object FunctionRow
 
         @Serializable
         @Deeplink("settings/typing")
@@ -284,16 +269,6 @@ object Routes {
             composableWithDeepLink(Settings.Home::class) { HomeScreen() }
 
             composableWithDeepLink(Settings.Localization::class) { LocalizationScreen() }
-            composableWithDeepLink(Settings.SelectLocale::class) { SelectLocaleScreen() }
-            composableWithDeepLink(Settings.LanguagePackManager::class) { navBackStack ->
-                val payload = navBackStack.toRoute<Settings.LanguagePackManager>()
-                LanguagePackManagerScreen(payload.action)
-            }
-            composableWithDeepLink(Settings.SubtypeAdd::class) { SubtypeEditorScreen(null) }
-            composableWithDeepLink(Settings.SubtypeEdit::class) { navBackStack ->
-                val payload = navBackStack.toRoute<Settings.SubtypeEdit>()
-                SubtypeEditorScreen(payload.id)
-            }
 
             composableWithDeepLink(Settings.Theme::class) { ThemeScreen() }
             composableWithDeepLink(Settings.ThemeSelection::class) { navBackStack ->
@@ -306,6 +281,8 @@ object Routes {
             composableWithDeepLink(Settings.Keyboard.InputFeedback::class) { InputFeedbackScreen() }
 
             composableWithDeepLink(Settings.Smartbar::class) { SmartbarScreen() }
+
+            composableWithDeepLink(Settings.FunctionRow::class) { FunctionRowScreen() }
 
             composableWithDeepLink(Settings.Typing::class) { TypingScreen() }
 

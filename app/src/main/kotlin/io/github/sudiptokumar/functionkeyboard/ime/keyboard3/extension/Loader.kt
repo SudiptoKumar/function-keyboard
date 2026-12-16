@@ -35,9 +35,17 @@ import org.k3lp.model.compileToModel
 
 private val SCOPE_FOUNDATION = K3Descriptor("fl", "ext", "io.github.sudiptokumar.functionkeyboard.k3.foundation")
 
+/**
+ * Loads the bundled keyboard3 file for [keyboardFile] (a path inside the k3
+ * foundation extension, e.g. `keyboard/qwerty.xml` as resolved by
+ * [io.github.sudiptokumar.functionkeyboard.ime.core.LanguageCatalog]) and
+ * switches the IME to it. The file must come from the active language; the
+ * previous placeholder always loaded the German QWERTZ keyboard, which is
+ * why a fresh install typed German while settings promised English/QWERTY.
+ */
 // TODO this is just a placeholder testing code, must be replaced by proper logic & extension-aware logic
 @OptIn(WillRequireMigrationToRichErrors::class)
-suspend fun loadFoundationKeyboard(imeController: ImeController, storage: Storage) {
+suspend fun loadFoundationKeyboard(imeController: ImeController, storage: Storage, keyboardFile: String) {
     suspend fun loadAssetFile(path: String): TextSourceFile {
         val xml = withContext(Dispatchers.IO) {
             val ref = FlorisRef.assets("extensions/io.github.sudiptokumar.functionkeyboard.k3.foundation/$path")
@@ -58,7 +66,7 @@ suspend fun loadFoundationKeyboard(imeController: ImeController, storage: Storag
         displays = listOf("flex://io.github.sudiptokumar.functionkeyboard.k3.foundation/displays-implied.xml"),
         keys = listOf("flex://io.github.sudiptokumar.functionkeyboard.k3.foundation/keys-implied.xml"),
     )
-    val file = loadAssetFile("keyboard/qwertz.xml")
+    val file = loadAssetFile(keyboardFile)
     val result = file.compileToModel(importResolver, impliedImports)
     for (report in result.reports) {
         flogError { report.cause?.stackTraceToString() ?: "" }

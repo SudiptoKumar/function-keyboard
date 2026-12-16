@@ -1,0 +1,157 @@
+/*
+ * Copyright (C) 2026 The FlorisBoard Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
+
+import io.kotest.core.spec.style.FunSpec
+import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.shouldBe
+
+/**
+ * Frequencies mirror the bundled `ime/dict/data.json` values for these words,
+ * including low-frequency misspellings present in that list ("teh", "recieve").
+ */
+private val dictionary = EnglishDictionary(
+    mapOf(
+        "the" to 255, "that" to 254, "this" to 254, "they" to 254, "their" to 253,
+        "there" to 253, "teh" to 155, "ten" to 237, "tea" to 228,
+        "help" to 248, "held" to 242, "hell" to 238, "hello" to 226,
+        "receive" to 232, "recieve" to 131, "relieve" to 192,
+        "don't" to 253, "dont" to 228, "done" to 247,
+        "can't" to 250, "cant" to 215, "can" to 254,
+        "i'm" to 253, "im" to 226, "i" to 254,
+        "form" to 243, "from" to 254, "for" to 254,
+        "thanks" to 244, "thank" to 245,
+        "keyboard" to 208, "keyword" to 172,
+        "exam" to 209, "emma" to 212,
+        "which" to 253, "with" to 254, "wich" to 147,
+        "vai" to 130, "via" to 236, "ami" to 172, "am" to 245,
+        "karen" to 206, "earn" to 219, "karl" to 205,
+        "ill" to 229, "i'll" to 244,
+        "world" to 251, "wild" to 230,
+        "suggestion" to 211, "finance" to 227, "finale" to 204,
+    ),
+)
+
+class EnglishDictionaryTest : FunSpec({
+
+    context("lookup") {
+        test("known and unknown words") {
+            dictionary.contains("the") shouldBe true
+            dictionary.contains("karn") shouldBe false
+            dictionary.frequency("the") shouldBe 255
+            dictionary.frequency("karn") shouldBe 0
+        }
+    }
+
+    context("prefix completions") {
+        test("ranked by frequency, typed word excluded") {
+            dictionary.prefixCompletions("th", 3) shouldBe listOf("the", "that", "they")
+            dictionary.prefixCompletions("hel", 3) shouldBe listOf("help", "held", "hell")
+            dictionary.prefixCompletions("the", 5) shouldNotContain "the"
+        }
+
+        test("no matches for unknown prefix") {
+            dictionary.prefixCompletions("zzz", 5) shouldBe emptyList()
+            dictionary.prefixCompletions("", 5) shouldBe emptyList()
+        }
+    }
+
+    context("correction ranking") {
+        test("transposition towards a common word ranks first") {
+            dictionary.corrections("teh", 3).first().word shouldBe "the"
+            dictionary.corrections("exma", 3).first().word shouldBe "exam"
+        }
+
+        test("missing letter beats replacement") {
+            dictionary.corrections("wich", 3).first().word shouldBe "which"
+            dictionary.corrections("keybord", 3).first().word shouldBe "keyboard"
+        }
+    }
+
+    context("suggestions") {
+        test("known word is offered first with completions") {
+            val suggestions = dictionary.suggestWords("hel", 5)
+            suggestions.map { it.word } shouldContain "help"
+            suggestions.none { it.isAutoCommitEligible } shouldBe true
+        }
+
+        test("autocorrect candidate leads and is auto-commit eligible") {
+            val suggestions = dictionary.suggestWords("teh", 5)
+            suggestions.first().word shouldBe "the"
+            suggestions.first().isAutoCommitEligible shouldBe true
+            suggestions.map { it.word } shouldContain "teh"
+        }
+
+        test("misspelling offers its correction") {
+            dictionary.suggestWords("recieve", 5).first().word shouldBe "receive"
+            dictionary.suggestWords("sugestion", 5).first().word shouldBe "suggestion"
+        }
+    }
+
+    context("autocorrect") {
+        test("common misspellings are corrected") {
+            dictionary.autocorrectWord("teh") shouldBe "the"
+            dictionary.autocorrectWord("recieve") shouldBe "receive"
+            dictionary.autocorrectWord("wich") shouldBe "which"
+            dictionary.autocorrectWord("wrld") shouldBe "world"
+            dictionary.autocorrectWord("finace") shouldBe "finance"
+            dictionary.autocorrectWord("i") shouldBe "I"
+        }
+
+        test("missing-apostrophe contractions are corrected") {
+            dictionary.autocorrectWord("dont") shouldBe "don't"
+            dictionary.autocorrectWord("cant") shouldBe "can't"
+            dictionary.autocorrectWord("im") shouldBe "i'm"
+        }
+
+        test("real words are left alone") {
+            dictionary.autocorrectWord("form") shouldBe null
+            dictionary.autocorrectWord("hello") shouldBe null
+            dictionary.autocorrectWord("thanks") shouldBe null
+            dictionary.autocorrectWord("ill") shouldBe null
+            dictionary.autocorrectWord("the") shouldBe null
+        }
+
+        test("names and short non-English words are left alone") {
+            dictionary.autocorrectWord("karn") shouldBe null
+            dictionary.autocorrectWord("vai") shouldBe null
+            dictionary.autocorrectWord("ami") shouldBe null
+        }
+    }
+
+    context("spell check") {
+        test("valid words") {
+            dictionary.spellCheck("hello") shouldBe EnglishDictionary.SpellVerdict.Valid
+            dictionary.spellCheck("Hello") shouldBe EnglishDictionary.SpellVerdict.Valid
+        }
+
+        test("capitalized unknowns are treated as names, all-caps as acronyms") {
+            dictionary.spellCheck("Karn") shouldBe EnglishDictionary.SpellVerdict.Valid
+            dictionary.spellCheck("PSTU") shouldBe EnglishDictionary.SpellVerdict.Valid
+        }
+
+        test("misspellings are typos with suggestions") {
+            val verdict = dictionary.spellCheck("recieve")
+            (verdict is EnglishDictionary.SpellVerdict.Typo) shouldBe true
+            (verdict as EnglishDictionary.SpellVerdict.Typo).suggestions shouldContain "receive"
+            val unknown = dictionary.spellCheck("keybord")
+            (unknown is EnglishDictionary.SpellVerdict.Typo) shouldBe true
+            (unknown as EnglishDictionary.SpellVerdict.Typo).suggestions shouldContain "keyboard"
+        }
+    }
+})

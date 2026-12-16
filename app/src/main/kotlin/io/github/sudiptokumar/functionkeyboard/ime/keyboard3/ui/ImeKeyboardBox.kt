@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -59,7 +60,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
 import io.github.sudiptokumar.functionkeyboard.ime.theme.ImeUiAttrs
 import io.github.sudiptokumar.functionkeyboard.ime.theme.putAttr
 import io.github.sudiptokumar.functionkeyboard.ime.window.LocalWindowController
-import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
+import io.github.sudiptokumar.functionkeyboard.subtypeManager
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -105,12 +106,15 @@ fun ImeKeyboardBox(
 
     val spaceBarMode by prefs.keyboard.spaceBarMode.collectAsState()
     val displayLanguageNamesIn by prefs.localization.displayLanguageNamesIn.collectAsState()
-    val spaceBarDisplayOverride = remember(model, spaceBarMode, displayLanguageNamesIn) {
+    // The spacebar names the active added language, not the loaded keyboard
+    // file's locale (the file may be shared, e.g. QWERTY for many languages).
+    val subtypeManager by LocalContext.current.subtypeManager()
+    val activeSubtype by subtypeManager.activeSubtypeFlow.collectAsState()
+    val spaceBarDisplayOverride = remember(activeSubtype, spaceBarMode, displayLanguageNamesIn) {
         when (spaceBarMode) {
             SpaceBarMode.NOTHING -> K3String.Empty
             SpaceBarMode.CURRENT_LANGUAGE -> {
-                // TODO this might not be the right locale, get from new suntypes once impl
-                val locale = FlorisLocale.from(model.locales.getOrElse(0) { "en" })
+                val locale = activeSubtype.primaryLocale
                 when (displayLanguageNamesIn) {
                     DisplayLanguageNamesIn.SYSTEM_LOCALE -> locale.displayName()
                     DisplayLanguageNamesIn.NATIVE_LOCALE -> locale.displayName(locale)

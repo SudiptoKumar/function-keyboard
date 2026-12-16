@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+Copyright 2026 The FlorisBoard Contributors
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<!-- Generated from the bundled legacy layout "jcuken_ukrainian.json" (same rows, same
+     lower/upper key pairs) for the keyboard3 engine. Regenerate rather than
+     hand-editing letter rows. -->
+<keyboard3 xmlns="https://schemas.unicode.org/cldr/45/keyboard3" conformsTo="45" locale="uk">
+    <info author="Function Keyboard contributors" name="Ukrainian (JCUKEN)" layout="jcuken_ukrainian" indicator="UK" />
+
+    <displays>
+        <display keyId="base" display="${base_display}" />
+        <display keyId="base-to-shift" display="@fl:icon/shift" />
+        <display keyId="shift-to-base" display="@fl:icon/shift" />
+        <display keyId="symbol-1" display="${symbol_1_display}" />
+        <display keyId="symbol-2" display="${symbol_2_display}" />
+        <display keyId="numeric" display="${numeric_display}" />
+        <display keyId="base-numeric" display="${base_display}" />
+        <display keyId="symbols-numeric" display="${symbol_1_display}" />
+        <display keyId="space-numeric" display="@fl:icon/space_bar" />
+    </displays>
+
+    <keys>
+        <import base="cldr" path="45/keys-Zyyy-punctuation.xml" />
+        <import base="cldr" path="45/keys-Zyyy-currency.xml" />
+
+        <key id="base" layerId="base" width="1.5" />
+        <key id="base-to-shift" layerId="shift" width="1.5" />
+        <key id="shift-to-base" layerId="base" width="1.5" />
+        <key id="numeric" layerId="numeric" />
+        <key id="symbol-1" layerId="symbol-1" width="1.5" />
+        <key id="symbol-2" layerId="symbol-2" width="1.5" />
+        <key id="bksp" output="@k3:action/backspace" stretch="true" />
+        <key id="enter" output="@k3:action/enter" width="1.6" />
+
+        <key id="b0-0" output="й" />
+        <key id="s0-0" output="Й" />
+        <key id="b0-1" output="ц" />
+        <key id="s0-1" output="Ц" />
+        <key id="b0-2" output="у" />
+        <key id="s0-2" output="У" />
+        <key id="b0-3" output="к" />
+        <key id="s0-3" output="К" />
+        <key id="b0-4" output="е" />
+        <key id="s0-4" output="Е" />
+        <key id="b0-5" output="н" />
+        <key id="s0-5" output="Н" />
+        <key id="b0-6" output="г" />
+        <key id="s0-6" output="Г" />
+        <key id="b0-7" output="ш" />
+        <key id="s0-7" output="Ш" />
+        <key id="b0-8" output="щ" />
+        <key id="s0-8" output="Щ" />
+        <key id="b0-9" output="з" />
+        <key id="s0-9" output="З" />
+        <key id="b0-10" output="х" />
+        <key id="s0-10" output="Х" />
+        <key id="b1-0" output="ф" />
+        <key id="s1-0" output="Ф" />
+        <key id="b1-1" output="і" />
+        <key id="s1-1" output="І" />
+        <key id="b1-2" output="в" />
+        <key id="s1-2" output="В" />
+        <key id="b1-3" output="а" />
+        <key id="s1-3" output="А" />
+        <key id="b1-4" output="п" />
+        <key id="s1-4" output="П" />
+        <key id="b1-5" output="р" />
+        <key id="s1-5" output="Р" />
+        <key id="b1-6" output="о" />
+        <key id="s1-6" output="О" />
+        <key id="b1-7" output="л" />
+        <key id="s1-7" output="Л" />
+        <key id="b1-8" output="д" />
+        <key id="s1-8" output="Д" />
+        <key id="b1-9" output="ж" />
+        <key id="s1-9" output="Ж" />
+        <key id="b1-10" output="є" />
+        <key id="s1-10" output="Є" />
+        <key id="b2-0" output="я" />
+        <key id="s2-0" output="Я" />
+        <key id="b2-1" output="ч" />
+        <key id="s2-1" output="Ч" />
+        <key id="b2-2" output="с" />
+        <key id="s2-2" output="С" />
+        <key id="b2-3" output="м" />
+        <key id="s2-3" output="М" />
+        <key id="b2-4" output="и" />
+        <key id="s2-4" output="И" />
+        <key id="b2-5" output="т" />
+        <key id="s2-5" output="Т" />
+        <key id="b2-6" output="ь" />
+        <key id="s2-6" output="Ь" />
+        <key id="b2-7" output="б" />
+        <key id="s2-7" output="Б" />
+        <key id="b2-8" output="ю" />
+        <key id="s2-8" output="Ю" />
+
+        <!-- Numbers -->
+        <key id="0" output="0" />
+        <key id="1" output="1" />
+        <key id="2" output="2" />
+        <key id="3" output="3" />
+        <key id="4" output="4" />
+        <key id="5" output="5" />
+        <key id="6" output="6" />
+        <key id="7" output="7" />
+        <key id="8" output="8" />
+        <key id="9" output="9" />
+        <!-- numeric layout keys -->
+        <key id="plus-numeric" output="+" width="1.8" longPressKeyIds="hyphen asterisk slash" />
+        <key id="open-paren-numeric" output="(" width="1.8" longPressKeyIds="open-square open-curly" />
+        <key id="close-paren-numeric" output=")" width="1.8"
+             longPressKeyIds="close-square close-curly" />
+        <key id="percent-numeric" output="%" width="1.8" />
+        <key id="space-numeric" output="\u{0020}" width="1.8" />
+        <key id="bksp-numeric" output="@k3:action/backspace" width="1.8" />
+        <key id="base-numeric" layerId="base" width="1.8" />
+        <key id="comma-numeric" output="," width="1.1" />
+        <key id="symbols-numeric" layerId="symbol-1" width="1.9" />
+        <key id="equal-numeric" output="=" width="1.9" />
+        <key id="period-numeric" output="." width="1.1" />
+        <key id="enter-numeric" output="@k3:action/enter" width="1.8" />
+        <key id="0-numeric" width="3" output="0" />
+        <key id="1-numeric" width="3" output="1" />
+        <key id="2-numeric" width="3" output="2" />
+        <key id="3-numeric" width="3" output="3" />
+        <key id="4-numeric" width="3" output="4" />
+        <key id="5-numeric" width="3" output="5" />
+        <key id="6-numeric" width="3" output="6" />
+        <key id="7-numeric" width="3" output="7" />
+        <key id="8-numeric" width="3" output="8" />
+        <key id="9-numeric" width="3" output="9" />
+    </keys>
+
+    <layers formId="touch" minDeviceWidth="1">
+        <import path="flex://io.github.sudiptokumar.functionkeyboard.k3.foundation/layers-touch.xml" />
+
+        <layer id="base">
+            <row keys="b0-0 b0-1 b0-2 b0-3 b0-4 b0-5 b0-6 b0-7 b0-8 b0-9 b0-10" />
+            <row keys="b1-0 b1-1 b1-2 b1-3 b1-4 b1-5 b1-6 b1-7 b1-8 b1-9 b1-10" />
+            <row keys="base-to-shift b2-0 b2-1 b2-2 b2-3 b2-4 b2-5 b2-6 b2-7 b2-8 bksp" />
+            <row keys="symbol-1 comma fn-key space period enter" />
+        </layer>
+
+        <layer id="shift">
+            <row keys="s0-0 s0-1 s0-2 s0-3 s0-4 s0-5 s0-6 s0-7 s0-8 s0-9 s0-10" />
+            <row keys="s1-0 s1-1 s1-2 s1-3 s1-4 s1-5 s1-6 s1-7 s1-8 s1-9 s1-10" />
+            <row keys="shift-to-base s2-0 s2-1 s2-2 s2-3 s2-4 s2-5 s2-6 s2-7 s2-8 bksp" />
+            <row keys="symbol-1 comma fn-key space period enter" />
+        </layer>
+
+        <layer id="symbol-1">
+            <row keys="1 2 3 4 5 6 7 8 9 0" />
+            <row keys="at hash dollar percent amp hyphen plus open-paren close-paren slash" />
+            <row keys="symbol-2 asterisk double-quote apos colon semi-colon bang question bksp" />
+            <row keys="base comma numeric space period enter" />
+        </layer>
+
+        <layer id="symbol-2">
+            <row keys="tilde grave pipe gap gap gap gap gap gap gap" />
+            <row keys="yen pound euro cent caret degree equal open-curly close-curly backslash" />
+            <row keys="symbol-1 underscore gap gap gap gap open-square close-square bksp" />
+            <row keys="base open-angle numeric space close-angle enter" />
+        </layer>
+
+        <layer id="numeric">
+            <row keys="plus-numeric 1-numeric 2-numeric 3-numeric percent-numeric" />
+            <row keys="open-paren-numeric 4-numeric 5-numeric 6-numeric space-numeric" />
+            <row keys="close-paren-numeric 7-numeric 8-numeric 9-numeric bksp-numeric" />
+            <row
+                keys="base-numeric comma-numeric symbols-numeric 0-numeric equal-numeric period-numeric enter-numeric" />
+        </layer>
+    </layers>
+
+    <variables>
+        <string id="base_display" value="ABC" />
+        <string id="shift_display" value="\u{21EA}" />
+        <string id="numeric_display" value="1 2&#10;3 4" />
+        <string id="symbol_1_display" value="?123" />
+        <string id="symbol_2_display" value="\u{003D 005C 003C}" />
+    </variables>
+</keyboard3>

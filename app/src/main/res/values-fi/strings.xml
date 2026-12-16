@@ -350,7 +350,6 @@
     <string name="ext__editor__metadata__title">Hallinnoi metatietoja</string>
     <string name="ext__editor__metadata__title_invalid">Virheellinen metatieto</string>
     <string name="ext__editor__metadata__message_invalid">Laajennuksen metatiedot eivät ole kelvollisia, tarkista tiedot metadataeditorissa!</string>
-    <string name="ext__editor__dependencies__title">Hallinnoi riippuvaisuuksia</string>
     <string name="ext__editor__files__title">Hallinnoi arkistotiedostoja</string>
     <string name="ext__editor__create_component__title">Luo komponentti</string>
     <string name="ext__editor__create_component__title_theme">Luo teema</string>

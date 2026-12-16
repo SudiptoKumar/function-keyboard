@@ -700,7 +700,6 @@
     <string name="ext__editor__metadata__title">メタデータを管理</string>
     <string name="ext__editor__metadata__title_invalid">無効なメタデータ</string>
     <string name="ext__editor__metadata__message_invalid">この拡張機能のメタデータは無効です。詳細はメタデータエディターを確認してください！</string>
-    <string name="ext__editor__dependencies__title">依存関係を管理</string>
     <string name="ext__editor__files__title">アーカイブファイルを管理</string>
     <string name="ext__editor__files__type_fonts">フォント</string>
     <string name="ext__editor__files__type_images">画像</string>

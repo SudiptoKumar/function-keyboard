@@ -733,7 +733,6 @@
     <string name="ext__editor__metadata__title">Meta verileri yönet</string>
     <string name="ext__editor__metadata__title_invalid">Geçersiz meta veriler</string>
     <string name="ext__editor__metadata__message_invalid">Bu eklentinin meta verileri geçerli değil, lütfen ayrıntılar için meta veri düzenleyiciyi kontrol edin!</string>
-    <string name="ext__editor__dependencies__title">Bağımlılıkları yönet</string>
     <string name="ext__editor__files__title">Arşiv dosyalarını yönet</string>
     <string name="ext__editor__files__type_fonts">Yazı Tipleri</string>
     <string name="ext__editor__files__type_images">Resimler</string>

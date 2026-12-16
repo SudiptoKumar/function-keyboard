@@ -748,7 +748,6 @@
     <string name="ext__editor__metadata__title">Metaadatok kezelése</string>
     <string name="ext__editor__metadata__title_invalid">Érvénytelen metaadatok</string>
     <string name="ext__editor__metadata__message_invalid">A metaadatok ehhez a kiterjesztéshez érvénytelenek, kérjük nézze meg a metaadat-szerkesztőt a részletekért!</string>
-    <string name="ext__editor__dependencies__title">Függőségek kezelése</string>
     <string name="ext__editor__files__title">Archívumfájlok kezelése</string>
     <string name="ext__editor__files__type_fonts">Betűtípusok</string>
     <string name="ext__editor__files__type_images">Képek</string>

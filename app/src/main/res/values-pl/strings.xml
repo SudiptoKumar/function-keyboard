@@ -754,7 +754,6 @@
     <string name="ext__editor__metadata__title">Zarządzaj metadanymi</string>
     <string name="ext__editor__metadata__title_invalid">Nieprawidłowe metadane</string>
     <string name="ext__editor__metadata__message_invalid">Metadane do tego rozszerzenia są nieprawidłowe, sprawdź metadane po detale!</string>
-    <string name="ext__editor__dependencies__title">Zarządzaj zależnościami</string>
     <string name="ext__editor__files__title">Zarządzaj plikami archiwalnymi</string>
     <string name="ext__editor__files__type_fonts">Czcionki</string>
     <string name="ext__editor__files__type_images">Obrazy</string>

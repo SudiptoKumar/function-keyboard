@@ -734,7 +734,6 @@
     <string name="ext__editor__metadata__title">Gerir meta-dados</string>
     <string name="ext__editor__metadata__title_invalid">Meta-dados inválidos</string>
     <string name="ext__editor__metadata__message_invalid">Os metadados para esta extensão não são válidos, verifique o editor de metadados para obter detalhes!</string>
-    <string name="ext__editor__dependencies__title">Gerir dependências</string>
     <string name="ext__editor__files__title">Gerir ficheiros de arquivo</string>
     <string name="ext__editor__files__type_fonts">Fontes</string>
     <string name="ext__editor__files__type_images">Imagens</string>

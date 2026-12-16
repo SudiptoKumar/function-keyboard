@@ -550,7 +550,6 @@
     <string name="ext__editor__metadata__title">ڕێکخستنی سەرچاوەکان</string>
     <string name="ext__editor__metadata__title_invalid">داتای سەرچاوە نادروستە</string>
     <string name="ext__editor__metadata__message_invalid">داتای زانیاری بۆ ئەم درێژکراوەیە دروست نیە، تکایە بژارکەری داتای زانیاری بپشکنە بۆ وردەکاریەکان!</string>
-    <string name="ext__editor__dependencies__title">ڕێکخستنی سەرچاوەکان</string>
     <string name="ext__editor__files__title">ڕێکخستنی فایلەکانی ئەرشیف</string>
     <string name="ext__editor__create_component__title">دروستکردنی ناوەڕۆک</string>
     <string name="ext__editor__create_component__title_theme">دروستکردنی ڕووکار</string>

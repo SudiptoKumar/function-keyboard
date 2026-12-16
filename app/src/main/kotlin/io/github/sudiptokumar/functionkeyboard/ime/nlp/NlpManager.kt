@@ -60,9 +60,12 @@ class NlpManager(context: Context) {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val clipboardSuggestionProvider = ClipboardSuggestionProvider(context)
     private val emojiSuggestionProvider = EmojiSuggestionProvider(context)
+    // Direct reference for the synchronous autocorrect path, which must not
+    // block on the providers lock (preload holds it during dictionary IO).
+    private val latinLanguageProvider = LatinLanguageProvider(context)
     private val providers = guardedByLock {
         mapOf(
-            LatinLanguageProvider.ProviderId to ProviderInstanceWrapper(LatinLanguageProvider(context)),
+            LatinLanguageProvider.ProviderId to ProviderInstanceWrapper(latinLanguageProvider),
             //HanShapeBasedLanguageProvider.ProviderId to ProviderInstanceWrapper(HanShapeBasedLanguageProvider(context)),
         )
     }
@@ -158,6 +161,12 @@ class NlpManager(context: Context) {
         followingWords: List<String>,
         maxSuggestionCount: Int,
     ): SpellingResult {
+        if (!prefs.spelling.enabled.get()) {
+            // Spell check switched off in Typing settings: report every word as
+            // valid so no underlines appear, even if this service is the
+            // system-selected spell checker.
+            return SpellingResult.validWord()
+        }
         return getSpellingProvider(subtype).spell(
             subtype = subtype,
             word = word,
@@ -207,6 +216,11 @@ class NlpManager(context: Context) {
                 else -> emptyList()
             }
             val suggestions = when {
+                !prefs.suggestion.enabled.get() -> {
+                    // Word suggestions switched off in Typing settings; emoji and
+                    // clipboard suggestions have their own toggles.
+                    emptyList()
+                }
                 emojiSuggestions.isNotEmpty() && prefs.emoji.suggestionType.get().prefix.isNotEmpty() -> {
                     emptyList()
                 }
@@ -247,6 +261,25 @@ class NlpManager(context: Context) {
 
     fun getAutoCommitCandidate(): SuggestionCandidate? {
         return activeCandidates.firstOrNull { it.isEligibleForAutoCommit }
+    }
+
+    /**
+     * Synchronous autocorrect lookup for the word just finished by a separator.
+     * Returns the corrected word, or null to leave the typed word unchanged
+     * (autocorrect off, non-English subtype, dictionary still loading, or the
+     * word must not be corrected). Never blocks on IO.
+     */
+    fun autocorrect(typedWord: String): String? {
+        if (!prefs.correction.autoCorrection.get()) return null
+        val subtype = subtypeManager.activeSubtype
+        if (subtype.nlpProviders.suggestion != LatinLanguageProvider.ProviderId ||
+            subtype.locales().none { it.language == "en" }
+        ) {
+            // The bundled dictionary is English only; never "correct" other
+            // languages towards English words.
+            return null
+        }
+        return latinLanguageProvider.autocorrect(typedWord)
     }
 
     fun removeSuggestion(subtype: Subtype, candidate: SuggestionCandidate): Boolean {

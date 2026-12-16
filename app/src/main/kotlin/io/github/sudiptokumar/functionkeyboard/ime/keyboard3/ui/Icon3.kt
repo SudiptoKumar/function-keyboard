@@ -84,6 +84,7 @@ fun Icon3(
     val imeOptions by remember { derivedStateOf { imeState.editor.info.imeOptions } }
     val inputAttributes by remember { derivedStateOf { imeState.editor.info.inputAttributes } }
     val inputShiftState by remember { derivedStateOf { imeState.flags.inputShiftState } }
+    val isIncognitoMode by remember { derivedStateOf { imeState.flags.isIncognitoMode } }
     val debugShowDragAndDropHelpers by remember {
         derivedStateOf { imeState.flags.debugShowDragAndDropHelpers }
     }
@@ -91,7 +92,7 @@ fun Icon3(
     val windowConfig by windowController.activeWindowConfig.collectAsState()
     val windowMode by remember { derivedStateOf { windowConfig.mode } }
 
-    val imageVector = remember(value, imeOptions, inputAttributes, inputShiftState, windowMode) {
+    val imageVector = remember(value, imeOptions, inputAttributes, inputShiftState, isIncognitoMode, windowMode) {
         when (value) {
             ImeIcons.DragMarker -> {
                 if (debugShowDragAndDropHelpers) Icons.Default.Close else null
@@ -123,7 +124,13 @@ fun Icon3(
                 ImeWindowMode.FIXED -> context.vectorResource(R.drawable.ic_floating_keyboard)
                 ImeWindowMode.FLOATING -> context.vectorResource(R.drawable.ic_floating_keyboard_disable)
             }
-            // TODO incognito mode???
+            ImeIcons.ToggleIncognitoMode -> {
+                if (isIncognitoMode) {
+                    context.vectorResource(R.drawable.ic_incognito)
+                } else {
+                    context.vectorResource(R.drawable.ic_incognito_off)
+                }
+            }
             // TODO char width/kata/hira icons???
             else -> staticIcon3(value, context)
         }
@@ -174,6 +181,7 @@ fun staticIcon3(value: K3Descriptor, context: Context): ImageVector? {
         ImeIcons.ToggleAutocorrect -> Icons.Default.FontDownload
         ImeIcons.ToggleCompactLayout -> context.vectorResource(R.drawable.ic_accessibility_one_handed)
         ImeIcons.ToggleFloatingWindow -> context.vectorResource(R.drawable.ic_floating_keyboard)
+        ImeIcons.ToggleIncognitoMode -> context.vectorResource(R.drawable.ic_incognito)
         ImeIcons.ToggleResizeMode -> context.vectorResource(R.drawable.ic_resize)
         ImeIcons.Undo -> Icons.AutoMirrored.Filled.Undo
         ImeIcons.Voice -> Icons.Default.KeyboardVoice

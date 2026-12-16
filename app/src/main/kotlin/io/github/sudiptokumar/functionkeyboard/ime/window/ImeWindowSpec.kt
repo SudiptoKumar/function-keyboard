@@ -99,7 +99,8 @@ sealed class ImeWindowSpec {
 
     protected fun Dp.toEffective(rowCount: Int, smartbarRowCount: Int): Dp = let { keyboardHeight ->
         require(rowCount in 4..6)
-        require(smartbarRowCount in 0..2)
+        // Includes the function row, which is one smartbar-height row.
+        require(smartbarRowCount in 0..3)
         val effKeyboardHeight = calcRowHeight(keyboardHeight) * rowCount
         val effSmartbarHeight = calcSmartbarRowHeight(keyboardHeight) * smartbarRowCount
         return effKeyboardHeight + effSmartbarHeight
@@ -107,7 +108,8 @@ sealed class ImeWindowSpec {
 
     protected fun Dp.toBaseline(rowCount: Int, smartbarRowCount: Int): Dp  = let { effKeyboardHeight ->
         require(rowCount in 4..6)
-        require(smartbarRowCount in 0..2)
+        // Includes the function row, which is one smartbar-height row.
+        require(smartbarRowCount in 0..3)
         val staticSmartbarHeight = calcRowHeight(constraints.defKeyboardHeight * constraints.smartbarStaticScalingFactor * smartbarRowCount)
         val keyboardHeight = ((effKeyboardHeight - staticSmartbarHeight) * constraints.baselineRowCount) /
             (rowCount + constraints.smartbarDynamicScalingFactor * smartbarRowCount)

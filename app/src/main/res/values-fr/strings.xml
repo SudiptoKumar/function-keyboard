@@ -658,7 +658,6 @@
     <string name="ext__editor__metadata__title">Gérer les métadonnées</string>
     <string name="ext__editor__metadata__title_invalid">Métadonnées invalides</string>
     <string name="ext__editor__metadata__message_invalid">Les métadonnées de cette extension ne sont pas valides, veuillez vérifier l\'éditeur de métadonnées pour plus de détails !</string>
-    <string name="ext__editor__dependencies__title">Gérer les dépendances</string>
     <string name="ext__editor__files__title">Gérer les fichiers d\'archives</string>
     <string name="ext__editor__create_component__title">Créer des composants</string>
     <string name="ext__editor__create_component__title_theme">Créer un thème</string>

@@ -613,7 +613,6 @@
     <string name="ext__editor__metadata__title">ادارة البيانات الوصفية</string>
     <string name="ext__editor__metadata__title_invalid">بيانات وصفية غير معروفة</string>
     <string name="ext__editor__metadata__message_invalid">البيانات الوصفية لهذا الامتداد غير صالحة ، يرجى مراجعة محرر البيانات الوصفية للحصول على التفاصيل!</string>
-    <string name="ext__editor__dependencies__title">إدارة التبعيات</string>
     <string name="ext__editor__files__title">إدارة ملفات الأرشيفات</string>
     <string name="ext__editor__create_component__title">إنشاء مكون</string>
     <string name="ext__editor__create_component__title_theme">إنشاء ثيم</string>

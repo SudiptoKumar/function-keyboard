@@ -722,7 +722,6 @@ Klik di sini untuk menyelesaikan masalah ini.</string>
     <string name="ext__editor__metadata__title">Kelola metadata</string>
     <string name="ext__editor__metadata__title_invalid">Metadata tidak valid</string>
     <string name="ext__editor__metadata__message_invalid">Metadata untuk ekstensi ini tidak valid, mohon periksa editor metadata untuk detailnya!</string>
-    <string name="ext__editor__dependencies__title">Kelola ketergantungan</string>
     <string name="ext__editor__files__title">Kelola file arsip</string>
     <string name="ext__editor__files__type_fonts">Font</string>
     <string name="ext__editor__files__type_images">Gambar</string>
