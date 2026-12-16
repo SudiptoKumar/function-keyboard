@@ -700,11 +700,12 @@ class ImeController(
             if (wordLength == 0) {
                 state.editor.replaceSelection(replacement, null)
             } else {
-                state.editor.replaceText(
+                // Classic commit sequence, not replaceText: preserves the
+                // trailing separator and cannot resurrect the composing
+                // word (Karn space-eaten bug, 2026-12-16).
+                state.editor.replaceRangeCommit(
                     range = (cursor - wordLength)..(cursor - 1),
                     text = replacement,
-                    newSelection = K3TextRange(newCursor, newCursor),
-                    newComposition = null,
                 )
             }
             expectedContentQueue.push(state.content)

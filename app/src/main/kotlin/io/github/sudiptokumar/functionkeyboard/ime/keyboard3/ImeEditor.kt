@@ -117,6 +117,23 @@ open class ImeEditor(
         }
     }
 
+    /**
+     * Replaces [range] (inclusive) with [text] via the classic
+     * finish-composing + set-selection + commitText sequence and leaves the
+     * cursor after [text]. Used for autocorrect/suggestion commits: the
+     * API 34 replaceText path left the old composing word able to resurface
+     * and swallow the trailing space (Karn bug 2026-12-16: "teh " showed
+     * "the " then reverted to "teh" merged with the next word).
+     */
+    fun replaceRangeCommit(range: IntRange, text: String) {
+        val ic = ic.get() ?: return
+        ic.batchEdit {
+            ic.finishComposingText()
+            ic.setSelection(range.first, range.last + 1)
+            ic.commitText(text, 1)
+        }
+    }
+
     fun finishComposingText() {
         val ic = ic.get() ?: return
         ic.finishComposingText()
