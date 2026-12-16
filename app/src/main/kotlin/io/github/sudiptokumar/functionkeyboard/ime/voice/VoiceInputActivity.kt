@@ -1,0 +1,133 @@
+/*
+ * Copyright (C) 2026 The FlorisBoard Contributors
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package io.github.sudiptokumar.functionkeyboard.ime.voice
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import io.github.sudiptokumar.functionkeyboard.FlorisImeService
+import java.util.Locale
+
+/** Pure result handling, unit tested without Android. */
+object VoiceText {
+    /**
+     * Picks the first non-blank recognition result and prepares it for
+     * insertion: trimmed, with a leading space when the character before
+     * the cursor is a letter or digit (so words never merge).
+     */
+    fun prepare(results: List<String?>?, charBeforeCursor: Char?): String? {
+        val text = results?.firstOrNull { !it.isNullOrBlank() }?.trim() ?: return null
+        return if (charBeforeCursor != null && charBeforeCursor.isLetterOrDigit()) {
+            " $text"
+        } else {
+            text
+        }
+    }
+}
+
+/**
+ * Karn v1.2.3: "Voice not working it's ok?" — it was not.
+ *
+ * Root cause: the mic action only tried to switch to an enabled system
+ * voice IME and silently did nothing when none was enabled (the failure
+ * toast was a commented-out TODO upstream).
+ *
+ * This activity is the fallback: it launches the system speech
+ * recognizer UI (RecognizerIntent.ACTION_RECOGNIZE_SPEECH). The system
+ * app owns the microphone and its permission, so Function Keyboard
+ * needs neither RECORD_AUDIO nor INTERNET. Recognized text is committed
+ * into the current field. If no recognizer exists on the device, a
+ * plain guide dialog offers the system input-method settings instead of
+ * failing silently.
+ */
+class VoiceInputActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
+            )
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQUEST_CODE)
+        } catch (_: ActivityNotFoundException) {
+            showNoRecognizerGuide()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CODE) {
+            finish()
+            return
+        }
+        val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        val connection = FlorisImeService.currentInputConnection()
+        val charBefore = connection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+        val text = if (resultCode == RESULT_OK) {
+            VoiceText.prepare(results, charBefore)
+        } else {
+            null
+        }
+        when {
+            text != null && connection != null -> connection.commitText(text, 1)
+            resultCode == RESULT_OK -> toast("Voice text could not be inserted")
+            else -> toast("Voice input cancelled")
+        }
+        finish()
+    }
+
+    private fun showNoRecognizerGuide() {
+        AlertDialog.Builder(this)
+            .setTitle("Voice typing is not set up")
+            .setMessage(
+                "No voice typing service was found on this phone. " +
+                    "Enable Google Voice Typing (or another voice keyboard) " +
+                    "in system settings, then tap the microphone again.",
+            )
+            .setPositiveButton("Open keyboard settings") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                } catch (_: ActivityNotFoundException) {
+                    toast("Open Settings > System > Keyboard to enable voice typing")
+                }
+                finish()
+            }
+            .setNegativeButton("Close") { _, _ -> finish() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    private companion object {
+        const val REQUEST_CODE = 4711
+    }
+}
