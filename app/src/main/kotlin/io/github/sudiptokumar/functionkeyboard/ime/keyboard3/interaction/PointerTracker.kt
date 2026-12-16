@@ -124,6 +124,8 @@ class PointerTracker(
     val interactionController: InteractionController,
     val showSimplePopups: Boolean,
     val peekDistanceSqMin: Float,
+    val spaceBarActivationPx: Float = 54f,
+    val spaceBarStepPx: Float = 42f,
 ) {
     private val prefs by FlorisPreferenceStore
     private val mutationGuard = Mutex()
@@ -159,6 +161,25 @@ class PointerTracker(
     private var glideLayerId: K3LayerId? = null
     private var glideShiftState = InputShiftState.UNSHIFTED
     private var glideActivationDistancePx = 0f
+
+    /**
+     * Spacebar slide-to-move-cursor state (Karn v1.2.3, default mode).
+     * A candidate starts on spacebar down; once horizontal travel passes
+     * the activation distance the slide owns the touch: the long-press
+     * job is cancelled and releasing no longer types a space.
+     */
+    private var spaceBarSlidePointerId: PointerId? = null
+    private var spaceBarSlideStart: Offset? = null
+    private var spaceBarSlideStepsEmitted = 0
+    private var spaceBarSlideActive = false
+    private var spaceBarSlideAnchorY = 0f
+
+    private fun clearSpaceBarSlide() {
+        spaceBarSlidePointerId = null
+        spaceBarSlideStart = null
+        spaceBarSlideStepsEmitted = 0
+        spaceBarSlideActive = false
+    }
 
     suspend fun mutateLocked(action: suspend PointerTracker.() -> Unit) {
         mutationGuard.withLock { action() }
@@ -235,10 +256,32 @@ class PointerTracker(
             // Configurable long-press gestures (v = paste, space bar = chosen
             // action). When one applies it takes precedence over the extended
             // long-press popup characters of this key; see KeyLongPressGestures.
+            // Karn v1.2.3 spacebar hold mode: Change language makes a
+            // hold switch language; Move cursor (default) keeps the
+            // configured hold-still action and adds slide-to-cursor.
+            val spaceBarHoldMode = prefs.gestures.spaceBarHoldMode.get()
+            if (isSpaceBarKey(downKey.attrs.output) &&
+                spaceBarHoldMode == SpaceBarHoldMode.MOVE_CURSOR
+            ) {
+                spaceBarSlidePointerId = down.id
+                spaceBarSlideStart = down.position
+                spaceBarSlideStepsEmitted = 0
+                spaceBarSlideActive = false
+                spaceBarSlideAnchorY = down.position.y
+            } else {
+                clearSpaceBarSlide()
+            }
             val longPressGesture = resolveLongPressGesture(
                 output = downKey.attrs.output,
                 vKeyLongPressPasteEnabled = prefs.gestures.vKeyLongPressPaste.get(),
-                spaceBarLongPressAction = prefs.gestures.spaceBarLongPress.get(),
+                spaceBarLongPressAction = if (
+                    isSpaceBarKey(downKey.attrs.output) &&
+                    spaceBarHoldMode == SpaceBarHoldMode.CHANGE_LANGUAGE
+                ) {
+                    SwipeAction.SWITCH_TO_NEXT_SUBTYPE
+                } else {
+                    prefs.gestures.spaceBarLongPress.get()
+                },
             )
             trackedOutputPointer.value = TrackedPointer.Output(
                 id = down.id,
@@ -348,6 +391,67 @@ class PointerTracker(
             }
         }
         trackedOutputPointer.value?.takeIf { it.id == move.id }?.let { trackedPointer ->
+            if (spaceBarSlidePointerId == move.id) {
+                val start = spaceBarSlideStart
+                if (start != null) {
+                    val dx = move.position.x - start.x
+                    val dy = move.position.y - start.y
+                    if (!spaceBarSlideActive &&
+                        SpaceBarSlide.isActive(dx, dy, spaceBarActivationPx)
+                    ) {
+                        spaceBarSlideActive = true
+                        // Slide owns the touch: no long-press action and
+                        // no space on release.
+                        trackedPointer.longPressGestureJob?.cancel()
+                        trackedPointer.longPress.extendedJob?.cancel()
+                        trackedOutputPointer.value = trackedPointer.copy(
+                            longPress = LongPress.None,
+                            longPressGestureJob = null,
+                            longPressGestureFired = true,
+                        )
+                    }
+                    if (spaceBarSlideActive) {
+                        val targetSteps = SpaceBarSlide.totalSteps(
+                            dx, spaceBarActivationPx, spaceBarStepPx,
+                        )
+                        val delta = targetSteps - spaceBarSlideStepsEmitted
+                        if (delta != 0) {
+                            spaceBarSlideStepsEmitted = targetSteps
+                            val descriptor = if (delta > 0) {
+                                ImeActions.ArrowRight
+                            } else {
+                                ImeActions.ArrowLeft
+                            }
+                            imeController.updateState {
+                                repeat(kotlin.math.abs(delta)) { emit(descriptor) }
+                            }
+                            interactionController.performFeedback(
+                                InteractionKind.TextHandleMove,
+                            )
+                        }
+                        // Vertical slide: line up/down, one line per
+                        // larger step, only when clearly vertical.
+                        val dyFromAnchor = move.position.y - spaceBarSlideAnchorY
+                        if (kotlin.math.abs(dyFromAnchor) >= spaceBarStepPx * 2 &&
+                            kotlin.math.abs(dyFromAnchor) > kotlin.math.abs(dx) * 0.5f
+                        ) {
+                            spaceBarSlideAnchorY = move.position.y
+                            imeController.updateState {
+                                emit(
+                                    if (dyFromAnchor < 0) {
+                                        ImeActions.ArrowUp
+                                    } else {
+                                        ImeActions.ArrowDown
+                                    },
+                                )
+                            }
+                            interactionController.performFeedback(
+                                InteractionKind.TextHandleMove,
+                            )
+                        }
+                    }
+                }
+            }
             if (glidePointerId == move.id) {
                 if (glidePath.isEmpty() ||
                     (move.position - glidePath.last()).getDistance() >= GLIDE_MIN_POINT_DISTANCE_PX
@@ -432,6 +536,7 @@ class PointerTracker(
                 return@let
             }
             clearGlide()
+            clearSpaceBarSlide()
             imeController.updateState {
                 val output = when {
                     // The long-press gesture already fired (paste / space bar
@@ -533,6 +638,7 @@ class PointerTracker(
 
     private suspend fun cancelOutput() {
         clearGlide()
+        clearSpaceBarSlide()
         cancelMultiTap()
         val trackedPointer = trackedOutputPointer.getAndUpdate { null } ?: return
         trackedPointer.longPress.extendedJob?.cancel()
@@ -572,7 +678,14 @@ class PointerTracker(
                     emit(ImeActions.ClipboardPaste)
                 }
                 LongPressGesture.SPACE_BAR_ACTION -> {
-                    val action = prefs.gestures.spaceBarLongPress.get()
+                    val action = if (
+                        prefs.gestures.spaceBarHoldMode.get() ==
+                        SpaceBarHoldMode.CHANGE_LANGUAGE
+                    ) {
+                        SwipeAction.SWITCH_TO_NEXT_SUBTYPE
+                    } else {
+                        prefs.gestures.spaceBarLongPress.get()
+                    }
                     val descriptor = action.toSpaceBarLongPressDescriptor()
                     when {
                         descriptor != null -> imeController.updateState {
@@ -636,8 +749,14 @@ fun rememberPointerTracker(
     // TODO make configurable
     val peekDistanceSqMin = with(density) { 30.dp.toPx().pow(2) }
 
+    val spaceBarActivationPx = with(density) { 18.dp.toPx() }
+    val spaceBarStepPx = with(density) { 14.dp.toPx() }
     val pointerTracker = remember(touchKeyboard, showSimplePopups) {
-        PointerTracker(touchKeyboard, imeController, interactionController, showSimplePopups, peekDistanceSqMin)
+        PointerTracker(
+            touchKeyboard, imeController, interactionController,
+            showSimplePopups, peekDistanceSqMin,
+            spaceBarActivationPx, spaceBarStepPx,
+        )
     }
 
     return pointerTracker

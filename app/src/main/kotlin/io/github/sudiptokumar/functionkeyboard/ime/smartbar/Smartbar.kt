@@ -59,6 +59,8 @@ import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.FlorisImeSizing
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.InteractionKind
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.NlpInlineAutofill
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionButton
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionsRow
@@ -145,6 +147,7 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
     val prefs by FlorisPreferenceStore
     val context = LocalContext.current
     val imeController = LocalImeController.current
+    val interactionController = LocalInteractionController.current
     val nlpManager by context.nlpManager()
     val scope = rememberCoroutineScope()
 
@@ -167,6 +170,7 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
         SnyggIconButton(
             elementName = FlorisImeUi.SmartbarSharedActionsToggle.elementName,
             onClick = {
+                interactionController.performFeedback(InteractionKind.KeyPress)
                 if (/* was */ sharedActionsExpanded) {
                     imeController.updateStateBlocking {
                         state = state.copy(
@@ -252,6 +256,7 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
         SnyggIconButton(
             FlorisImeUi.SmartbarExtendedActionsToggle.elementName,
             onClick = {
+                interactionController.performFeedback(InteractionKind.KeyPress)
                 if (/* was */ extendedActionsExpanded) {
                     imeController.updateStateBlocking {
                         state = state.copy(

@@ -18,7 +18,8 @@ package io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction
 
 import android.content.Context
 import android.media.AudioManager
-import android.view.HapticFeedbackConstants
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.View
 import android.view.ViewConfiguration
 import android.widget.Toast
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.withContext
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.android.systemServiceOrNull
+import io.github.sudiptokumar.functionkeyboard.lib.android.systemVibratorOrNull
 import org.k3lp.lib.text.K3StringOrDescriptor
 import java.lang.ref.WeakReference
 import kotlin.time.Duration.Companion.milliseconds
@@ -50,6 +52,7 @@ private class AndroidInteractionController(
     val context: WeakReference<Context>,
     val composeView: WeakReference<View>,
     val audioManager: WeakReference<AudioManager>,
+    val vibrator: WeakReference<Vibrator>,
     scope: CoroutineScope,
     prefs: FlorisPreferenceModel,
     systemTimingOptionsFlow: StateFlow<InteractionTimingOptions>,
@@ -161,17 +164,20 @@ private class AndroidInteractionController(
     }
 
     override fun performHapticFeedback(kind: InteractionKind, output: K3StringOrDescriptor?) {
-        val composeView = composeView.get() ?: return
-        if (!composeView.isHapticFeedbackEnabled) return
-        val hfc = when (kind) {
-            InteractionKind.KeyPress -> HFC_KEYBOARD_PRESS
-            InteractionKind.KeyRelease -> HFC_KEYBOARD_RELEASE
-            InteractionKind.KeyRepeat -> HFC_TEXT_HANDLE_MOVE
-            InteractionKind.LongPress -> HFC_LONG_PRESS
-            InteractionKind.GestureSwipe -> 0
-            InteractionKind.TextHandleMove -> HFC_TEXT_HANDLE_MOVE
-        }
-        composeView.performHapticFeedback(hfc)
+        // Karn v1.2.2 device report: suggestion tap haptic "not happen",
+        // even though the candidate tap called the exact same
+        // performFeedback(KeyPress) as letter keys. That path ended in
+        // View.performHapticFeedback(KEYBOARD_PRESS), which OEM skins
+        // (MIUI/HyperOS on Karn's POCO) gate behind system touch-haptic
+        // settings and render far weaker than a real key tick, and the
+        // isHapticFeedbackEnabled view flag could silently drop it.
+        // Drive the Vibrator directly instead (VIBRATE permission is
+        // already declared): identical strong tick for letter keys,
+        // suggestion taps, quick actions and function keys, still
+        // gated by the in-app haptic settings in performFeedback().
+        val vibrator = vibrator.get() ?: return
+        val effect = hapticEffectFor(kind) ?: return
+        vibrator.vibrate(effect)
     }
 
     override suspend fun showToast(text: String, type: InteractionController.ToastType): ToastHandle {
@@ -188,22 +194,40 @@ private class AndroidInteractionController(
     }
 
     companion object {
-        private val HFC_KEYBOARD_PRESS: Int = when {
-            AndroidVersion.ATLEAST_API27_O_MR1 -> HapticFeedbackConstants.KEYBOARD_PRESS
-            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        /**
+         * Vibration for each interaction kind. KeyPress (letter keys AND
+         * suggestion/quick-action taps) is a predefined EFFECT_CLICK on
+         * API 29+, a 20 ms one-shot below that. Null = no vibration.
+         */
+        internal fun hapticEffectFor(kind: InteractionKind): VibrationEffect? {
+            return when (kind) {
+                InteractionKind.KeyPress -> predefinedOrOneShot(
+                    VibrationEffect.EFFECT_CLICK, durationMs = 20,
+                )
+                InteractionKind.KeyRelease -> predefinedOrOneShot(
+                    VibrationEffect.EFFECT_TICK, durationMs = 12,
+                )
+                InteractionKind.KeyRepeat -> predefinedOrOneShot(
+                    VibrationEffect.EFFECT_TICK, durationMs = 10,
+                )
+                InteractionKind.LongPress -> predefinedOrOneShot(
+                    VibrationEffect.EFFECT_HEAVY_CLICK, durationMs = 40,
+                )
+                InteractionKind.GestureSwipe -> null
+                InteractionKind.TextHandleMove -> predefinedOrOneShot(
+                    VibrationEffect.EFFECT_TICK, durationMs = 10,
+                )
+            }
         }
 
-        private val HFC_KEYBOARD_RELEASE: Int = when {
-            AndroidVersion.ATLEAST_API27_O_MR1 -> HapticFeedbackConstants.KEYBOARD_RELEASE
-            else -> HapticFeedbackConstants.KEYBOARD_TAP
-        }
-
-        private const val HFC_LONG_PRESS: Int = HapticFeedbackConstants.LONG_PRESS
-
-        // TODO TEXT_HANDLE_MOVE is system-wise bound to normal touch haptics, not keyboard haptics
-        private val HFC_TEXT_HANDLE_MOVE: Int = when {
-            AndroidVersion.ATLEAST_API27_O_MR1 -> HapticFeedbackConstants.TEXT_HANDLE_MOVE
-            else -> HapticFeedbackConstants.KEYBOARD_TAP
+        private fun predefinedOrOneShot(effectId: Int, durationMs: Long): VibrationEffect {
+            return if (AndroidVersion.ATLEAST_API29_Q) {
+                VibrationEffect.createPredefined(effectId)
+            } else {
+                VibrationEffect.createOneShot(
+                    durationMs, VibrationEffect.DEFAULT_AMPLITUDE,
+                )
+            }
         }
     }
 
@@ -238,6 +262,7 @@ fun rememberAndroidInteractionController(
             WeakReference(context),
             WeakReference(composeView),
             WeakReference(audioManager),
+            WeakReference<Vibrator>(context.systemVibratorOrNull()),
             scope,
             prefs,
             systemTimingOptionsFlow.asStateFlow(),

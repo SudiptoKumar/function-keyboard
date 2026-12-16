@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction
 
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.text.keyboard.TextKeyData
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
@@ -164,5 +165,30 @@ class QuickActionArrangementTest : FunSpec({
         ) { (beforeDistinct, afterDistinct) ->
             beforeDistinct.distinct() shouldBe afterDistinct
         }
+    }
+
+    test("Karn v1.2.3 default order") {
+        val d = QuickActionArrangement.Default
+        d.stickyAction shouldBe QuickAction.InsertK3Descriptor(ImeActions.ExternalVoiceInput)
+        d.hiddenActions shouldBe emptyList()
+        d.dynamicActions.map {
+            (it as QuickAction.InsertK3Descriptor).descriptor
+        } shouldBe listOf(
+            ImeActions.ShowClipboardPanel, ImeActions.ShowMediaPanel,
+            ImeActions.SelectAll, ImeActions.ClipboardCopy,
+            ImeActions.ClipboardPaste, ImeActions.ClipboardCut,
+            ImeActions.Settings, ImeActions.SwitchToNextSubtype,
+            ImeActions.ToggleCompactLayout, ImeActions.ToggleFloatingWindow,
+            ImeActions.ClipboardClearPrimaryClip, ImeActions.ToggleResizeMode,
+            ImeActions.Undo, ImeActions.Redo, ImeActions.ToggleAutocorrect,
+            ImeActions.TogglePersonalizedLearning, ImeActions.ArrowUp,
+            ImeActions.ArrowDown, ImeActions.ArrowLeft, ImeActions.ArrowRight,
+            ImeActions.Share, ImeActions.Delete, ImeActions.HideImeWindow,
+        )
+        // Same action set as old default, different order: untouched
+        // upgrades migrate, customized orders never equal OldDefault.
+        QuickActionArrangement.OldDefault.dynamicActions.toSet() shouldBe
+            d.dynamicActions.toSet()
+        (QuickActionArrangement.OldDefault == d) shouldBe false
     }
 })

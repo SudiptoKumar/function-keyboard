@@ -596,6 +596,9 @@
     <string name="pref__gestures__space_bar_swipe_left__label" comment="Preference title">Space bar swipe left</string>
     <string name="pref__gestures__space_bar_swipe_right__label" comment="Preference title">Space bar swipe right</string>
     <string name="pref__gestures__space_bar_long_press__label" comment="Preference title">Space bar long press</string>
+    <string name="pref__gestures__space_bar_hold_mode__label" comment="Preference title">Spacebar hold</string>
+    <string name="enum__space_bar_hold_mode__move_cursor" comment="Enum value label">Move cursor (slide on spacebar)</string>
+    <string name="enum__space_bar_hold_mode__change_language" comment="Enum value label">Change language (hold spacebar, no slide cursor)</string>
     <string name="pref__gestures__v_key_long_press_paste__label" comment="Preference title">Long-press V to paste</string>
     <string name="pref__gestures__v_key_long_press_paste__summary" comment="Preference summary">Paste from the clipboard when holding the V key, instead of showing its long-press characters</string>
     <string name="pref__gestures__delete_key_swipe_left__label" comment="Preference title">Delete key swipe left</string>

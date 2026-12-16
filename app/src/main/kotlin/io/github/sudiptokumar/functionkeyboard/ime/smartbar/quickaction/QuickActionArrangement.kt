@@ -88,32 +88,74 @@ data class QuickActionArrangement(
     }
 
     companion object {
+        private fun action(descriptor: org.k3lp.lib.text.K3Descriptor) =
+            QuickAction.InsertK3Descriptor(descriptor)
+
+        /**
+         * Karn v1.2.3 (2026-12-16): "By default this design set."
+         * Sticky: Voice input. Dynamic (23): Clipboard, Emoji,
+         * Select all, Copy, Paste, Cut, Settings, Switch language,
+         * One-handed, Floating, Clear primary clipboard, Resize, Undo,
+         * Redo, Autocorrect, Incognito, Arrow up/down/left/right, Share,
+         * Forward delete, Hide keyboard. Hidden: none.
+         */
         val Default = QuickActionArrangement(
-            stickyAction = QuickAction.InsertK3Descriptor(ImeActions.ExternalVoiceInput),
+            stickyAction = action(ImeActions.ExternalVoiceInput),
             dynamicActions = listOf(
-                QuickAction.InsertK3Descriptor(ImeActions.ToggleFloatingWindow),
-                QuickAction.InsertK3Descriptor(ImeActions.ToggleResizeMode),
-                QuickAction.InsertK3Descriptor(ImeActions.Undo),
-                QuickAction.InsertK3Descriptor(ImeActions.Redo),
-                QuickAction.InsertK3Descriptor(ImeActions.ShowClipboardPanel),
-                QuickAction.InsertK3Descriptor(ImeActions.Settings),
-                QuickAction.InsertK3Descriptor(ImeActions.ShowMediaPanel),
-                QuickAction.InsertK3Descriptor(ImeActions.ToggleCompactLayout),
-                QuickAction.InsertK3Descriptor(ImeActions.ToggleAutocorrect),
-                QuickAction.InsertK3Descriptor(ImeActions.TogglePersonalizedLearning),
-                QuickAction.InsertK3Descriptor(ImeActions.ArrowUp),
-                QuickAction.InsertK3Descriptor(ImeActions.ArrowDown),
-                QuickAction.InsertK3Descriptor(ImeActions.ArrowLeft),
-                QuickAction.InsertK3Descriptor(ImeActions.ArrowRight),
-                QuickAction.InsertK3Descriptor(ImeActions.ClipboardClearPrimaryClip),
-                QuickAction.InsertK3Descriptor(ImeActions.ClipboardCopy),
-                QuickAction.InsertK3Descriptor(ImeActions.ClipboardCut),
-                QuickAction.InsertK3Descriptor(ImeActions.ClipboardPaste),
-                QuickAction.InsertK3Descriptor(ImeActions.SelectAll),
-                QuickAction.InsertK3Descriptor(ImeActions.Share),
-                QuickAction.InsertK3Descriptor(ImeActions.SwitchToNextSubtype),
-                QuickAction.InsertK3Descriptor(ImeActions.Delete),
-                QuickAction.InsertK3Descriptor(ImeActions.HideImeWindow),
+                action(ImeActions.ShowClipboardPanel),
+                action(ImeActions.ShowMediaPanel),
+                action(ImeActions.SelectAll),
+                action(ImeActions.ClipboardCopy),
+                action(ImeActions.ClipboardPaste),
+                action(ImeActions.ClipboardCut),
+                action(ImeActions.Settings),
+                action(ImeActions.SwitchToNextSubtype),
+                action(ImeActions.ToggleCompactLayout),
+                action(ImeActions.ToggleFloatingWindow),
+                action(ImeActions.ClipboardClearPrimaryClip),
+                action(ImeActions.ToggleResizeMode),
+                action(ImeActions.Undo),
+                action(ImeActions.Redo),
+                action(ImeActions.ToggleAutocorrect),
+                action(ImeActions.TogglePersonalizedLearning),
+                action(ImeActions.ArrowUp),
+                action(ImeActions.ArrowDown),
+                action(ImeActions.ArrowLeft),
+                action(ImeActions.ArrowRight),
+                action(ImeActions.Share),
+                action(ImeActions.Delete),
+                action(ImeActions.HideImeWindow),
+            ),
+            hiddenActions = emptyList(),
+        )
+
+        /** Pre-v1.2.3 untouched default, for upgrade migration only. */
+        val OldDefault = QuickActionArrangement(
+            stickyAction = action(ImeActions.ExternalVoiceInput),
+            dynamicActions = listOf(
+                action(ImeActions.ToggleFloatingWindow),
+                action(ImeActions.ToggleResizeMode),
+                action(ImeActions.Undo),
+                action(ImeActions.Redo),
+                action(ImeActions.ShowClipboardPanel),
+                action(ImeActions.Settings),
+                action(ImeActions.ShowMediaPanel),
+                action(ImeActions.ToggleCompactLayout),
+                action(ImeActions.ToggleAutocorrect),
+                action(ImeActions.TogglePersonalizedLearning),
+                action(ImeActions.ArrowUp),
+                action(ImeActions.ArrowDown),
+                action(ImeActions.ArrowLeft),
+                action(ImeActions.ArrowRight),
+                action(ImeActions.ClipboardClearPrimaryClip),
+                action(ImeActions.ClipboardCopy),
+                action(ImeActions.ClipboardCut),
+                action(ImeActions.ClipboardPaste),
+                action(ImeActions.SelectAll),
+                action(ImeActions.Share),
+                action(ImeActions.SwitchToNextSubtype),
+                action(ImeActions.Delete),
+                action(ImeActions.HideImeWindow),
             ),
             hiddenActions = emptyList(),
         )
