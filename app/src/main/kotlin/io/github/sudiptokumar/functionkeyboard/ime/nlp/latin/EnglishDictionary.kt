@@ -55,6 +55,9 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     /** Words the user taught the keyboard; never autocorrected again. */
     private val learnedWords = mutableSetOf<String>()
 
+    /** Capitalized display form of a learned word (lowercase -> "Sudipto"). */
+    private val learnedForms = mutableMapOf<String, String>()
+
     /** Small LRU so repeated lookups (strip + separator) skip edit generation. */
     private val autocorrectCache = object : LinkedHashMap<String, Autocorrection?>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Autocorrection?>): Boolean =
@@ -74,12 +77,28 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     fun learnedWords(): Set<String> = synchronized(learnedWords) { learnedWords.toSet() }
 
-    /** Marks [word] (lowercase) as user-taught: never autocorrected or spell-flagged. */
+    /**
+     * Marks [word] as user-taught: never autocorrected or spell-flagged.
+     * A capitalized form ("Sudipto") is remembered so later lowercase
+     * typing restores the capital; see [learnedForm].
+     */
     fun learnWord(word: String) {
         if (word.isEmpty()) return
-        synchronized(learnedWords) { learnedWords.add(word) }
-        synchronized(autocorrectCache) { autocorrectCache.remove(word) }
+        val lower = word.lowercase()
+        synchronized(learnedWords) {
+            learnedWords.add(lower)
+            if (word != lower && word.first().isUpperCase() &&
+                word.drop(1).none { it.isUpperCase() }
+            ) {
+                learnedForms[lower] = word
+            }
+        }
+        synchronized(autocorrectCache) { autocorrectCache.remove(lower) }
     }
+
+    /** Capitalized display form of a learned word, or null if none taught. */
+    fun learnedForm(word: String): String? =
+        synchronized(learnedWords) { learnedForms[word] }
 
     /**
      * Words starting with [prefix] (excluding [prefix] itself), most frequent first.

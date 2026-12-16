@@ -462,16 +462,20 @@
     <string name="settings__function_row__title" comment="Title of Function row screen">Function row</string>
     <string name="settings__function_row__spotlight_text" comment="Spotlight text of Function row screen (shown at the top of the Function row screen)">Show a scrollable row of function keys above the smartbar. Tap Ctrl, Alt, Shift or Meta once to apply it to the next key, double-tap to lock it, and tap again to turn it off.</string>
     <string name="pref__function_row__enabled__label" comment="Preference title">Enable function row</string>
-    <string name="pref__function_row__keys_group__label" comment="Preference group title">Keys</string>
-    <string name="pref__function_row__keys_group__summary" comment="Preference group summary">Show or hide keys and change their order with the arrow buttons</string>
+    <string name="pref__function_row__keys_group__label" comment="Preference group title">Function keys</string>
+    <string name="pref__function_row__keys_group__summary" comment="Preference group summary">Esc, Tab, Ctrl, Alt, Shift, Meta, arrows, Home, End and F1-F12. Switch each key on or off, and change the order with the arrow buttons.</string>
     <string name="function_row__move_up__content_description" comment="Content description for moving a function row key up in settings">Move key up</string>
     <string name="function_row__move_down__content_description" comment="Content description for moving a function row key down in settings">Move key down</string>
-    <string name="pref__function_row__macro_packs_group__label" comment="Preference group title">Macro preset packs</string>
-    <string name="pref__function_row__macro_packs_group__summary" comment="Preference group summary">Add a whole pack of insert-text keys to the function row with one tap. Individual keys can still be shown, hidden and reordered below.</string>
+    <string name="pref__function_row__macro_packs_group__label" comment="Preference group title">Preset packs (optional)</string>
+    <string name="pref__function_row__macro_packs_group__summary" comment="Preference group summary">Extra keys for coding and writing, all off by default. Turn a pack on to add its keys to the function row. Tap "Show keys" to see what is inside a pack first.</string>
+    <string name="pref__function_row__pack_show_keys" comment="Button expanding a preset pack in function row settings">Show keys</string>
+    <string name="pref__function_row__pack_hide_keys" comment="Button collapsing a preset pack in function row settings">Hide keys</string>
+    <string name="pref__function_row__reset_confirm_title" comment="Title of function row reset confirmation">Reset function row?</string>
+    <string name="pref__function_row__reset_confirm_message" comment="Message of function row reset confirmation">This turns the function row back on and restores the default function keys and their order. All preset packs turn off. Your custom macros are kept.</string>
     <string name="settings__custom_macros__title" comment="Title of Custom macros screen">Custom macros</string>
     <string name="settings__custom_macros__spotlight_text" comment="Spotlight text of Custom macros screen">Create your own function row keys. A macro either inserts text or sends a sequence of key steps with modifiers. Enabled macros appear at the end of the function row.</string>
     <string name="pref__function_row__custom_macros_group__label" comment="Preference group title">Custom macros</string>
-    <string name="pref__function_row__custom_macros__summary" comment="Preference summary">Create, enable and delete your own macro keys</string>
+    <string name="pref__function_row__custom_macros__summary" comment="Preference summary">Your own keys: create a key that inserts text or sends a key combination, then it appears in the function row</string>
     <string name="custom_macros__your_macros__label" comment="Preference group title">Your macros</string>
     <string name="custom_macros__empty" comment="Shown when no custom macros exist yet">No custom macros yet. Create one below.</string>
     <string name="custom_macros__create__label" comment="Preference group title">Create macro</string>

@@ -202,10 +202,10 @@ enum class MacroPresetPack(
     val title: String,
     val summary: String,
 ) {
-    GIT("Git", "git status, git add ., git commit, git push"),
-    TERMINAL("Terminal", "clear, ls -la, cd .., Ctrl+C"),
-    MARKDOWN("Markdown", "Bold, heading and task list markers"),
-    CODING("Coding glyphs", "Pipe, braces, brackets and operators"),
+    GIT("Git", "Keys that type Git commands for you: git status, git add ., git commit, git push"),
+    TERMINAL("Terminal", "Keys that type terminal commands for you: clear, ls -la, cd .., plus a Ctrl+C key"),
+    MARKDOWN("Markdown", "Writing markers: ** for bold, ## for a heading, - [ ] for a task list"),
+    CODING("Coding glyphs", "Symbols that are slow to find when coding: |  { }  [ ]  =>  !="),
 }
 
 /**

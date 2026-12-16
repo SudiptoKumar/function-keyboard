@@ -35,6 +35,7 @@ package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 class LearnedWordTracker {
 
     private val learned = mutableSetOf<String>()
+    private val learnedForms = mutableMapOf<String, String>()
     private val keptCounts = mutableMapOf<String, Int>()
 
     @Synchronized
@@ -43,12 +44,30 @@ class LearnedWordTracker {
     @Synchronized
     fun learnedWords(): Set<String> = learned.toSet()
 
+    /** Capitalized display form taught for [word], e.g. "Sudipto". */
+    @Synchronized
+    fun learnedForm(word: String): String? =
+        normalize(word)?.let { learnedForms[it] }
+
+    private fun rememberForm(word: String, normalized: String) {
+        val trimmed = word.trim()
+        if (trimmed != normalized && trimmed.firstOrNull()?.isUpperCase() == true &&
+            trimmed.drop(1).none { it.isUpperCase() }
+        ) {
+            learnedForms[normalized] = trimmed
+        }
+    }
+
     /** Seeds the learned set from persistent storage (user dictionary). */
     @Synchronized
     fun setLearned(words: Collection<String>) {
         learned.clear()
+        learnedForms.clear()
         for (word in words) {
-            normalize(word)?.let { learned.add(it) }
+            normalize(word)?.let {
+                learned.add(it)
+                rememberForm(word, it)
+            }
         }
         keptCounts.keys.removeAll(learned)
     }
@@ -60,11 +79,13 @@ class LearnedWordTracker {
     @Synchronized
     fun recordKept(word: String): Boolean {
         val normalized = normalize(word) ?: return false
+        rememberForm(word, normalized)
         if (normalized in learned) return false
         val count = (keptCounts[normalized] ?: 0) + 1
         return if (count >= LEARN_THRESHOLD) {
             keptCounts.remove(normalized)
             learned.add(normalized)
+            rememberForm(word, normalized)
             true
         } else {
             keptCounts[normalized] = count
@@ -80,6 +101,7 @@ class LearnedWordTracker {
     fun recordUndo(word: String): Boolean {
         val normalized = normalize(word) ?: return false
         keptCounts.remove(normalized)
+        rememberForm(word, normalized)
         return learned.add(normalized)
     }
 

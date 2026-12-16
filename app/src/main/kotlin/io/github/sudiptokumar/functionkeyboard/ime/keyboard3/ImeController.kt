@@ -1103,10 +1103,29 @@ class ImeController(
         fun reevaluateInputShiftState() {
             val isPeekOngoing = false // TODO
             if (state.flags.inputShiftState == InputShiftState.CAPS_LOCK || isPeekOngoing) return
-            val capsMode = state.content.cursorCapsMode(state.editor.info.inputAttributes)
+            val inputAttributes = state.editor.info.inputAttributes
+            val capsMode = state.content.cursorCapsMode(inputAttributes)
+            // Karn v1.2.0: sentence capitalization must not depend on the
+            // app field requesting CAP_SENTENCES (many fields, including
+            // our try-out field, do not). When the setting is on, also
+            // capitalize at sentence starts we detect ourselves, except
+            // in password/email/URL/no-suggestions fields.
+            val sentenceStart = inputAttributes.type == InputAttributes.Type.TEXT &&
+                inputAttributes.variation !in setOf(
+                    InputAttributes.Variation.PASSWORD,
+                    InputAttributes.Variation.VISIBLE_PASSWORD,
+                    InputAttributes.Variation.WEB_PASSWORD,
+                    InputAttributes.Variation.EMAIL_ADDRESS,
+                    InputAttributes.Variation.WEB_EMAIL_ADDRESS,
+                    InputAttributes.Variation.URI,
+                    InputAttributes.Variation.FILTER,
+                ) &&
+                !inputAttributes.flagTextNoSuggestions &&
+                AutocorrectRules.shouldAutoCapitalize(
+                    state.content.surroundingText.textBefore,
+                )
             val shift = prefs.typing.autoCapitalization.get()
-                && capsMode != InputAttributes.CapsMode.NONE
-                // && subtypeManager.activeSubtype.primaryLocale.supportsCapitalization
+                && (capsMode != InputAttributes.CapsMode.NONE || sentenceStart)
             val inputShiftState = when {
                 shift -> InputShiftState.SHIFTED_AUTOMATIC
                 else -> InputShiftState.UNSHIFTED

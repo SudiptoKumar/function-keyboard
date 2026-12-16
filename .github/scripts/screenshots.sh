@@ -152,8 +152,20 @@ wait_text "Try out your setup" 10 || true
 echo "== 05 keyboard + smartbar =="
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-adb shell input text "hello%sfunction%skeyboard" || true
+shot 05a-field-start-suggestions
+# v1.2.1 Karn proof: real key taps "my name is sudipto kumar." must
+# auto-capitalize to "My name is sudipto kumar." (field start), and after
+# the period the suggestion strip must show quick actions, not blank boxes.
+# Keys 1080x2400: row1 y=1775 x=54+108i (q..p), row2 y=1885 x=108+108i
+# (a..l), row3 y=2085 (z=216,x=324,c=432,v=540,b=648,n=756,m=864),
+# bottom y=2225 (space=590, period=864, ?123/ABC=54).
+for xy in "864 2085" "594 1775" "590 2225" "756 2085" "108 1885" "864 2085" "270 1775" "590 2225" "810 1775" "216 1885" "590 2225" "216 1885" "702 1775" "324 1885" "810 1775" "1026 1775" "486 1775" "918 1775" "590 2225" "864 1885" "702 1775" "864 2085" "108 1885" "378 1775" "864 2225"; do adb shell input tap $xy; sleep 0.4; done
 sleep 2
+shot 05a2-autocap-sentence-empty-strip-actions
+# Symbols layout: strip must still show actions, never blank grey boxes.
+adb shell input tap 54 2225; sleep 2
+shot 05a3-symbols-layout-strip
+adb shell input tap 54 2225; sleep 2
 shot 05-keyboard-smartbar
 
 # IME window not in uiautomator dumps: coordinates for 1080x2400 profile
@@ -247,10 +259,28 @@ swipe_up; sleep 2
 shot 11b-gestures-scroll
 adb shell input keyevent BACK; sleep 2
 
-echo "== 12 function row settings =="
+echo "== 12 function row settings (v1.2.1 grouped + labeled reset) =="
 tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
 sleep 3
 shot 12-function-settings
+# Scroll to preset packs, expand Markdown, toggle it on so Reset enables,
+# then open the labeled Reset confirm dialog and cancel.
+swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 2
+shot 12b-function-packs
+tap_text "Show Markdown keys" || tap_text "Show keys" || true
+sleep 2
+shot 12c-markdown-pack-expanded
+tap_text "Markdown" || true
+sleep 2
+# Back to top for the Reset button
+adb shell input swipe 540 700 540 1900 400; sleep 1
+adb shell input swipe 540 700 540 1900 400; sleep 1
+adb shell input swipe 540 700 540 1900 400; sleep 2
+tap_text "Reset" || true
+sleep 2
+shot 12d-reset-confirm
+tap_text "Cancel" || true
+sleep 2
 adb shell input keyevent BACK; sleep 2
 
 echo "== 13 sounds and vibration (sound off, haptic on) =="
