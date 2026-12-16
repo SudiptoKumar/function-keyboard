@@ -18,6 +18,7 @@ package io.github.sudiptokumar.functionkeyboard.app.settings.advanced
 
 import android.content.ContentUris
 import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +50,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColum
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedRadioListItem
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardFileStorage
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
+import io.github.sudiptokumar.functionkeyboard.ime.dictionary.DictionaryManager
 import io.github.sudiptokumar.functionkeyboard.ime.extension.LocalExtensionController
 import io.github.sudiptokumar.functionkeyboard.ime.io.FileRegistry
 import io.github.sudiptokumar.functionkeyboard.ime.io.FlorisRef
@@ -127,6 +129,19 @@ fun BackupScreen() {
                 .subRef("${FlorisPreferenceModel.NAME}.${AndroidAppDataStorage.JETPREF_FILE_EXT}")
             val (_, prefPath) = storage.resolve(prefRef)
             FlorisPreferenceStore.export(FileBasedStorage(prefPath.toString())).getOrThrow()
+        }
+        if (filter.inclPersonalDictionary) {
+            // Personal dictionary lives in its own Room database, outside
+            // the preference datastore, so export it explicitly using the
+            // same combined-list format as the dictionary settings screen.
+            // Skipped silently if the personal dictionary is disabled.
+            val dictionaryManager = DictionaryManager.default()
+            dictionaryManager.loadUserDictionariesIfNecessary()
+            dictionaryManager.florisUserDictionaryDatabase()?.let { db ->
+                val dictRef = backupDirRef.subRef(BackupDefaults.PERSONAL_DICTIONARY_FILE_NAME)
+                val (_, dictPath) = storage.resolve(dictRef)
+                db.exportCombinedList(context, Uri.fromFile(dictPath.toFile()))
+            }
         }
         if (filter.includesAnyExtension()) {
             extensionController.backup(

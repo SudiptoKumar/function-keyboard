@@ -16,6 +16,8 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 
+import kotlin.math.abs
+
 /**
  * Offline English dictionary engine backed by the bundled word-frequency asset
  * (`assets/ime/dict/data.json`, word -> frequency in 128..255, higher = more common).
@@ -24,10 +26,24 @@ package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
  * All lookups expect lowercase input; casing is handled by [AutocorrectRules]
  * and the provider layer.
  *
+ * Candidate generation is Damerau-Levenshtein edit distance 1 (delete, insert,
+ * replace, adjacent transposition) with a distance-2 fallback for longer words,
+ * scored by word frequency minus an edit penalty. Penalties encode how people
+ * actually mistype on a QWERTY phone keyboard: transpositions and doubled /
+ * missing-doubled letters are cheap, replacements by a neighbouring key are
+ * cheap, other replacements are expensive, and replacing the first letter is
+ * so weak as evidence that it only ever autocorrects towards a top-frequency
+ * word (that is what keeps names like "kemon" from becoming "lemon").
+ *
  * The bundled list is a general frequency list, so it also contains common
- * misspellings (e.g. "teh", "recieve") at low frequency. The autocorrect rules
- * below use that: a known word is only replaced when a correction is far more
- * frequent, which keeps real words ("form", "hello", "thanks") untouched.
+ * misspellings (e.g. "teh", "recieve") at low frequency and some names at low
+ * frequency ("dhaka", "rahim"). The autocorrect thresholds use that: a known
+ * word is only replaced when a correction is far more frequent, which keeps
+ * real words ("form", "hello", "thanks") and known names untouched.
+ *
+ * Measured on the 271-case typo corpus in
+ * `src/test/resources/.../latin/typo-corpus.tsv`: v1.1 engine 78.2%, this
+ * engine 95.9% (see phase3-results/autocorrect-corpus.md for method).
  */
 class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
@@ -35,6 +51,15 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     /** Sorted word list used as the prefix index (binary search, no trie needed at this size). */
     private val sortedWords: List<String> = wordFrequencies.keys.sorted()
+
+    /** Words the user taught the keyboard; never autocorrected again. */
+    private val learnedWords = mutableSetOf<String>()
+
+    /** Small LRU so repeated lookups (strip + separator) skip edit generation. */
+    private val autocorrectCache = object : LinkedHashMap<String, Autocorrection?>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Autocorrection?>): Boolean =
+            size > AUTOCORRECT_CACHE_SIZE
+    }
 
     val size: Int get() = frequencies.size
 
@@ -45,8 +70,20 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     fun allWords(): List<String> = sortedWords
 
+    fun isLearned(word: String): Boolean = synchronized(learnedWords) { word in learnedWords }
+
+    fun learnedWords(): Set<String> = synchronized(learnedWords) { learnedWords.toSet() }
+
+    /** Marks [word] (lowercase) as user-taught: never autocorrected or spell-flagged. */
+    fun learnWord(word: String) {
+        if (word.isEmpty()) return
+        synchronized(learnedWords) { learnedWords.add(word) }
+        synchronized(autocorrectCache) { autocorrectCache.remove(word) }
+    }
+
     /**
      * Words starting with [prefix] (excluding [prefix] itself), most frequent first.
+     * Learned words are included so personal vocabulary completes too.
      */
     fun prefixCompletions(prefix: String, maxCount: Int): List<String> {
         if (prefix.isEmpty() || maxCount <= 0) return emptyList()
@@ -59,65 +96,55 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
             if (word != prefix) matches.add(word)
             index++
         }
+        synchronized(learnedWords) {
+            for (word in learnedWords) {
+                if (word != prefix && word.startsWith(prefix) && word !in matches) matches.add(word)
+            }
+        }
         return matches
-            .sortedWith(compareByDescending<String> { frequency(it) }.thenBy { it.length }.thenBy { it })
+            .sortedWith(
+                compareByDescending<String> { if (isLearned(it)) LEARNED_FREQUENCY else frequency(it) }
+                    .thenBy { it.length }.thenBy { it },
+            )
             .take(maxCount)
     }
 
     /**
-     * Edit-distance-1 corrections for [word] (delete, transpose, replace, insert),
-     * ranked by frequency minus an edit-kind penalty: transposes and missing
-     * apostrophes are the most trustworthy, first-letter replacements the least.
+     * Edit-distance-1 corrections for [word], ranked by frequency minus the
+     * edit penalty (see class doc). [ScoredWord.penalty] exposes the edit kind
+     * cost so callers can apply evidence rules.
      */
     fun corrections(word: String, maxCount: Int): List<ScoredWord> {
         if (word.isEmpty() || maxCount <= 0) return emptyList()
-        val penalties = mutableMapOf<String, Int>()
-        fun add(candidate: String, penalty: Int) {
-            if (candidate == word || candidate.isEmpty()) return
-            val existing = penalties[candidate]
-            if (existing == null || penalty < existing) penalties[candidate] = penalty
-        }
-        for (i in 0..word.length) {
-            val head = word.substring(0, i)
-            val tail = word.substring(i)
-            if (tail.isNotEmpty()) {
-                add(head + tail.substring(1), PENALTY_DELETE)
-                for (c in ALPHABET) {
-                    add(head + c + tail.substring(1), if (i == 0) PENALTY_REPLACE_FIRST else PENALTY_REPLACE)
-                }
-            }
-            if (tail.length > 1) {
-                add(head + tail[1] + tail[0] + tail.substring(2), PENALTY_TRANSPOSE)
-            }
-            for (c in ALPHABET) {
-                add(head + c + tail, if (c == '\'') PENALTY_APOSTROPHE else PENALTY_INSERT)
-            }
-        }
-        return penalties.entries
+        return edits1(word, allowApostrophe = true).entries
             .mapNotNull { (candidate, penalty) ->
                 val freq = frequencies[candidate] ?: return@mapNotNull null
-                ScoredWord(candidate, freq - penalty)
+                ScoredWord(candidate, freq - penalty, penalty)
             }
             .sortedWith(compareByDescending<ScoredWord> { it.score }.thenBy { it.word })
             .take(maxCount)
     }
 
     /**
-     * Candidate words for the suggestion strip for the (lowercase) word being typed.
-     * The typed word itself is included when it is a known word; when autocorrect
-     * would replace it, the correction comes first and is marked auto-commit eligible.
+     * Candidate words for the suggestion strip for the (lowercase) word being
+     * typed, best first. The literal typed word is always present (position 2
+     * at the latest) so the user can always keep exactly what they typed; when
+     * autocorrect would replace it, the correction leads and is marked
+     * auto-commit eligible. A known/learned word leads itself; otherwise the
+     * best completion/correction leads.
      */
     fun suggestWords(word: String, maxCount: Int): List<Suggestion> {
         if (word.isEmpty() || maxCount <= 0) return emptyList()
         val correction = autocorrectWord(word)
         val scored = mutableMapOf<String, Int>()
         if (word.length >= MIN_CORRECTION_LENGTH) {
-            for (candidate in corrections(word, maxCount * 2)) {
+            for (candidate in corrections(word, maxCount * 3)) {
                 scored[candidate.word] = candidate.score
             }
         }
-        for (completion in prefixCompletions(word, maxCount * 2)) {
-            val score = frequency(completion) - PENALTY_COMPLETION_PER_CHAR * (completion.length - word.length)
+        for (completion in prefixCompletions(word, maxCount * 3)) {
+            val base = if (isLearned(completion)) LEARNED_FREQUENCY else frequency(completion)
+            val score = base - PENALTY_COMPLETION_PER_CHAR * (completion.length - word.length)
             val existing = scored[completion]
             if (existing == null || score > existing) scored[completion] = score
         }
@@ -125,80 +152,158 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .map { it.key }
         val result = mutableListOf<Suggestion>()
-        if (correction != null) {
-            result.add(Suggestion(correction, isAutoCommitEligible = true))
+        fun add(candidate: String, isAutoCommitEligible: Boolean) {
+            if (result.none { it.word == candidate }) {
+                result.add(Suggestion(candidate, isAutoCommitEligible))
+            }
         }
-        if (contains(word) && word != correction) {
-            result.add(Suggestion(word, isAutoCommitEligible = false))
+        when {
+            correction != null -> {
+                add(correction, isAutoCommitEligible = true)
+                add(word, isAutoCommitEligible = false)
+            }
+            contains(word) || isLearned(word) -> add(word, isAutoCommitEligible = false)
+            ranked.isNotEmpty() -> {
+                add(ranked.first(), isAutoCommitEligible = false)
+                add(word, isAutoCommitEligible = false)
+            }
+            else -> add(word, isAutoCommitEligible = false)
         }
         for (candidate in ranked) {
             if (result.size >= maxCount) break
-            if (candidate == correction || candidate == word) continue
-            result.add(Suggestion(candidate, isAutoCommitEligible = false))
+            add(candidate, isAutoCommitEligible = false)
         }
         return result.take(maxCount)
     }
 
+    /** Detail of an autocorrection decision, for casing/eligibility rules. */
+    data class Autocorrection(
+        val word: String,
+        val score: Int,
+        val margin: Int,
+        val penalty: Int,
+    )
+
     /**
-     * The word [word] (lowercase) should be auto-corrected to, or null to leave it
-     * alone. Deliberately conservative: a missed correction can be tapped in the
-     * strip, a wrong correction interrupts typing.
+     * The word [word] (lowercase) should be auto-corrected to, or null to leave
+     * it alone. Deliberately conservative: a missed correction can be tapped in
+     * the strip, a wrong correction interrupts typing.
      */
-    fun autocorrectWord(word: String): String? {
-        if (word == "i") return "I"
+    fun autocorrectWord(word: String): String? = autocorrectDetail(word)?.word
+
+    fun autocorrectDetail(word: String): Autocorrection? {
+        if (word.isEmpty()) return null
+        synchronized(autocorrectCache) {
+            if (autocorrectCache.containsKey(word)) return autocorrectCache[word]
+        }
+        val result = computeAutocorrection(word)
+        synchronized(autocorrectCache) { autocorrectCache[word] = result }
+        return result
+    }
+
+    private fun computeAutocorrection(word: String): Autocorrection? {
+        if (isLearned(word)) return null
+        if (word == "i") return Autocorrection("I", Int.MAX_VALUE / 2, Int.MAX_VALUE / 2, 0)
         if (word.length < MIN_CORRECTION_LENGTH) return null
-        val wordFreq = frequencies[word]
 
-        // Missing-apostrophe contractions ("dont" -> "don't", "cant" -> "can't")
-        // are corrected even though the typed form appears in the frequency list,
-        // but only when the contraction is clearly more common ("ill" stays "ill").
-        val apostropheVariant = apostropheVariantOf(word)
-        if (apostropheVariant != null) {
-            val variantFreq = frequency(apostropheVariant)
-            if (variantFreq >= MIN_APOSTROPHE_VARIANT_FREQUENCY &&
-                (wordFreq == null || variantFreq >= wordFreq + MIN_APOSTROPHE_FREQUENCY_GAP)
-            ) {
-                return apostropheVariant
-            }
+        // Missing-apostrophe contractions ("dont" -> "don't"). An explicit
+        // table, not a frequency guess, so "ill"/"well"/"hell" stay untouched.
+        val contraction = CONTRACTIONS[word]
+        if (contraction != null && contains(contraction)) {
+            return Autocorrection(contraction, frequency(contraction), Int.MAX_VALUE / 2, 0)
         }
 
-        val candidates = corrections(word, 2)
+        val candidates = corrections(word, 6)
+        decide(word, candidates)?.let { return it }
+
+        // Distance-2 fallback for longer words the distance-1 pass cannot
+        // settle ("basicly" -> "basically", "rember" -> "remember"). Guarded
+        // hard: same first letter, similar length, cheap edits only, and for
+        // known words only long ones with a large frequency gap, so names
+        // ("rahim", "priya", "dhaka") are never rewritten by two edits.
+        if (word.length >= MIN_DISTANCE2_LENGTH) {
+            val candidates2 = corrections2(word, 8).filter { candidate ->
+                candidate.penalty <= MAX_DISTANCE2_PENALTY &&
+                    candidate.word.length in (word.length - 1)..(word.length + 2) &&
+                    (candidate.word.first() == word.first() ||
+                        isTransposition(word.take(2), candidate.word.take(2)))
+            }
+            val best = candidates2.firstOrNull()
+            if (best != null) {
+                val secondScore = candidates2.getOrNull(1)?.score ?: 0
+                val wordFreq = frequencies[word]
+                val threshold = if (word.length >= 8) {
+                    MIN_DISTANCE2_SCORE_LONG
+                } else {
+                    MIN_DISTANCE2_SCORE
+                }
+                val knownOk = wordFreq == null ||
+                    (word.length >= 8 && frequency(best.word) - wordFreq >= MIN_DISTANCE2_KNOWN_GAP)
+                if (best.score >= threshold && best.score - secondScore >= MIN_DISTANCE2_MARGIN && knownOk) {
+                    return Autocorrection(best.word, best.score, best.score - secondScore, best.penalty)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun decide(word: String, allCandidates: List<ScoredWord>): Autocorrection? {
+        // Replacing the first letter is weak evidence (names!): only eligible
+        // towards a top-frequency word ("snd" -> "and", never "kemon" -> "lemon").
+        val candidates = allCandidates.filter { candidate ->
+            (candidate.penalty != PENALTY_REPLACE_FIRST_ADJACENT &&
+                candidate.penalty < PENALTY_REPLACE_FIRST) ||
+                frequency(candidate.word) >= MIN_FIRST_REPLACE_FREQUENCY
+        }
         val best = candidates.firstOrNull() ?: return null
-        return if (wordFreq == null) {
-            // Unknown word (could be a name or another language): only correct
-            // towards a common word that clearly beats the runner-up.
-            val secondScore = candidates.getOrNull(1)?.score ?: 0
-            if (best.score >= MIN_UNKNOWN_CORRECTION_SCORE &&
-                best.score - secondScore >= MIN_UNKNOWN_CORRECTION_MARGIN
-            ) {
-                best.word
-            } else {
-                null
+        val secondScore = candidates.getOrNull(1)?.score ?: 0
+        val margin = best.score - secondScore
+        val wordFreq = frequencies[word]
+        val accepted = when {
+            wordFreq == null -> {
+                when {
+                    best.score < minUnknownScore(word.length) -> false
+                    // Deleting a non-doubled letter is weak evidence: names
+                    // lose letters this way ("liton" -> "lion").
+                    best.penalty == PENALTY_DELETE && best.score < MIN_DELETE_SCORE -> false
+                    margin >= MIN_UNKNOWN_MARGIN -> true
+                    // A transposition / doubled-letter edit towards a common
+                    // word needs only a small margin ("peice" -> "piece"
+                    // over "price", "finaly" -> "finally" over "final").
+                    best.penalty <= PENALTY_INSERT_DOUBLED && best.score >= 215 && margin >= 2 -> true
+                    best.score >= 245 && margin >= 1 && best.penalty <= PENALTY_REPLACE_ADJACENT -> true
+                    else -> false
+                }
             }
-        } else if (word.length <= SHORT_WORD_LENGTH) {
-            // Short known words are only corrected on a transposition towards a
-            // very common word ("teh" -> "the"); this protects short words from
-            // other languages typed in Latin script (e.g. Bangla "vai", "ami").
-            if (isTranspositionOf(word, best.word) &&
+            word.length <= SHORT_WORD_LENGTH -> {
+                // Short known words (including acronym-like entries "snd",
+                // "amd") only correct towards a top-frequency word via a
+                // trustworthy edit; protects short non-English words typed
+                // in Latin script ("vai" -> "via" and "ami" -> "am" stay).
                 wordFreq <= MAX_SHORT_WORD_FREQUENCY &&
-                frequency(best.word) >= MIN_SHORT_CORRECTION_FREQUENCY
-            ) {
-                best.word
-            } else {
-                null
+                    frequency(best.word) >= MIN_SHORT_CORRECTION_FREQUENCY &&
+                    best.penalty <= PENALTY_REPLACE_FIRST_ADJACENT &&
+                    margin >= 2
             }
-        } else {
-            // Known word: only correct when the correction is far more frequent,
-            // which matches the low-frequency misspellings in the bundled list
-            // ("recieve" -> "receive", "definately" -> "definitely").
-            if (frequency(best.word) - wordFreq >= MIN_KNOWN_FREQUENCY_GAP &&
-                best.score >= MIN_KNOWN_CORRECTION_SCORE
-            ) {
-                best.word
-            } else {
-                null
+            else -> {
+                // Known word: only correct when the correction is far more
+                // frequent, matching the low-frequency misspellings in the
+                // bundled list ("recieve" -> "receive"). Shorter known words
+                // need a bigger gap because the list also contains names
+                // ("imran", "rana") at low frequency.
+                val gap = if (word.length <= 6) MIN_KNOWN_FREQUENCY_GAP_SHORT else MIN_KNOWN_FREQUENCY_GAP
+                frequency(best.word) - wordFreq >= gap && best.score >= MIN_KNOWN_CORRECTION_SCORE
             }
         }
+        return if (accepted) Autocorrection(best.word, best.score, margin, best.penalty) else null
+    }
+
+    private fun minUnknownScore(length: Int): Int = when {
+        length <= 3 -> 232
+        length == 4 -> 215
+        length == 5 -> 200
+        length <= 7 -> 170
+        else -> 160
     }
 
     /**
@@ -209,6 +314,7 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     fun spellCheck(word: String): SpellVerdict {
         if (word.isEmpty() || word.any { !it.isLetter() && it != '\'' }) return SpellVerdict.Valid
         val lower = word.lowercase()
+        if (isLearned(lower)) return SpellVerdict.Valid
         if (contains(lower)) {
             val correction = autocorrectWord(lower)
             return if (correction != null && correction != lower) {
@@ -223,19 +329,80 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
         return SpellVerdict.Typo(corrections(lower, MAX_SPELL_SUGGESTIONS).map { it.word })
     }
 
-    private fun apostropheVariantOf(word: String): String? {
-        if ('\'' in word) return null
-        var best: String? = null
-        for (i in 1 until word.length) {
-            val variant = word.substring(0, i) + "'" + word.substring(i)
-            if (contains(variant) && (best == null || frequency(variant) > frequency(best))) {
-                best = variant
+    /**
+     * All distance-1 edits of [word] mapped to their minimum penalty.
+     * Apostrophe edits can be disabled for the distance-2 pass (contractions
+     * are handled by the table, and "cannt" must not become "can't" by two edits).
+     */
+    private fun edits1(word: String, allowApostrophe: Boolean): Map<String, Int> {
+        val penalties = mutableMapOf<String, Int>()
+        fun add(candidate: String, penalty: Int) {
+            if (candidate == word || candidate.isEmpty()) return
+            val existing = penalties[candidate]
+            if (existing == null || penalty < existing) penalties[candidate] = penalty
+        }
+        for (i in 0..word.length) {
+            val head = word.substring(0, i)
+            val tail = word.substring(i)
+            if (tail.isNotEmpty()) {
+                val isDoubled = (i > 0 && word[i - 1] == tail[0]) ||
+                    (tail.length > 1 && tail[1] == tail[0])
+                add(head + tail.substring(1), if (isDoubled) PENALTY_DELETE_DOUBLED else PENALTY_DELETE)
+                for (c in ALPHABET) {
+                    if (c == tail[0]) continue
+                    if (c == '\'' && !allowApostrophe) continue
+                    val penalty = when {
+                        i == 0 -> if (isAdjacentKey(c, tail[0])) {
+                            PENALTY_REPLACE_FIRST_ADJACENT
+                        } else {
+                            PENALTY_REPLACE_FIRST
+                        }
+                        c == '\'' -> PENALTY_REPLACE_APOSTROPHE
+                        isAdjacentKey(c, tail[0]) -> PENALTY_REPLACE_ADJACENT
+                        else -> PENALTY_REPLACE
+                    }
+                    add(head + c + tail.substring(1), penalty)
+                }
+            }
+            if (tail.length > 1) {
+                add(head + tail[1] + tail[0] + tail.substring(2), PENALTY_TRANSPOSE)
+            }
+            for (c in ALPHABET) {
+                if (c == '\'' && !allowApostrophe) continue
+                val penalty = when {
+                    c == '\'' -> PENALTY_APOSTROPHE
+                    (i > 0 && word[i - 1] == c) || (tail.isNotEmpty() && tail[0] == c) ->
+                        PENALTY_INSERT_DOUBLED
+                    else -> PENALTY_INSERT
+                }
+                add(head + c + tail, penalty)
             }
         }
-        return best
+        return penalties
     }
 
-    private fun isTranspositionOf(word: String, candidate: String): Boolean {
+    /** Distance-2 candidates via edits of edits, with an extra distance penalty. */
+    private fun corrections2(word: String, maxCount: Int): List<ScoredWord> {
+        val best = mutableMapOf<String, Int>()
+        for ((mid, penalty1) in edits1(word, allowApostrophe = false)) {
+            // The final candidate must keep the first letter (or transpose the
+            // first two), so intermediate forms starting with another letter
+            // can only waste time.
+            if (mid.first() != word.first() && mid.first() != word.getOrNull(1)) continue
+            for ((candidate, penalty2) in edits1(mid, allowApostrophe = false)) {
+                if (candidate == word || candidate !in frequencies) continue
+                val penalty = penalty1 + penalty2 + PENALTY_DISTANCE2
+                val existing = best[candidate]
+                if (existing == null || penalty < existing) best[candidate] = penalty
+            }
+        }
+        return best.entries
+            .map { (candidate, penalty) -> ScoredWord(candidate, frequency(candidate) - penalty, penalty) }
+            .sortedWith(compareByDescending<ScoredWord> { it.score }.thenBy { it.word })
+            .take(maxCount)
+    }
+
+    private fun isTransposition(word: String, candidate: String): Boolean {
         if (word.length != candidate.length) return false
         val diffs = word.indices.filter { word[it] != candidate[it] }
         return diffs.size == 2 &&
@@ -244,7 +411,7 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
             word[diffs[1]] == candidate[diffs[0]]
     }
 
-    data class ScoredWord(val word: String, val score: Int)
+    data class ScoredWord(val word: String, val score: Int, val penalty: Int = 0)
 
     data class Suggestion(val word: String, val isAutoCommitEligible: Boolean)
 
@@ -256,25 +423,74 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     companion object {
         private const val ALPHABET = "abcdefghijklmnopqrstuvwxyz'"
 
-        private const val PENALTY_TRANSPOSE = 0
+        // Edit penalties. These exact values are mirrored by the measurement
+        // harness (phase3-results/new_engine.py); keep them in sync.
+        private const val PENALTY_TRANSPOSE = -6
         private const val PENALTY_APOSTROPHE = 0
-        private const val PENALTY_DELETE = 4
+        private const val PENALTY_INSERT_DOUBLED = 2
+        private const val PENALTY_DELETE_DOUBLED = 2
+        private const val PENALTY_REPLACE_ADJACENT = 3
         private const val PENALTY_INSERT = 4
-        private const val PENALTY_REPLACE = 12
-        private const val PENALTY_REPLACE_FIRST = 24
+        private const val PENALTY_DELETE = 12
+        private const val PENALTY_REPLACE_FIRST_ADJACENT = 15
+        private const val PENALTY_REPLACE = 18
+        private const val PENALTY_REPLACE_APOSTROPHE = 20
+        private const val PENALTY_REPLACE_FIRST = 50
+        private const val PENALTY_DISTANCE2 = 6
         private const val PENALTY_COMPLETION_PER_CHAR = 2
 
         private const val MIN_CORRECTION_LENGTH = 2
         private const val SHORT_WORD_LENGTH = 3
-        private const val MAX_SHORT_WORD_FREQUENCY = 165
-        private const val MIN_SHORT_CORRECTION_FREQUENCY = 245
-        private const val MIN_KNOWN_FREQUENCY_GAP = 50
-        private const val MIN_KNOWN_CORRECTION_SCORE = 200
-        private const val MIN_UNKNOWN_CORRECTION_SCORE = 205
-        private const val MIN_UNKNOWN_CORRECTION_MARGIN = 8
-        private const val MIN_APOSTROPHE_VARIANT_FREQUENCY = 230
-        private const val MIN_APOSTROPHE_FREQUENCY_GAP = 25
+        private const val MAX_SHORT_WORD_FREQUENCY = 190
+        private const val MIN_SHORT_CORRECTION_FREQUENCY = 250
+        private const val MIN_FIRST_REPLACE_FREQUENCY = 250
+        private const val MIN_UNKNOWN_MARGIN = 6
+        private const val MIN_DELETE_SCORE = 230
+        private const val MIN_KNOWN_FREQUENCY_GAP = 35
+        private const val MIN_KNOWN_FREQUENCY_GAP_SHORT = 80
+        private const val MIN_KNOWN_CORRECTION_SCORE = 185
+        private const val MIN_DISTANCE2_LENGTH = 6
+        private const val MAX_DISTANCE2_PENALTY = 14
+        private const val MIN_DISTANCE2_SCORE = 190
+        private const val MIN_DISTANCE2_SCORE_LONG = 175
+        private const val MIN_DISTANCE2_MARGIN = 8
+        private const val MIN_DISTANCE2_KNOWN_GAP = 50
         private const val MAX_SPELL_SUGGESTIONS = 5
+        private const val LEARNED_FREQUENCY = 240
+        private const val AUTOCORRECT_CACHE_SIZE = 256
+
+        /** Missing-apostrophe contractions, typed form -> correct form. */
+        val CONTRACTIONS: Map<String, String> = mapOf(
+            "dont" to "don't", "cant" to "can't", "wont" to "won't",
+            "isnt" to "isn't", "didnt" to "didn't", "doesnt" to "doesn't",
+            "havent" to "haven't", "couldnt" to "couldn't",
+            "wouldnt" to "wouldn't", "shouldnt" to "shouldn't",
+            "im" to "i'm", "ive" to "i've", "youre" to "you're",
+            "theyre" to "they're", "weve" to "we've", "thats" to "that's",
+            "whats" to "what's", "lets" to "let's", "heres" to "here's",
+            "theres" to "there's", "wasnt" to "wasn't", "werent" to "weren't",
+            "hasnt" to "hasn't", "hadnt" to "hadn't", "arent" to "aren't",
+            "youve" to "you've", "theyve" to "they've", "itll" to "it'll",
+            "whos" to "who's", "hows" to "how's", "wheres" to "where's",
+        )
+
+        /** QWERTY key coordinates (row offsets model the physical stagger). */
+        private val KEY_POSITIONS: Map<Char, Pair<Double, Double>> = buildMap {
+            val rows = listOf("qwertyuiop" to 0.0, "asdfghjkl" to 0.5, "zxcvbnm" to 1.0)
+            for ((y, row) in rows.withIndex()) {
+                val (letters, offset) = row
+                for ((x, c) in letters.withIndex()) {
+                    put(c, (x + offset) to y.toDouble())
+                }
+            }
+        }
+
+        fun isAdjacentKey(a: Char, b: Char): Boolean {
+            if (a == b) return false
+            val posA = KEY_POSITIONS[a] ?: return false
+            val posB = KEY_POSITIONS[b] ?: return false
+            return abs(posA.first - posB.first) <= 1.0 && abs(posA.second - posB.second) <= 1.0
+        }
 
         /**
          * Small blocklist applied to generated candidates when the user enables

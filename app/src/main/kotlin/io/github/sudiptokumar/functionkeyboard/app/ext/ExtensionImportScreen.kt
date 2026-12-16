@@ -92,7 +92,7 @@ enum class ExtensionImportScreenType(
     EXT_ANY(
         id = "ext-any",
         titleResId = R.string.ext__import__ext_any,
-        acceptManifest = { true },
+        acceptManifest = { it !is ThemeExtension.Manifest }, // theme import removed (Karn 2026-12-16)
     ),
     EXT_KEYBOARD3(
         id = "ext-keyboard3",
@@ -102,7 +102,7 @@ enum class ExtensionImportScreenType(
     EXT_THEME(
         id = "ext-theme",
         titleResId = R.string.ext__import__ext_theme,
-        acceptManifest = { it is ThemeExtension.Manifest },
+        acceptManifest = { false }, // theme import removed (Karn 2026-12-16)
     ),
     EXT_LANGUAGEPACK(
         id = "ext-languagepack",

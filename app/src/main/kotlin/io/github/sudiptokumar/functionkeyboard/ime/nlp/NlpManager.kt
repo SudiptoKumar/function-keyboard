@@ -57,6 +57,17 @@ class NlpManager(context: Context) {
     private val clipboardManager by context.clipboardManager()
     private val subtypeManager by context.subtypeManager()
 
+    /**
+     * The effective incognito state of the current input session: the
+     * IME state flag already folds in the Typing-settings mode, the
+     * editor's no-personalized-learning flag and the smartbar toggle
+     * (the same flag ImeController syncs into
+     * `clipboardManager.isIncognitoMode`). Providers must not learn
+     * from, or surface personal content in, a private session.
+     */
+    private val isPrivateSession: Boolean
+        get() = imeController.snapshotState().flags.isIncognitoMode
+
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val clipboardSuggestionProvider = ClipboardSuggestionProvider(context)
     private val emojiSuggestionProvider = EmojiSuggestionProvider(context)
@@ -174,7 +185,7 @@ class NlpManager(context: Context) {
             followingWords = followingWords,
             maxSuggestionCount = maxSuggestionCount,
             allowPossiblyOffensive = !prefs.suggestion.blockPossiblyOffensive.get(),
-            isPrivateSession = false// TODO keyboardManager.activeState.isIncognitoMode,
+            isPrivateSession = isPrivateSession,
         )
     }
 
@@ -210,7 +221,7 @@ class NlpManager(context: Context) {
                         content = content,
                         maxCandidateCount = prefs.emoji.suggestionCandidateMaxCount.get(),
                         allowPossiblyOffensive = !prefs.suggestion.blockPossiblyOffensive.get(),
-                        isPrivateSession = false // TODO keyboardManager.activeState.isIncognitoMode,
+                        isPrivateSession = isPrivateSession,
                     )
                 }
                 else -> emptyList()
@@ -230,7 +241,7 @@ class NlpManager(context: Context) {
                         content = content,
                         maxCandidateCount = 8,
                         allowPossiblyOffensive = !prefs.suggestion.blockPossiblyOffensive.get(),
-                        isPrivateSession = false // TODO keyboardManager.activeState.isIncognitoMode,
+                        isPrivateSession = isPrivateSession,
                     )
                 }
             }
@@ -279,7 +290,12 @@ class NlpManager(context: Context) {
             // languages towards English words.
             return null
         }
-        return latinLanguageProvider.autocorrect(typedWord)
+        return latinLanguageProvider.autocorrect(typedWord, isPrivateSession)
+    }
+
+    /** The user undid an autocorrect; teach the personal dictionary. */
+    fun notifyAutocorrectUndone(typedWord: String) {
+        latinLanguageProvider.notifyAutocorrectUndone(typedWord, isPrivateSession)
     }
 
     fun removeSuggestion(subtype: Subtype, candidate: SuggestionCandidate): Boolean {
@@ -314,7 +330,7 @@ class NlpManager(context: Context) {
                         content = imeController.snapshotState().content,
                         maxCandidateCount = 8,
                         allowPossiblyOffensive = !prefs.suggestion.blockPossiblyOffensive.get(),
-                        isPrivateSession = false // TODO keyboardManager.activeState.isIncognitoMode,
+                        isPrivateSession = isPrivateSession,
                     ).ifEmpty {
                         buildList {
                             internalSuggestionsGuard.withLock {
@@ -344,10 +360,16 @@ class NlpManager(context: Context) {
                    // menu is visible to prevent annoying UI changes
         }*/
         val isSelection = imeController.snapshotState().content.selection.isNotCollapsed()
-        val isExpanded = list1.isNullOrEmpty() && list2.isNullOrEmpty() || isSelection
+        // Only a selection auto-expands the quick actions. An empty candidate
+        // list while typing is transient (between words, while suggestions
+        // recompute); expanding on it made the smartbar flicker between
+        // actions and candidates on every space/delete. Candidates arriving
+        // still auto-collapse the actions.
+        val hasCandidates = !list1.isNullOrEmpty() || !list2.isNullOrEmpty()
+        if (!isSelection && !hasCandidates) return
         scope.launch {
             prefs.smartbar.sharedActionsExpandWithAnimation.set(false)
-            prefs.smartbar.sharedActionsExpanded.set(isExpanded)
+            prefs.smartbar.sharedActionsExpanded.set(isSelection)
         }
     }
 
@@ -397,7 +419,9 @@ class NlpManager(context: Context) {
             allowPossiblyOffensive: Boolean,
             isPrivateSession: Boolean,
         ): List<SuggestionCandidate> {
-            // Check if enabled
+            // Check if enabled; never surface clipboard content in a
+            // private (incognito) session.
+            if (isPrivateSession) return emptyList()
             if (!prefs.clipboard.suggestionEnabled.get()) return emptyList()
 
             val text = buildString {

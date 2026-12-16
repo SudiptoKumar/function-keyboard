@@ -24,11 +24,24 @@ private val dictionary = EnglishDictionary(
         "the" to 255, "teh" to 155,
         "don't" to 253, "dont" to 228,
         "receive" to 232, "recieve" to 131,
+        "morning" to 242, "dhaka" to 164, "data" to 243,
         "hello" to 226, "hell" to 238,
     ),
 )
 
 class AutocorrectRulesTest : FunSpec({
+
+    context("autocorrect commit preserves separator (Karn bug 2026-12-16)") {
+        test("space trigger: suport + space commits support + space") {
+            AutocorrectRules.commitText("support", ' ') shouldBe "support "
+            // next word typed after it stays separate, never "supportall"
+            (AutocorrectRules.commitText("support", ' ') + "all") shouldBe "support all"
+        }
+        test("punctuation trigger kept, no invented space") {
+            AutocorrectRules.commitText("the", '.') shouldBe "the."
+            AutocorrectRules.commitText("the", ',') shouldBe "the,"
+        }
+    }
 
     context("word extraction") {
         test("plain word before cursor") {
@@ -75,6 +88,12 @@ class AutocorrectRulesTest : FunSpec({
         test("capitalized unknown words are treated as names") {
             AutocorrectRules.correctionFor("Karn", dictionary) shouldBe null
             AutocorrectRules.correctionFor("Dhaka", dictionary) shouldBe null
+        }
+
+        test("capitalized high-confidence typos keep their capital") {
+            // Transposition towards a common word, even though "mornign"
+            // itself is not in the dictionary.
+            AutocorrectRules.correctionFor("Mornign", dictionary) shouldBe "Morning"
         }
 
         test("all-caps and internal capitals are never touched") {

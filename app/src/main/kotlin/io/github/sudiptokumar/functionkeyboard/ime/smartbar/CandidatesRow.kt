@@ -30,6 +30,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.ClipboardSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
+import io.github.sudiptokumar.functionkeyboard.ime.nlp.WordSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
 import io.github.sudiptokumar.functionkeyboard.nlpManager
 import io.github.sudiptokumar.functionkeyboard.subtypeManager
@@ -60,6 +62,19 @@ import kotlin.time.Duration
 
 val CandidatesRowScrollbarHeight = 2.dp
 
+/**
+ * Suggestion strip.
+ *
+ * Word candidates always render in three fixed, equal-width slots
+ * (second-best | best, highlighted | third-best), with empty slots kept as
+ * blank space. The previous layout sized each candidate to its text and
+ * switched arrangement/scrollability with the candidate count, so the strip
+ * visibly shifted and flickered on every keystroke and delete while typing
+ * (e.g. "Many features"). Fixed slots never move; only their text changes.
+ *
+ * Emoji/clipboard candidates keep the legacy dynamic row, where variable
+ * widths and scrolling are the point.
+ */
 @Composable
 fun CandidatesRow(modifier: Modifier = Modifier) {
     val prefs by FlorisPreferenceStore
@@ -72,6 +87,66 @@ fun CandidatesRow(modifier: Modifier = Modifier) {
     val displayMode by prefs.suggestion.displayMode.collectAsState()
     val candidates by nlpManager.activeCandidatesFlow.collectAsState()
     val timingOptions by interactionController.activeTimingOptions.collectAsState()
+
+    val isWordCandidates = candidates.all { it is WordSuggestionCandidate }
+    if (isWordCandidates) {
+        // Slot order: second-best, best (center, highlighted), third-best.
+        // The provider returns best first and always includes the literal
+        // typed word within the first three, so it is always tappable.
+        val slots = listOf(
+            candidates.getOrNull(1),
+            candidates.getOrNull(0),
+            candidates.getOrNull(2),
+        )
+        SnyggRow(
+            elementName = FlorisImeUi.SmartbarCandidatesRow.elementName,
+            modifier = modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.Start,
+        ) {
+            for ((slotIndex, candidate) in slots.withIndex()) {
+                if (slotIndex > 0) {
+                    SnyggSpacer(
+                        elementName = FlorisImeUi.SmartbarCandidateSpacer.elementName,
+                        modifier = Modifier
+                            .width(1.dp)
+                            .fillMaxHeight(0.6f)
+                            .align(Alignment.CenterVertically),
+                    )
+                }
+                if (candidate == null) {
+                    SnyggSpacer(
+                        elementName = FlorisImeUi.SmartbarCandidateSpacer.elementName,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                    )
+                } else {
+                    CandidateItem(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        candidate = candidate,
+                        displayMode = CandidatesDisplayMode.CLASSIC,
+                        isHighlighted = slotIndex == 1,
+                        onClick = {
+                            imeController.updateStateBlocking {
+                                emitCandidate(candidate)
+                            }
+                        },
+                        onLongPress = {
+                            if (candidate.isEligibleForUserRemoval) {
+                                nlpManager.removeSuggestion(subtypeManager.activeSubtype, candidate)
+                            } else {
+                                false
+                            }
+                        },
+                        longPressTimeout = timingOptions.longPressTimeout,
+                    )
+                }
+            }
+        }
+        return
+    }
 
     SnyggRow(
         elementName = FlorisImeUi.SmartbarCandidatesRow.elementName,
@@ -146,18 +221,28 @@ private fun CandidateItem(
     candidate: SuggestionCandidate,
     displayMode: CandidatesDisplayMode,
     modifier: Modifier = Modifier,
+    isHighlighted: Boolean = false,
     onClick: () -> Unit = { },
     onLongPress: () -> Boolean = { false },
     longPressTimeout: Duration,
 ) {
     var isPressed by remember { mutableStateOf(false) }
+    // pointerInput(Unit) below never restarts, so it must read the latest
+    // callbacks through updated state; capturing onClick directly would keep
+    // emitting the candidate from the first composition of this slot.
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongPress by rememberUpdatedState(onLongPress)
 
     val elementName = if (candidate is ClipboardSuggestionCandidate) {
         FlorisImeUi.SmartbarCandidateClip
     } else {
         FlorisImeUi.SmartbarCandidateWord
     }.elementName
-    val attributes = mapOf("auto-commit" to if (candidate.isEligibleForAutoCommit) 1 else 0)
+    // The center (best) slot reuses the theme's auto-commit styling as its
+    // highlight, whether or not it would actually auto-commit on a separator.
+    val attributes = mapOf(
+        "auto-commit" to if (isHighlighted || candidate.isEligibleForAutoCommit) 1 else 0,
+    )
     val selector = if (isPressed) SnyggSelector.PRESSED else SnyggSelector.NONE
 
     SnyggRow(
@@ -177,14 +262,14 @@ private fun CandidateItem(
                         }
                         upOrCancel?.let { if (it.pressed != it.previousPressed) it.consume() }
                     } catch (_: PointerEventTimeoutCancellationException) {
-                        if (onLongPress()) {
+                        if (currentOnLongPress()) {
                             upOrCancel = null
                             isPressed = false
                         }
                         waitForUpOrCancellation()?.let { if (it.pressed != it.previousPressed) it.consume() }
                     }
                     if (upOrCancel != null) {
-                        onClick()
+                        currentOnClick()
                     }
                     isPressed = false
                 }

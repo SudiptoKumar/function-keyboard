@@ -19,6 +19,8 @@ package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 import android.content.Context
 import io.github.sudiptokumar.functionkeyboard.appContext
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
+import io.github.sudiptokumar.functionkeyboard.ime.dictionary.DictionaryManager
+import io.github.sudiptokumar.functionkeyboard.ime.dictionary.UserDictionaryEntry
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SpellingProvider
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SpellingResult
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
@@ -26,7 +28,11 @@ import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionProvider
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.WordSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.lib.android.readText
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,6 +52,9 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
     companion object {
         const val ProviderId = "io.github.sudiptokumar.functionkeyboard.nlp.providers.latin"
         private const val DICTIONARY_ASSET_PATH = "ime/dict/data.json"
+        private const val LEARNED_COUNTS_FILE = "learned-word-counts.txt"
+        private const val LEARNED_WORD_FREQUENCY = 200
+        private const val LEARNED_WORD_LOCALE = "en"
     }
 
     private val appContext by context.appContext()
@@ -56,6 +65,10 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
 
     /** Words the user long-pressed to remove; kept for the process lifetime. */
     private val removedWords = mutableSetOf<String>()
+
+    /** Personal-dictionary learning (undo / typed 3x), see [LearnedWordTracker]. */
+    private val learnedTracker = LearnedWordTracker()
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     override val providerId = ProviderId
 
@@ -80,7 +93,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
                         MapSerializer(String.serializer(), Int.serializer()),
                         rawData,
                     )
-                    EnglishDictionary(wordData)
+                    EnglishDictionary(wordData).also { loadLearnedWords(it) }
                 }.getOrNull()
             }.also { dictionary = it }
         }
@@ -117,9 +130,10 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         isPrivateSession: Boolean,
     ): List<SuggestionCandidate> {
         if (!isEnglish(subtype) || maxCandidateCount <= 0) return emptyList()
+        val textBefore = content.surroundingText.textBefore
         val typedWord = content.compositionText?.takeIf { it.isNotBlank() }
-            ?: AutocorrectRules.wordBeforeCursor(content.surroundingText.textBefore)
-            ?: return emptyList()
+            ?: AutocorrectRules.wordBeforeCursor(textBefore)
+            ?: return nextWordCandidates(textBefore, maxCandidateCount)
         // Only plain letter words get dictionary suggestions (no emails, URLs,
         // numbers or emoji-shortcode queries, which other providers handle).
         if (typedWord.any { !it.isLetter() && it != '\'' }) return emptyList()
@@ -134,8 +148,35 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
             .map { suggestion ->
                 WordSuggestionCandidate(
                     text = AutocorrectRules.applyCasing(typedWord, suggestion.word),
-                    confidence = dict.frequency(suggestion.word) / 255.0,
+                    confidence = if (dict.isLearned(suggestion.word)) {
+                        240 / 255.0
+                    } else {
+                        dict.frequency(suggestion.word) / 255.0
+                    },
                     isEligibleForAutoCommit = suggestion.isAutoCommitEligible,
+                    sourceProvider = this,
+                )
+            }
+    }
+
+    /**
+     * Next-word candidates after a space (or at the start of a field), so the
+     * strip always has stable content between words instead of blanking and
+     * letting the smartbar flip to quick actions mid-sentence. Tapping one
+     * inserts it plus a trailing space (see emitCompletion).
+     */
+    private fun nextWordCandidates(textBefore: String, maxCandidateCount: Int): List<SuggestionCandidate> {
+        val previousWord = AutocorrectRules.previousWord(textBefore)
+        val atFieldStart = textBefore.isBlank()
+        if (previousWord == null && !atFieldStart) return emptyList()
+        val sentenceStart = atFieldStart || AutocorrectRules.isSentenceStart(textBefore)
+        return NextWordSuggestions.suggest(previousWord, sentenceStart, maxCandidateCount)
+            .filter { it.lowercase() !in removedWords }
+            .map { word ->
+                WordSuggestionCandidate(
+                    text = word,
+                    confidence = 0.5,
+                    isEligibleForAutoCommit = false,
                     sourceProvider = this,
                 )
             }
@@ -145,10 +186,113 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
      * Synchronous autocorrect lookup for the typing path. Returns null when the
      * dictionary has not finished loading yet or the word must not be corrected;
      * never blocks the caller on asset IO.
+     *
+     * This is called for every finished word in an eligible field, so it also
+     * drives personal learning: a word kept exactly as typed three times (and
+     * not already a common dictionary word) becomes learned. In a private
+     * (incognito) session the correction is still offered, but nothing is
+     * learned or counted.
      */
-    fun autocorrect(typedWord: String): String? {
+    fun autocorrect(typedWord: String, isPrivateSession: Boolean = false): String? {
         val dict = dictionary ?: return null
-        return AutocorrectRules.correctionFor(typedWord, dict)
+        val correction = AutocorrectRules.correctionFor(typedWord, dict)
+        if (correction == null && !isPrivateSession) {
+            val lower = typedWord.lowercase()
+            // Only words the dictionary does not already know well need
+            // learning; counting "hello" would just churn the counts file.
+            if (lower.length >= 2 && (!dict.contains(lower) || dict.frequency(lower) < 190)) {
+                if (learnedTracker.recordKept(typedWord)) {
+                    onWordLearned(lower, dict)
+                } else {
+                    persistCounts()
+                }
+            }
+        }
+        return correction
+    }
+
+    /**
+     * The user undid an autocorrect of [typedWord] with an immediate
+     * backspace: learn it at once so it is never corrected again.
+     * Never learns in a private (incognito) session.
+     */
+    fun notifyAutocorrectUndone(typedWord: String, isPrivateSession: Boolean = false) {
+        if (isPrivateSession) return
+        val dict = dictionary ?: return
+        if (learnedTracker.recordUndo(typedWord)) {
+            onWordLearned(typedWord.lowercase(), dict)
+        }
+    }
+
+    private fun onWordLearned(word: String, dict: EnglishDictionary) {
+        dict.learnWord(word)
+        removedWords.remove(word)
+        ioScope.launch {
+            persistLearnedWord(word)
+            persistCountsNow()
+        }
+    }
+
+    /** Loads learned words (user dictionary) + in-progress counts. IO thread only. */
+    private fun loadLearnedWords(dict: EnglishDictionary) {
+        runCatching {
+            val countsFile = File(appContext.filesDir, LEARNED_COUNTS_FILE)
+            if (countsFile.exists()) {
+                learnedTracker.deserializeCounts(countsFile.readText())
+            }
+        }
+        val learned = runCatching {
+            val manager = DictionaryManager.default()
+            manager.loadUserDictionariesIfNecessary()
+            manager.florisUserDictionaryDao()?.queryAll()
+                ?.filter { entry ->
+                    val locale = entry.locale
+                    locale == null || locale.startsWith(LEARNED_WORD_LOCALE)
+                }
+                ?.map { it.word }
+                .orEmpty()
+        }.getOrDefault(emptyList())
+        learnedTracker.setLearned(learned)
+        for (word in learnedTracker.learnedWords()) {
+            dict.learnWord(word)
+        }
+    }
+
+    /**
+     * Mirrors a learned word into the Floris user dictionary so it is visible
+     * and deletable in Settings > Dictionary. If that dictionary is disabled
+     * in settings the word stays learned for this process and re-derives from
+     * the counts file only if typed again (its count was dropped on learning).
+     */
+    private fun persistLearnedWord(word: String) {
+        runCatching {
+            val manager = DictionaryManager.default()
+            manager.loadUserDictionariesIfNecessary()
+            val dao = manager.florisUserDictionaryDao() ?: return
+            val existing = dao.queryExact(word)
+            if (existing.isEmpty()) {
+                dao.insert(
+                    UserDictionaryEntry(
+                        id = 0,
+                        word = word,
+                        freq = LEARNED_WORD_FREQUENCY,
+                        locale = LEARNED_WORD_LOCALE,
+                        shortcut = null,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun persistCounts() {
+        ioScope.launch { persistCountsNow() }
+    }
+
+    private fun persistCountsNow() {
+        runCatching {
+            File(appContext.filesDir, LEARNED_COUNTS_FILE)
+                .writeText(learnedTracker.serializeCounts())
+        }
     }
 
     override suspend fun notifySuggestionAccepted(subtype: Subtype, candidate: SuggestionCandidate) {

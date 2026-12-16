@@ -49,6 +49,8 @@ import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.material.ui.JetPrefAlertDialog
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
+import io.github.sudiptokumar.functionkeyboard.app.LocalNavController
+import io.github.sudiptokumar.functionkeyboard.app.Routes
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
 import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
@@ -56,6 +58,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.SpotlightSwitchPre
 import io.github.sudiptokumar.functionkeyboard.app.components.SpotlightText
 import io.github.sudiptokumar.functionkeyboard.app.components.resetColors
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionRowArrangement
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.MacroPresetPack
 import io.github.sudiptokumar.functionkeyboard.lib.compose.FlorisIconButton
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import kotlinx.coroutines.launch
@@ -64,6 +67,7 @@ import kotlinx.coroutines.launch
 fun FunctionRowScreen() {
     val prefs by FlorisPreferenceStore
     val scope = rememberCoroutineScope()
+    val navController = LocalNavController.current
 
     val functionRowEnabled by prefs.functionRow.enabled.collectAsState()
     val arrangement by prefs.functionRow.arrangement.collectAsState()
@@ -103,6 +107,59 @@ fun FunctionRowScreen() {
                 prefs.functionRow.enabled,
                 title = stringRes(R.string.pref__function_row__enabled__label),
             )
+
+            SegmentedListColumn(
+                title = stringRes(R.string.pref__function_row__macro_packs_group__label),
+            ) {
+                Text(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                    text = stringRes(R.string.pref__function_row__macro_packs_group__summary),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for ((index, pack) in MacroPresetPack.entries.withIndex()) {
+                    val packVisible = arrangement.isPackVisible(pack)
+                    key(pack) {
+                        Preference(
+                            shapes = ListItemDefaults.segmentedShapes(
+                                index,
+                                MacroPresetPack.entries.size,
+                            ),
+                            title = pack.title,
+                            summary = pack.summary,
+                            onClick = {
+                                scope.launch {
+                                    prefs.functionRow.arrangement.set(
+                                        arrangement.withPackVisibility(pack, !packVisible),
+                                    )
+                                }
+                            },
+                            enabledIf = { functionRowEnabled },
+                            trailing = {
+                                Switch(
+                                    checked = packVisible,
+                                    onCheckedChange = null,
+                                    enabled = functionRowEnabled,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+
+            SegmentedListColumn(
+                title = stringRes(R.string.pref__function_row__custom_macros_group__label),
+            ) {
+                Preference(
+                    shapes = ListItemDefaults.segmentedShapes(0, 1),
+                    title = stringRes(R.string.settings__custom_macros__title),
+                    summary = stringRes(R.string.pref__function_row__custom_macros__summary),
+                    onClick = {
+                        navController.navigate(Routes.Settings.FunctionRow.CustomMacros)
+                    },
+                    enabledIf = { functionRowEnabled },
+                )
+            }
 
             SegmentedListColumn(
                 title = stringRes(R.string.pref__function_row__keys_group__label),

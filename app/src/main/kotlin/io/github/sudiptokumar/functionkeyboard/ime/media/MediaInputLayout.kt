@@ -33,7 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.FlorisImeSizing
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.ImeKeyButton
@@ -41,7 +40,6 @@ import io.github.sudiptokumar.functionkeyboard.ime.media.emoji.EmojiData
 import io.github.sudiptokumar.functionkeyboard.ime.media.emoji.EmojiPaletteView
 import io.github.sudiptokumar.functionkeyboard.ime.media.emoji.EmojiSearchLayout
 import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
-import dev.patrickgold.jetpref.datastore.model.collectAsState
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggButton
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggColumn
 import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggIcon
@@ -53,7 +51,6 @@ import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggText
 fun MediaInputLayout(
     modifier: Modifier = Modifier,
 ) {
-    val prefs by FlorisPreferenceStore
     val context = LocalContext.current
 
     var emojiLayoutDataMap by remember { mutableStateOf(EmojiData.Fallback) }
@@ -63,7 +60,7 @@ fun MediaInputLayout(
 
     var isEmojiSearch by remember { mutableStateOf(false) }
     if (isEmojiSearch) {
-        EmojiSearchLayout()
+        EmojiSearchLayout(onClose = { isEmojiSearch = false })
     } else {
         SnyggColumn(
             elementName = FlorisImeUi.Media.elementName,
@@ -87,22 +84,18 @@ fun MediaInputLayout(
                     modifier = Modifier.fillMaxHeight(),
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                // TODO no feature gate once emoji search PR is implemented!
-                val experimentalEmojiSearch by prefs.emoji.experimentalEmojiSearchEnabled.collectAsState()
-                if (experimentalEmojiSearch) {
-                    SnyggButton(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .align(Alignment.CenterVertically),
-                        onClick = { isEmojiSearch = true },
-                    ) {
-                        SnyggIcon(
-                            imageVector = Icons.Default.Search,
-                        )
-                        SnyggText(
-                            text = "Search",
-                        )
-                    }
+                SnyggButton(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .align(Alignment.CenterVertically),
+                    onClick = { isEmojiSearch = true },
+                ) {
+                    SnyggIcon(
+                        imageVector = Icons.Default.Search,
+                    )
+                    SnyggText(
+                        text = "Search",
+                    )
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 ImeKeyButton(

@@ -95,10 +95,16 @@ open class ImeEditor(
         }
         flogDebug { "isNewCursor beforeText=$isNewCursorBeforeText afterText=$isNewCursorAfterText withinText=$isNewCursorWithinText, newCursorPosition = $newCursorPosition" }
         ic.batchEdit {
+            // Karn bug (2026-12-16): autocorrect ate the trailing space.
+            // The typed word is a composing region; the API 34 branch never
+            // finished it, so the composition span survived over the
+            // replacement ("support ") and the next commit replaced that
+            // span, swallowing the space ("suportall"). Finish composing
+            // before replacing, on every API level.
+            ic.finishComposingText()
             if (AndroidVersion.ATLEAST_API34_U) {
                 ic.replaceText(range.first, range.last + 1, text, newCursorPosition, null)
             } else {
-                ic.finishComposingText()
                 ic.setSelection(range.first, range.last + 1)
                 ic.commitText(text, newCursorPosition)
             }

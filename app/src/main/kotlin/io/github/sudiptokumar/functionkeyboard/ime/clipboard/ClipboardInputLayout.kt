@@ -24,6 +24,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.ToggleOff
 import androidx.compose.material.icons.filled.ToggleOn
@@ -94,6 +96,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.LocalImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.showShortToast
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.ImeKeyButton
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ui.rememberInImeSearchState
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.AnimationDuration
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.VerticalEnterTransition
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.VerticalExitTransition
@@ -148,18 +151,33 @@ fun ClipboardInputLayout(
 
     var isFilterRowShown by remember { mutableStateOf(false) }
     var isSensitiveRevealed by remember { mutableStateOf(false) }
+    var isSearchShown by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     val activeFilterTypes = remember { mutableStateSetOf<ItemType>() }
 
     val unfilteredHistory by clipboardManager.historyFlow.collectAsState()
     val hasSensitiveItems = unfilteredHistory.all.any { it.isSensitive }
-    val filteredHistory = remember(unfilteredHistory, activeFilterTypes.toSet()) {
-        if (activeFilterTypes.isEmpty()) {
-            unfilteredHistory
-        } else {
-            unfilteredHistory.all
-                .filter { activeFilterTypes.contains(it.type) }
-                .let { ClipboardHistory(it) }
+    val filteredHistory = remember(
+        unfilteredHistory,
+        activeFilterTypes.toSet(),
+        searchQuery,
+        historyShowSensitiveEnabled,
+        isSensitiveRevealed,
+    ) {
+        var items = unfilteredHistory.all
+        if (activeFilterTypes.isNotEmpty()) {
+            items = items.filter { activeFilterTypes.contains(it.type) }
         }
+        if (searchQuery.isNotBlank()) {
+            // Text search over clip contents. Sensitive clips only match
+            // while they are revealed, so search cannot leak their text.
+            items = items.filter { item ->
+                item.type == ItemType.TEXT &&
+                    (!item.isSensitive || historyShowSensitiveEnabled || isSensitiveRevealed) &&
+                    item.text?.contains(searchQuery, ignoreCase = true) == true
+            }
+        }
+        if (items === unfilteredHistory.all) unfilteredHistory else ClipboardHistory(items)
     }
 
     val gridState = rememberLazyStaggeredGridState()
@@ -254,6 +272,21 @@ fun ClipboardInputLayout(
             ) {
                 SnyggIcon(
                     imageVector = Icons.Default.DeleteSweep,
+                )
+            }
+            SnyggIconButton(
+                elementName = FlorisImeUi.ClipboardHeaderButton.elementName,
+                onClick = {
+                    isSearchShown = !isSearchShown
+                    if (!isSearchShown) {
+                        searchQuery = ""
+                    }
+                },
+                modifier = sizeModifier,
+                enabled = !deviceLocked && historyEnabled && unfilteredHistory.all.isNotEmpty() && !isPopupSurfaceActive(),
+            ) {
+                SnyggIcon(
+                    imageVector = Icons.Default.Search,
                 )
             }
             SnyggIconButton(
@@ -566,7 +599,7 @@ fun ClipboardInputLayout(
                         SnyggText(
                             elementName = FlorisImeUi.ClipboardClearAllDialogMessage.elementName,
                             text = stringRes(
-                                if (isFilterRowShown) {
+                                if (isFilterRowShown || searchQuery.isNotBlank()) {
                                     R.string.clipboard__confirm_clear_filtered_history__message
                                 } else {
                                     R.string.clipboard__confirm_clear_unfiltered_history__message
@@ -680,19 +713,41 @@ fun ClipboardInputLayout(
             .height(FlorisImeSizing.imeUiHeight()),
     ) {
         HeaderRow()
-        if (deviceLocked) {
-            HistoryLockedView()
+        // The search state (and its private keyboard controller) is only
+        // created while search is open, so opening the clipboard panel
+        // normally stays as cheap as before.
+        val searchState = if (isSearchShown && historyEnabled && !deviceLocked) {
+            rememberInImeSearchState()
         } else {
-            if (historyEnabled) {
-                if (filteredHistory.all.isNotEmpty() || !activeFilterTypes.isEmpty()) {
-                    HistoryMainView()
-                } else {
-                    HistoryEmptyView()
-                }
+            null
+        }
+        if (searchState != null) {
+            LaunchedEffect(searchState.query) {
+                searchQuery = searchState.query
+            }
+            searchState.Field(
+                placeholder = stringRes(R.string.clipboard__search_hint),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            if (deviceLocked) {
+                HistoryLockedView()
             } else {
-                HistoryDisabledView()
+                if (historyEnabled) {
+                    if (filteredHistory.all.isNotEmpty() || !activeFilterTypes.isEmpty() ||
+                        searchQuery.isNotBlank()
+                    ) {
+                        HistoryMainView()
+                    } else {
+                        HistoryEmptyView()
+                    }
+                } else {
+                    HistoryDisabledView()
+                }
             }
         }
+        searchState?.Keyboard()
     }
 }
 

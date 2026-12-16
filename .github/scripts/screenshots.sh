@@ -182,6 +182,16 @@ shot 05e0-suggestions-teh
 adb shell input tap 590 2225; sleep 2
 shot 05e-autocorrect
 
+
+echo "== 05f Karn bug: suport + space + all (space must survive) =="
+# keys 1080x2400: s(162,1885) u(700,1775) p(972,1775) o(864,1775) r(378,1775) t(485,1775)
+for xy in "162 1885" "700 1775" "972 1775" "864 1775" "378 1775" "485 1775"; do adb shell input tap $xy; sleep 1; done
+adb shell input tap 590 2225; sleep 2
+shot 05f-suport-space
+for xy in "54 1885" "972 1885" "972 1885"; do adb shell input tap $xy; sleep 1; done
+sleep 2
+shot 05f2-support-all
+
 echo "== 06 smartbar actions / emoji / clipboard =="
 shot 06a-smartbar-actions
 # actions row icons (from 05e): clipboard x=645, overflow x=885
@@ -250,6 +260,61 @@ tap_text "Sounds and vibration" || { swipe_up; tap_text "Sounds and vibration" |
 sleep 3
 shot 13-sounds-vibration
 adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+
+echo "== 15 v1.2: macro presets + custom macros =="
+tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
+sleep 3
+swipe_up; sleep 1; swipe_up; sleep 2
+shot 15-macro-presets
+tap_text "Custom macros" || { swipe_up; tap_text "Custom macros" || true; }
+sleep 3
+shot 15b-custom-macros
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 16 v1.2: number row toggle =="
+tap_text "Keyboard" || { swipe_up; tap_text "Keyboard" || true; }
+sleep 3
+shot 16-keyboard-settings
+tap_text "Number row" || true
+sleep 2
+adb shell input keyevent BACK; sleep 2
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+shot 16b-number-row
+adb shell input keyevent BACK; sleep 2
+
+echo "== 17 v1.2: backup settings =="
+swipe_up; sleep 1; swipe_up; sleep 2
+tap_text "Advanced" || true
+sleep 3
+tap_text "Backup" || { swipe_up; tap_text "Backup" || true; }
+sleep 3
+shot 17-backup
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 18 v1.2: glide enable + swipe hello =="
+tap_text "Gestures and glide typing" || { swipe_up; tap_text "Gestures and glide typing" || true; }
+sleep 3
+tap_text "Enable glide typing" || true
+sleep 2
+shot 18-glide-settings
+adb shell input keyevent BACK; sleep 2
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+# swipe h(700,1885)->e(270,1775)->l(972,1885)->l->o(864,1775) chained
+adb shell input swipe 700 1885 270 1775 250; sleep 1
+shot 18b-glide-result
+adb shell input keyevent BACK; sleep 2
+
+
+echo "== 19 theme screen (import section removed) =="
+tap_text "Theme" || { swipe_up; tap_text "Theme" || true; }
+sleep 3
+shot 19-theme
 adb shell input keyevent BACK; sleep 2
 
 echo "== 14 dark mode keyboard =="

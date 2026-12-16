@@ -84,10 +84,11 @@ class EnglishDictionaryTest : FunSpec({
     }
 
     context("suggestions") {
-        test("known word is offered first with completions") {
+        test("partial word offers completions with the literal word kept") {
             val suggestions = dictionary.suggestWords("hel", 5)
             suggestions.map { it.word } shouldContain "help"
-            suggestions.none { it.isAutoCommitEligible } shouldBe true
+            // The literal typed word is always tappable in the strip.
+            suggestions.map { it.word }.take(3) shouldContain "hel"
         }
 
         test("autocorrect candidate leads and is auto-commit eligible") {

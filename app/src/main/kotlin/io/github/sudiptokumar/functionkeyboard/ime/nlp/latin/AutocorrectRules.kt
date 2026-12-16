@@ -30,6 +30,17 @@ object AutocorrectRules {
     fun isSeparator(char: Char): Boolean = char in SEPARATORS
 
     /**
+     * Text committed when [separator] triggers autocorrect of a word to
+     * [correctedWord]: the corrected word WITH the triggering separator
+     * preserved after it, cursor after the separator. Karn bug 2026-12-16:
+     * "suport" + space became "support" with the space eaten, merging the
+     * next word ("suportall"). Punctuation behaves the same: "teh." ->
+     * "the." (separator kept, no extra space invented).
+     */
+    fun commitText(correctedWord: String, separator: Char): String =
+        correctedWord + separator
+
+    /**
      * The word immediately before the cursor in [textBefore], or null if there is
      * none. A word is letters with optional internal apostrophes. If the word is
      * glued to something that makes it part of a larger token (email, URL, file
@@ -61,10 +72,14 @@ object AutocorrectRules {
      * null if the word must not be auto-corrected:
      * - all-caps words and words with internal capitals (names, CamelCase) are
      *   never touched;
-     * - capitalized words are only corrected when the lowercase form is a known
-     *   misspelling/contraction in the dictionary ("Teh" -> "The", "Dont" ->
-     *   "Don't"), so unknown capitalized words are treated as names ("Karn");
-     * - lowercase words follow [EnglishDictionary.autocorrectWord].
+     * - capitalized words are corrected when the lowercase form is a known
+     *   misspelling/contraction ("Teh" -> "The", "Dont" -> "Don't"), or when
+     *   the correction is very high confidence (transposition, missing/doubled
+     *   letter or adjacent key towards a common word: "Mornign" -> "Morning",
+     *   "Writen" -> "Written"); otherwise unknown capitalized words are
+     *   treated as names ("Karn", "Dhaka");
+     * - lowercase words follow [EnglishDictionary.autocorrectDetail];
+     * - learned (personal dictionary) words are never corrected.
      */
     fun correctionFor(typedWord: String, dictionary: EnglishDictionary): String? {
         if (typedWord.isEmpty()) return null
@@ -78,14 +93,46 @@ object AutocorrectRules {
         if (!isCapitalized && !isLowercase) return null
 
         val lower = typedWord.lowercase()
-        if (isCapitalized && !dictionary.contains(lower)) return null
-        val correction = dictionary.autocorrectWord(lower) ?: return null
-        if (correction == lower) return null
-        return if (isCapitalized) {
-            correction.replaceFirstChar { it.uppercaseChar() }
-        } else {
-            correction
+        if (dictionary.isLearned(lower)) return null
+        val detail = dictionary.autocorrectDetail(lower) ?: return null
+        if (detail.word == lower) return null
+        if (isCapitalized && !dictionary.contains(lower) &&
+            lower !in EnglishDictionary.CONTRACTIONS
+        ) {
+            val isHighConfidence = detail.score >= MIN_CAPITALIZED_SCORE &&
+                detail.margin >= MIN_CAPITALIZED_MARGIN &&
+                detail.penalty <= MAX_CAPITALIZED_PENALTY
+            if (!isHighConfidence) return null
         }
+        return if (isCapitalized) {
+            detail.word.replaceFirstChar { it.uppercaseChar() }
+        } else {
+            detail.word
+        }
+    }
+
+    private const val MIN_CAPITALIZED_SCORE = 210
+    private const val MIN_CAPITALIZED_MARGIN = 6
+    private const val MAX_CAPITALIZED_PENALTY = 7
+
+    /**
+     * The last finished word in [textBefore] when the cursor sits after a
+     * separator (space or sentence punctuation + space), for next-word
+     * suggestions. Null while a word is being typed or at the very start.
+     */
+    fun previousWord(textBefore: String): String? {
+        if (textBefore.isEmpty() || !textBefore.last().isWhitespace()) return null
+        val trimmed = textBefore.trimEnd()
+        if (trimmed.isEmpty()) return null
+        // Strip one trailing sentence punctuation mark ("thanks. " -> "thanks").
+        val withoutPunctuation = if (trimmed.last() in ".!?,;:") trimmed.dropLast(1) else trimmed
+        return wordBeforeCursor(withoutPunctuation)
+    }
+
+    /** True when the next word starts a sentence (start of text or after . ! ?). */
+    fun isSentenceStart(textBefore: String): Boolean {
+        val trimmed = textBefore.trimEnd()
+        return trimmed.isEmpty() || trimmed.last() in ".!?"
     }
 
     /** Applies the casing of [typedWord] to a suggestion-strip candidate. */

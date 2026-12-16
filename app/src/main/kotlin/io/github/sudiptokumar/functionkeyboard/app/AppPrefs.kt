@@ -28,6 +28,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.core.DisplayLanguageNamesIn
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
 import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionComponentName
 import io.github.sudiptokumar.functionkeyboard.ime.extension.extCoreTheme
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.CustomMacros
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionRowArrangement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.SpaceBarMode
@@ -298,6 +299,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             key = "function_row__arrangement",
             default = FunctionRowArrangement.Default,
             serializer = FunctionRowArrangement.Serializer,
+        )
+        val customMacros = custom(
+            key = "function_row__custom_macros",
+            default = CustomMacros.Empty,
+            serializer = CustomMacros.Serializer,
         )
     }
 

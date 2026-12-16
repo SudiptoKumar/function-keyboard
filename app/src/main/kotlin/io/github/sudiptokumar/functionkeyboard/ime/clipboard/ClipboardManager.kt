@@ -24,6 +24,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardH
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardHistoryDatabase
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardItem
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import java.io.Closeable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +88,16 @@ class ClipboardManager(
     }
 
     private val prefs by FlorisPreferenceStore
+
+    /**
+     * Effective incognito state, kept in sync by the IME controller
+     * (including editor-requested no-personalized-learning). While true,
+     * copied items are never captured into the clipboard history; the
+     * primary clip itself still works so paste keeps functioning.
+     */
+    @Volatile
+    var isIncognitoMode: Boolean = false
+
     private val appContext by context.appContext()
     private val systemClipboardManager = context.systemService(AndroidClipboardManager::class)
 
@@ -229,7 +240,18 @@ class ClipboardManager(
      * Adds a new item to the clipboard history (if enabled).
      */
     private fun insertOrMoveBeginning(newItem: ClipboardItem) {
-        if (prefs.clipboard.historyEnabled.get()) {
+        // Incognito: never capture into history. The pref check also
+        // covers copies made while the keyboard is closed with incognito
+        // forced on in settings (no input session to sync the flag).
+        val incognitoForcedInPrefs = when (prefs.suggestion.incognitoMode.get()) {
+            IncognitoMode.FORCE_ON -> true
+            IncognitoMode.DYNAMIC_ON_OFF ->
+                prefs.suggestion.forceIncognitoModeFromDynamic.get()
+            IncognitoMode.FORCE_OFF -> false
+        }
+        if (!isIncognitoMode && !incognitoForcedInPrefs &&
+            prefs.clipboard.historyEnabled.get()
+        ) {
             val historyElement = currentHistory.all.firstOrNull { item ->
                 item.type == ItemType.TEXT && item.text == newItem.text && item.isSensitive == newItem.isSensitive
             }

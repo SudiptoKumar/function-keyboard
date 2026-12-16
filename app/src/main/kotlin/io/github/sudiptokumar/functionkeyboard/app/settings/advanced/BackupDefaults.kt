@@ -25,6 +25,7 @@ object BackupDefaults {
     const val CLIPBOARD_IMAGES_JSON_NAME = "clipboard_images.json"
     const val CLIPBOARD_VIDEO_JSON_NAME = "clipboard_video.json"
     const val FILES_DIR = "files"
+    const val PERSONAL_DICTIONARY_FILE_NAME = "personal_dictionary.clb"
 
     const val PACKAGE_NAME_PREFIX = "io.github.sudiptokumar.functionkeyboard"
 
