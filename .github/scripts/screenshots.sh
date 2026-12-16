@@ -204,6 +204,26 @@ for xy in "54 1885" "972 1885" "972 1885"; do adb shell input tap $xy; sleep 1; 
 sleep 2
 shot 05f2-support-all
 
+echo "== 05g v1.2.3 spacebar slide moves cursor (default) =="
+# Slide left on spacebar (590,2225 -> 290,2225): cursor must move left
+# inside the text and NO space may be inserted on release.
+adb shell input swipe 590 2225 290 2225 700; sleep 2
+shot 05g-spacebar-slide-cursor-left
+adb shell input swipe 290 2225 590 2225 700; sleep 2
+shot 05g2-spacebar-slide-cursor-right
+
+echo "== 06z v1.2.3 customize action order (Karn default) =="
+adb shell input tap 55 1655; sleep 3
+shot 06z-actions-row
+adb shell input tap 885 1655; sleep 3
+shot 06z2-actions-overflow
+tap_text "Reorder actions" || true
+sleep 3
+shot 06z3-customize-action-order
+adb shell input swipe 540 1900 540 900 400; sleep 2
+shot 06z4-customize-action-order-scroll
+adb shell input keyevent BACK; sleep 2
+
 echo "== 06 smartbar actions / emoji / clipboard =="
 shot 06a-smartbar-actions
 # actions row icons (from 05e): clipboard x=645, overflow x=885
@@ -257,6 +277,10 @@ sleep 3
 shot 11-gestures
 swipe_up; sleep 2
 shot 11b-gestures-scroll
+tap_text "Spacebar hold" || { swipe_up; tap_text "Spacebar hold" || true; }
+sleep 3
+shot 11c-spacebar-hold-options
+adb shell input keyevent BACK; sleep 2
 adb shell input keyevent BACK; sleep 2
 
 echo "== 12 function row settings (v1.2.1 grouped + labeled reset) =="

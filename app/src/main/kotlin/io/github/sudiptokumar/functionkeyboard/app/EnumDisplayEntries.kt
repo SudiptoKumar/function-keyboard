@@ -26,6 +26,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.ShiftKeyBehav
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.SpaceBarMode
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.SpaceBarHoldMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.hint.FlickKeyHintPlacement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.hint.LongPressKeyHintPlacement
 import io.github.sudiptokumar.functionkeyboard.ime.landscapeinput.LandscapeInputUiMode
@@ -625,6 +626,18 @@ private val ENUM_DISPLAY_ENTRIES = mapOf<Pair<KClass<*>, String>, @Composable ()
             entry(
                 key = SwipeAction.SELECT_WORDS_PRECISELY,
                 label = stringRes(R.string.enum__swipe_action__select_words_precisely),
+            )
+        }
+    },
+    SpaceBarHoldMode::class to DEFAULT to {
+        listPrefEntries {
+            entry(
+                key = SpaceBarHoldMode.MOVE_CURSOR,
+                label = stringRes(R.string.enum__space_bar_hold_mode__move_cursor),
+            )
+            entry(
+                key = SpaceBarHoldMode.CHANGE_LANGUAGE,
+                label = stringRes(R.string.enum__space_bar_hold_mode__change_language),
             )
         }
     },

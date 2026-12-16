@@ -36,6 +36,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.InteractionTimingOptions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.DEFAULT_SPACE_BAR_LONG_PRESS_ACTION
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.DEFAULT_V_KEY_LONG_PRESS_PASTE
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.SpaceBarHoldMode
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.FnKeyAction
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.FnKeyArrangement
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.ShiftKeyBehavior
@@ -336,6 +337,16 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val spaceBarSwipeRight = enum(
             key = "gestures__space_bar_swipe_right",
             default = SwipeAction.MOVE_CURSOR_RIGHT,
+        )
+        // Karn v1.2.3: spacebar hold mode. Default: slide to move the
+        // cursor (Gboard-style). Change-language mode makes hold switch
+        // language instead and disables slide-cursor. The older
+        // spaceBarLongPress value below is kept and still applies to a
+        // hold-still (no slide) in move-cursor mode, so existing users
+        // lose nothing.
+        val spaceBarHoldMode = enum(
+            key = "gestures__space_bar_hold_mode",
+            default = SpaceBarHoldMode.MOVE_CURSOR,
         )
         val spaceBarLongPress = enum(
             key = "gestures__space_bar_long_press",
@@ -808,6 +819,11 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
             "smartbar__action_arrangement" -> {
                 val arrangement = QuickActionJsonConfig.decodeFromString<QuickActionArrangement>(entry.rawValue)
                 var newArrangement = arrangement.migrateToK3Descriptors()
+                // Karn v1.2.3 default Smartbar order: migrate only an
+                // untouched old default; a customized order is preserved.
+                if (newArrangement == QuickActionArrangement.OldDefault) {
+                    newArrangement = QuickActionArrangement.Default
+                }
                 QuickActionArrangement.Default.forEach { defaultAction ->
                     if (defaultAction !in newArrangement) {
                         newArrangement = newArrangement.copy(

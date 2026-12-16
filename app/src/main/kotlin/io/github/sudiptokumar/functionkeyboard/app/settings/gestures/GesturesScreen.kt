@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.enumDisplayEntriesOf
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.SpaceBarHoldMode
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.SwipeAction
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreen
 import dev.patrickgold.jetpref.datastore.ui.DialogSliderPreference
@@ -88,25 +89,21 @@ fun GesturesScreen() = FlorisScreen {
         }
 
         PreferenceGroup(title = stringRes(R.string.pref__gestures__space_bar_title)) {
+            // Karn v1.2.3: one clear choice. Move cursor (default) =
+            // slide on the spacebar moves the cursor; Change language =
+            // hold switches language and slide-cursor is off. The old
+            // space-bar swipe left/right/up preferences were never wired
+            // into the live keyboard engine, so they are gone from here.
             ListPreference(
-                prefs.gestures.spaceBarSwipeUp,
-                title = stringRes(R.string.pref__gestures__space_bar_swipe_up__label),
-                entries = enumDisplayEntriesOf(SwipeAction::class, "general"),
-            )
-            ListPreference(
-                prefs.gestures.spaceBarSwipeLeft,
-                title = stringRes(R.string.pref__gestures__space_bar_swipe_left__label),
-                entries = enumDisplayEntriesOf(SwipeAction::class, "general"),
-            )
-            ListPreference(
-                prefs.gestures.spaceBarSwipeRight,
-                title = stringRes(R.string.pref__gestures__space_bar_swipe_right__label),
-                entries = enumDisplayEntriesOf(SwipeAction::class, "general"),
+                prefs.gestures.spaceBarHoldMode,
+                title = stringRes(R.string.pref__gestures__space_bar_hold_mode__label),
+                entries = enumDisplayEntriesOf(SpaceBarHoldMode::class),
             )
             ListPreference(
                 prefs.gestures.spaceBarLongPress,
                 title = stringRes(R.string.pref__gestures__space_bar_long_press__label),
                 entries = enumDisplayEntriesOf(SwipeAction::class, "spaceBarLongPress"),
+                enabledIf = { prefs.gestures.spaceBarHoldMode isEqualTo SpaceBarHoldMode.MOVE_CURSOR },
             )
         }
 
