@@ -134,6 +134,26 @@ class FlorisImeService : LifecycleInputMethodService() {
             return ims.switchToVoiceInputMethod()
         }
 
+        /**
+         * Karn v1.2.3 voice fallback: no enabled voice IME -> system
+         * speech recognizer UI via VoiceInputActivity (no RECORD_AUDIO
+         * or INTERNET permission for this app). Never a silent no-op:
+         * the activity shows a guide if no recognizer exists.
+         */
+        fun launchVoiceRecognizer(): Boolean {
+            val ims = FlorisImeServiceReference.get() ?: return false
+            return try {
+                ims.launchActivity(
+                    io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity::class,
+                ) {
+                    it.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                }
+                true
+            } catch (_: Exception) {
+                false
+            }
+        }
+
         fun showImePicker(): Boolean {
             val ims = FlorisImeServiceReference.get() ?: return false
             return InputMethodUtils.showImePicker(ims)

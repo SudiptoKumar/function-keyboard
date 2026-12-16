@@ -209,8 +209,17 @@ echo "== 05g v1.2.3 spacebar slide moves cursor (default) =="
 # inside the text and NO space may be inserted on release.
 adb shell input swipe 590 2225 290 2225 700; sleep 2
 shot 05g-spacebar-slide-cursor-left
-adb shell input swipe 290 2225 590 2225 700; sleep 2
+adb shell input swipe 400 2225 700 2225 700; sleep 2
 shot 05g2-spacebar-slide-cursor-right
+
+echo "== 05h v1.2.3 voice tap (system voice IME or recognizer, never silent) =="
+adb shell input tap 1010 1655; sleep 4
+shot 05h-voice-tap
+adb shell ime set "$IME" || true
+sleep 2
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+shot 05h2-voice-back-to-keyboard
 
 echo "== 06z v1.2.3 customize action order (Karn default) =="
 adb shell input tap 55 1655; sleep 3
