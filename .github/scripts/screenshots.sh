@@ -185,7 +185,7 @@ shot 05e-autocorrect
 
 echo "== 05f Karn bug: suport + space + all (space must survive) =="
 # keys 1080x2400: s(162,1885) u(700,1775) p(972,1775) o(864,1775) r(378,1775) t(485,1775)
-for xy in "162 1885" "700 1775" "972 1775" "864 1775" "378 1775" "485 1775"; do adb shell input tap $xy; sleep 1; done
+for xy in "162 1885" "700 1775" "1023 1775" "915 1775" "378 1775" "485 1775"; do adb shell input tap $xy; sleep 1; done
 adb shell input tap 590 2225; sleep 2
 shot 05f-suport-space
 for xy in "54 1885" "972 1885" "972 1885"; do adb shell input tap $xy; sleep 1; done
@@ -275,6 +275,9 @@ adb shell input keyevent BACK; sleep 2
 adb shell input keyevent BACK; sleep 2
 
 echo "== 16 v1.2: number row toggle =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
 tap_text "Keyboard" || { swipe_up; tap_text "Keyboard" || true; }
 sleep 3
 shot 16-keyboard-settings
@@ -287,6 +290,9 @@ shot 16b-number-row
 adb shell input keyevent BACK; sleep 2
 
 echo "== 17 v1.2: backup settings =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
 swipe_up; sleep 1; swipe_up; sleep 2
 tap_text "Advanced" || true
 sleep 3
@@ -297,6 +303,9 @@ adb shell input keyevent BACK; sleep 2
 adb shell input keyevent BACK; sleep 2
 
 echo "== 18 v1.2: glide enable + swipe hello =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
 tap_text "Gestures and glide typing" || { swipe_up; tap_text "Gestures and glide typing" || true; }
 sleep 3
 tap_text "Enable glide typing" || true
@@ -312,6 +321,9 @@ adb shell input keyevent BACK; sleep 2
 
 
 echo "== 19 theme screen (import section removed) =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
 tap_text "Theme" || { swipe_up; tap_text "Theme" || true; }
 sleep 3
 shot 19-theme
