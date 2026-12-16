@@ -404,5 +404,42 @@ shot 14-dark-keyboard
 adb shell cmd uimode night no || true
 sleep 2
 
+echo "== 20 v1.2.4: long-press numbers + symbols pages (light) =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Keyboard" || { swipe_up; tap_text "Keyboard" || true; }
+sleep 3
+tap_text "Number row" || true
+sleep 2
+swipe_up; sleep 1; swipe_up; sleep 2
+shot 22-longpress-numbers-setting
+adb shell input keyevent BACK; sleep 2
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+shot 20-letters-number-hints
+# ?123 bottom-left, then =\< on symbols page 1 row 3
+adb shell input tap 80 2225; sleep 3
+shot 20b-symbols1-light
+adb shell input tap 80 2005; sleep 3
+shot 20c-symbols2-light
+# ABC returns to letters; long-press q (=1) and p (=0)
+adb shell input tap 80 2225; sleep 3
+adb shell input swipe 54 1785 54 1785 700; sleep 2
+adb shell input swipe 1026 1785 1026 1785 700; sleep 2
+shot 20d-longpress-q-p-numbers
+
+echo "== 21 v1.2.4: symbols pages (dark) =="
+adb shell cmd uimode night yes || true
+sleep 3
+shot 21-dark-letters-number-hints
+adb shell input tap 80 2225; sleep 3
+shot 21b-symbols1-dark
+adb shell input tap 80 2005; sleep 3
+shot 21c-symbols2-dark
+adb shell input tap 80 2225; sleep 2
+adb shell cmd uimode night no || true
+sleep 2
+
 ls -lh "$OUT"
 echo "journey done"

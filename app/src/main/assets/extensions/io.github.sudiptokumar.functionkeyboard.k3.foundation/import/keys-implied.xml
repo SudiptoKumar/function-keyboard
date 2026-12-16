@@ -80,4 +80,39 @@ All keys may be overridden by keyboard implementations by simply re-declaring th
     <key id="numrow-8" output="8" />
     <key id="numrow-9" output="9" />
     <key id="numrow-0" output="0" />
+
+    <!-- Gboard-style symbols page 2 keys (shared by all layouts) -->
+    <key id="sym-bullet" output="\u{2022}"
+         longPressKeyIds="sym-music-note sym-club sym-spade sym-heart sym-diamond"
+         longPressDefaultKeyId="sym-music-note" />
+    <key id="sym-music-note" output="\u{266A}" />
+    <key id="sym-club" output="\u{2663}" />
+    <key id="sym-spade" output="\u{2660}" />
+    <key id="sym-heart" output="\u{2665}" />
+    <key id="sym-diamond" output="\u{2666}" />
+    <key id="sym-sqrt" output="\u{221A}" />
+    <key id="sym-pi" output="\u{03C0}"
+         longPressKeyIds="sym-pi-capital sym-omega sym-alpha sym-beta sym-omega-capital sym-mu"
+         longPressDefaultKeyId="sym-pi-capital" />
+    <key id="sym-pi-capital" output="\u{03A0}" />
+    <key id="sym-omega" output="\u{03C9}" />
+    <key id="sym-alpha" output="\u{03B1}" />
+    <key id="sym-beta" output="\u{03B2}" />
+    <key id="sym-omega-capital" output="\u{03A9}" />
+    <key id="sym-mu" output="\u{03BC}" />
+    <key id="sym-divide" output="\u{00F7}" />
+    <key id="sym-multiply" output="\u{00D7}" />
+    <key id="sym-section" output="\u{00A7}"
+         longPressKeyIds="sym-paragraph" longPressDefaultKeyId="sym-paragraph" />
+    <key id="sym-paragraph" output="\u{00B6}" />
+    <key id="sym-delta" output="\u{2206}" />
+    <key id="sym-percent" output="%"
+         longPressKeyIds="underscore sym-permille" longPressDefaultKeyId="underscore" />
+    <key id="sym-permille" output="\u{2030}" />
+    <key id="sym-copyright" output="\u{00A9}" />
+    <key id="sym-registered" output="\u{00AE}" />
+    <key id="sym-trademark" output="\u{2122}" />
+    <key id="sym-check" output="\u{2713}"
+         longPressKeyIds="sym-check-heavy" longPressDefaultKeyId="sym-check-heavy" />
+    <key id="sym-check-heavy" output="\u{2714}" />
 </keys>
