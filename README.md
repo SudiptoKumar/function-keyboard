@@ -24,10 +24,12 @@ Free and open source · No ads · No account · No INTERNET permission
 | <img src="docs/screenshots/keyboard-light.png" width="220" alt="Function Keyboard light theme with Esc Tab Ctrl Alt row"> | <img src="docs/screenshots/keyboard-dark.png" width="220" alt="Function Keyboard dark theme with number row"> | <img src="docs/screenshots/function-row-fkeys.png" width="220" alt="Function row scrolled to Home End PgUp PgDn Ins Del F1"> | <img src="docs/screenshots/symbols-layout.png" width="220" alt="Symbols layout with function row"> |
 | Esc · Tab · Ctrl · Alt · Shift · Meta | Day / night themes, optional number row | Scroll the row for F1–F12 | Coding symbols one tap away |
 
+
 | Function row settings | Languages | Theme |
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/function-row-settings.png" width="220" alt="Function row settings with per-key toggles"> | <img src="docs/screenshots/languages.png" width="220" alt="Languages and layouts settings"> | <img src="docs/screenshots/theme.png" width="220" alt="Theme settings day night accent"> |
 | Show, hide and reorder every key | Add languages in one tap | Day, night and accent color |
+
 
 ## About this app
 
@@ -119,12 +121,11 @@ Suggestions, autocorrection and word learning all happen on your device.
 
 ## Tech stack
 
-| Layer | Technology |
-| --- | --- |
-| Platform | Android 8.0+ |
-| Language | Kotlin |
-| Privacy | No INTERNET permission, no ads, no analytics |
-| Distribution | GitHub Releases APK, Apache-2.0 |
+- **Platform** — Android 8.0+
+- **Language** — Kotlin
+- **Privacy** — No INTERNET permission, no ads, no analytics
+- **Distribution** — GitHub Releases APK, Apache-2.0
+
 
 ## Project structure
 
@@ -143,10 +144,9 @@ docs/   Icon and screenshots
 
 Function Keyboard collects no data. There is nothing to collect with:
 
-| Permission | Why |
-| --- | --- |
-| `VIBRATE` | Haptic feedback on key presses |
-| `POST_NOTIFICATIONS` | Crash-report notifications |
+- **`VIBRATE`** — Haptic feedback on key presses
+- **`POST_NOTIFICATIONS`** — Crash-report notifications
+
 
 That is the complete list. There is **no INTERNET permission** and no
 microphone permission, so nothing you type can leave your device through
