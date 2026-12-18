@@ -110,6 +110,35 @@ Suggestions, autocorrection and word learning all happen on your device.
 - ✔ Day and night themes that follow your system, with accent color
 - ✔ Simple theme screen: mode, day theme, night theme, accent — nothing else
 
+## How it works
+
+1. **Install** the APK from GitHub Releases and enable Function Keyboard in Android settings.
+2. **Type anywhere** — chat, code editors, SSH and Termux — with the function row on top.
+3. **Tap a modifier** like Ctrl, then the next key; double-tap to lock it.
+4. **Make it yours** — reorder function keys, add macro packs, pick theme and languages.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Platform | Android 8.0+ |
+| Language | Kotlin |
+| Privacy | No INTERNET permission, no ads, no analytics |
+| Distribution | GitHub Releases APK, Apache-2.0 |
+
+## Project structure
+
+```text
+app/    Android keyboard app source
+docs/   Icon and screenshots
+```
+
+## Author
+
+**Sudipto Kumar (Karn)**
+
+[Portfolio](https://sudiptokumar.vercel.app) · [GitHub](https://github.com/SudiptoKumar) · [LinkedIn](https://www.linkedin.com/in/sudipto-kumar) · [Support](https://buymeacoffee.com/sudiptokumar)
+
 ## Privacy
 
 Function Keyboard collects no data. There is nothing to collect with:
