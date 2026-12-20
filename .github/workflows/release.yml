@@ -121,13 +121,19 @@ jobs:
           else
             signing_note="**Debug-signed build** (release signing secrets are not configured yet). Install \`function-keyboard-v${version}-debug-signed.apk\`; it cannot be upgraded in place by a later signed release without uninstalling first."
           fi
-          notes="## Function Keyboard ${version}
+          notes="## Function Keyboard ${version} - TEST CANDIDATE
 
           Esc, Tab, Ctrl, Alt and F1-F12 - a full function row for every text field. A free, offline Android keyboard by Sudipto Kumar (Karn).
 
           ${signing_note}
 
           ### Highlights
+          - Learn from typing switch: off stops recording and using your personal dictionary; Forget learned words and per-word delete in Dictionary settings
+          - Terminal-aware: in Termux, SSH and code editors, autocorrect, suggestions, learning and glide turn off so input stays exactly as typed
+          - Clipboard: edit clips inline, add tags, filter and search by tag; privacy guards keep sensitive and password-manager clips out of history, optional auto-expire, Clear system clipboard
+          - Selection-delete: hold backspace and slide left or right to select text, release to delete
+          - Dynamic macro templates: {clipboard} {selection} {date} {time} {uuid} and cursor marker {|}
+          - Glide typing decoder upgrade (still beta, off by default)
           - Function row: Esc, Tab, Ctrl, Alt, Shift, Meta, arrows, Home/End, PgUp/PgDn, Ins, Del, F1-F12 with sticky modifiers and real key events for Termux, SSH and code editors
           - Custom macros plus Git, Terminal, Markdown and Coding preset packs
           - Smart typing: suggestions, autocorrection, next-word prediction, personal dictionary learning, auto-capitalization, glide typing (beta)
@@ -151,7 +157,8 @@ jobs:
             gh release upload "$tag" dist/* --clobber
           else
             gh release create "$tag" dist/* \
-              --title "Function Keyboard ${version}" \
+              --title "Function Keyboard ${version} (test candidate)" \
+              --prerelease \
               --notes "$notes" \
               --generate-notes
           fi
