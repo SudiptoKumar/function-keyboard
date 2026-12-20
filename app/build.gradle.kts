@@ -120,6 +120,18 @@ configure<ApplicationExtension> {
         }
     }
 
+    // ABI splits: sherpa-onnx native libs are ~37 MB per ABI, so a
+    // universal APK would be ~92 MB. Release ships the arm64 split
+    // (modern phones); debug x86_64 split feeds the emulator rig.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     buildTypes {
         named("debug") {
             applicationIdSuffix = ".debug"
@@ -146,10 +158,6 @@ configure<ApplicationExtension> {
             // Release APK/AAB ship arm64 only: sherpa-onnx native libs are
             // ~37 MB per ABI, and Karn's phone (and nearly all modern
             // phones) are arm64. Debug keeps x86_64 for the emulator rig.
-            ndk {
-                abiFilters.clear()
-                abiFilters += listOf("arm64-v8a")
-            }
 
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isMinifyEnabled = true
