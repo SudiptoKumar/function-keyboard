@@ -60,6 +60,37 @@ PY
   sleep 2
 }
 
+# tap_exact <text> : exact text/desc match only (no substring fallback)
+tap_exact() {
+  dump_ui
+  local coords
+  coords=$(python3 - "$1" <<'PYEOF'
+import re, sys
+needle = sys.argv[1].lower()
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(1)
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    tv = (text.group(1) if text else "").lower()
+    dv = (desc.group(1) if desc else "").lower()
+    if needle in (tv, dv):
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            if x2 > x1 and y2 > y1 and y1 > 300:
+                print((x1 + x2) // 2, (y1 + y2) // 2)
+                sys.exit(0)
+sys.exit(1)
+PYEOF
+) || return 1
+  echo "tap_exact '$1' at $coords"
+  adb shell input tap $coords
+  sleep 2
+}
+
 # tap_class <class-substring> : tap first node of that class (e.g. EditText)
 tap_class() {
   dump_ui
@@ -453,7 +484,7 @@ sleep 3
 shot 23-typing-learning-gate
 swipe_up; sleep 2
 shot 23b-typing-terminal-aware
-for i in 1 2 3 4 5 6 7 8; do tap_text "Dictionary" && break; swipe_up; sleep 1; done
+for i in 1 2 3 4 5 6 7 8 9 10; do tap_exact "Dictionary" && break; swipe_up; sleep 1; done
 sleep 3
 shot 23c-dictionary
 tap_text "Personal dictionary" || tap_text "Internal" || true
@@ -483,7 +514,7 @@ sleep 3
 wait_text "Try out your setup" 10 || true
 tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
 sleep 3
-for i in 1 2 3 4 5 6 7 8 9 10; do tap_text "Custom macros" && break; swipe_up; sleep 1; done
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do tap_exact "Your own keys: create a key that inserts text or sends a key combination, then it appears in the function row" && break; swipe_up; sleep 1; done
 sleep 3
 tap_text "Add" || adb shell input tap 950 2200
 sleep 3
@@ -507,7 +538,7 @@ adb shell input tap 175 1665; sleep 3
 shot 26c-clipboard-panel-v13
 adb shell input swipe 300 1750 300 1750 900; sleep 2
 shot 26d-clipboard-item-menu
-tap_text "Tags" || true
+adb shell input tap 700 2155; sleep 2
 sleep 2
 shot 26e-clipboard-tags-editor
 adb shell input keyevent BACK; sleep 2
