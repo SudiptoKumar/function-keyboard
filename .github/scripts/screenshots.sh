@@ -81,9 +81,11 @@ for node in re.findall(r"<node [^>]+>", data):
         if b:
             x1, y1, x2, y2 = map(int, b.groups())
             if x2 > x1 and y2 > y1 and y1 > 300:
-                print((x1 + x2) // 2, (y1 + y2) // 2)
-                sys.exit(0)
-sys.exit(1)
+                found = ((x1 + x2) // 2, (y1 + y2) // 2)
+try:
+    print(found[0], found[1])
+except NameError:
+    sys.exit(1)
 PYEOF
 ) || return 1
   echo "tap_exact '$1' at $coords"
@@ -484,10 +486,10 @@ sleep 3
 shot 23-typing-learning-gate
 swipe_up; sleep 2
 shot 23b-typing-terminal-aware
-for i in 1 2 3 4 5 6 7 8 9 10; do tap_exact "Dictionary" && break; swipe_up; sleep 1; done
+for i in 1 2 3 4 5 6 7 8 9 10; do tap_exact "User dictionaries" && break; swipe_up; sleep 1; done
 sleep 3
 shot 23c-dictionary
-tap_text "Personal dictionary" || tap_text "Internal" || true
+tap_text "Manage internal" || tap_text "internal user dictionary" || true
 sleep 3
 shot 23d-learned-words
 adb shell input tap 1000 150; sleep 2
