@@ -205,7 +205,6 @@ fun TypingScreen() {
                 */
             }
 
-            /*
             SegmentedListColumn(title = stringRes(R.string.settings__dictionary__title)) {
                 val count = 1
                 Preference(
@@ -213,10 +212,8 @@ fun TypingScreen() {
                     icon = Icons.AutoMirrored.Filled.LibraryBooks,
                     title = stringRes(R.string.settings__dictionary__title),
                     onClick = { navController.navigate(Routes.Settings.Dictionary) },
-                    enabledIf = { false },
                 )
             }
-            */
         }
     }
 }
