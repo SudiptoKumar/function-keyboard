@@ -143,6 +143,13 @@ configure<ApplicationExtension> {
 
         named("release") {
             versionNameSuffix = projectVersionNameSuffix
+            // Release APK/AAB ship arm64 only: sherpa-onnx native libs are
+            // ~37 MB per ABI, and Karn's phone (and nearly all modern
+            // phones) are arm64. Debug keeps x86_64 for the emulator rig.
+            ndk {
+                abiFilters.clear()
+                abiFilters += listOf("arm64-v8a")
+            }
 
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isMinifyEnabled = true

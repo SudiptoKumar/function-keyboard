@@ -547,9 +547,14 @@ adb shell input keyevent BACK; sleep 2
 
 
 echo "== 27 v1.4: voice input download section + Other (no Devtools) =="
+# Reset navigation state: earlier sections leave the app deep in settings.
+adb shell am force-stop "$PKG" || true
+sleep 2
+adb shell ime enable "$IME" || true
+adb shell ime set "$IME" || true
 adb shell am start -n "$ACTIVITY" || true
-sleep 3
-wait_text "Try out your setup" 10 || true
+sleep 4
+wait_text "Voice input" 10 || true
 shot 27-settings-home-voice-row
 tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
 sleep 3
@@ -590,6 +595,7 @@ sleep 3
 shot 28-other-no-devtools
 adb shell input keyevent BACK; sleep 2
 # Dictation bar from keyboard mic (offline mode, Bangla installed)
+adb shell ime set "$IME" || true
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
 adb shell input tap 1010 1655; sleep 4
