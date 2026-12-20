@@ -8,7 +8,7 @@ set -u
 PKG="io.github.sudiptokumar.functionkeyboard.debug"
 IME="io.github.sudiptokumar.functionkeyboard.debug/io.github.sudiptokumar.functionkeyboard.FlorisImeService"
 ACTIVITY="io.github.sudiptokumar.functionkeyboard.debug/io.github.sudiptokumar.functionkeyboard.app.FlorisAppActivity"
-APK="app/build/outputs/apk/debug/app-debug.apk"
+APK="app/build/outputs/apk/debug/app-x86_64-debug.apk"
 OUT="screenshots"
 mkdir -p "$OUT"
 
