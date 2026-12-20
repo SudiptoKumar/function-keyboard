@@ -453,7 +453,7 @@ sleep 3
 shot 23-typing-learning-gate
 swipe_up; sleep 2
 shot 23b-typing-terminal-aware
-tap_text "Dictionary" || { swipe_up; tap_text "Dictionary" || true; }
+swipe_up; sleep 1; swipe_up; sleep 1; tap_text "Dictionary" || { swipe_up; tap_text "Dictionary" || true; }
 sleep 3
 shot 23c-dictionary
 tap_text "Personal dictionary" || tap_text "Internal" || true
@@ -473,7 +473,7 @@ sleep 3
 wait_text "Try out your setup" 10 || true
 tap_text "Clipboard" || { swipe_up; tap_text "Clipboard" || true; }
 sleep 3
-swipe_up; sleep 1; swipe_up; sleep 2
+swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 2
 shot 24-clipboard-privacy
 adb shell input keyevent BACK; sleep 2
 
@@ -483,7 +483,7 @@ sleep 3
 wait_text "Try out your setup" 10 || true
 tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
 sleep 3
-swipe_up; sleep 1; swipe_up; sleep 2
+swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 2
 tap_text "Custom macros" || { swipe_up; tap_text "Custom macros" || true; }
 sleep 3
 tap_text "Add" || adb shell input tap 950 2200
@@ -502,7 +502,7 @@ shot 26a-before-selection-delete
 # hold backspace (bottom-right area) and slide left slowly
 adb shell input swipe 972 1995 650 1995 1200; sleep 1
 shot 26b-after-selection-delete
-adb shell input tap 645 1665; sleep 3
+adb shell input tap 175 1665; sleep 3
 shot 26c-clipboard-panel-v13
 adb shell input swipe 300 1900 300 1900 900; sleep 2
 shot 26d-clipboard-item-menu
