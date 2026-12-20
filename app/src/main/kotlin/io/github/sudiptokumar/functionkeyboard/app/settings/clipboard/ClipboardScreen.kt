@@ -225,7 +225,6 @@ fun ClipboardScreen() {
                     prefs.clipboard.historyAutoExpireUnpinned,
                     shapes = ListItemDefaults.segmentedShapes(2, count),
                     title = stringRes(R.string.pref__clipboard__auto_expire_unpinned__label),
-                    summary = stringRes(R.string.pref__clipboard__auto_expire_unpinned__summary),
                     entries = enumDisplayEntriesOf(ClipboardAutoExpire::class),
                     enabledIf = { prefs.clipboard.historyEnabled isEqualTo true },
                 )
