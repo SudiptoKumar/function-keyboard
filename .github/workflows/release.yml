@@ -89,11 +89,11 @@ jobs:
 
       - name: Build signed release APK and AAB
         if: steps.signing.outputs.signed == 'true'
-        run: ./gradlew assembleRelease bundleRelease
+        run: ./gradlew assembleRelease && ./gradlew bundleRelease -PdisableAbiSplits=true
 
       - name: Build debug-signed fallback APK and unsigned AAB
         if: steps.signing.outputs.signed != 'true'
-        run: ./gradlew assembleDebug bundleRelease
+        run: ./gradlew assembleDebug && ./gradlew bundleRelease -PdisableAbiSplits=true
 
       - name: Stage release files
         id: stage
