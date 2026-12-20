@@ -66,6 +66,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickAct
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionsRow
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.ToggleOverflowPanelAction
 import io.github.sudiptokumar.functionkeyboard.ime.theme.FlorisImeUi
+import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceListeningBar
 import io.github.sudiptokumar.functionkeyboard.nlpManager
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import kotlinx.coroutines.launch
@@ -331,12 +333,18 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
         }
     }
 
+    val voiceState by OfflineVoiceManager.state.collectAsState()
+
     SnyggRow(
         modifier = modifier
             .fillMaxWidth()
             .height(FlorisImeSizing.smartbarHeight),
     ) {
-        when (smartbarLayout) {
+        if (voiceState !is OfflineVoiceManager.State.Idle) {
+            // Offline dictation: same-height listening bar replaces the
+            // suggestion row while the microphone is open.
+            VoiceListeningBar(state = voiceState)
+        } else when (smartbarLayout) {
             SmartbarLayout.SUGGESTIONS_ONLY -> {
                 if (shouldShowInlineSuggestionsUi) {
                     InlineSuggestionsUi(inlineSuggestions)

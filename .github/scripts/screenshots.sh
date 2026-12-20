@@ -393,7 +393,7 @@ adb shell am start -n "$ACTIVITY" || true
 sleep 3
 wait_text "Try out your setup" 10 || true
 swipe_up; sleep 1; swipe_up; sleep 2
-tap_text "Advanced" || true
+tap_text "Other" || true
 sleep 3
 tap_text "Backup" || { swipe_up; tap_text "Backup" || true; }
 sleep 3
@@ -543,6 +543,59 @@ shot 26d-clipboard-item-menu
 adb shell input tap 700 2155; sleep 2
 sleep 2
 shot 26e-clipboard-tags-editor
+adb shell input keyevent BACK; sleep 2
+
+
+echo "== 27 v1.4: voice input download section + Other (no Devtools) =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+shot 27-settings-home-voice-row
+tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
+sleep 3
+shot 27b-voice-screen
+swipe_up; sleep 2
+shot 27c-voice-languages
+# back to top, select Offline voice -> explain dialog -> mic permission
+for i in 1 2 3; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
+tap_exact "Offline voice" || tap_text "Offline voice" || true
+sleep 3
+shot 27d-voice-explain
+tap_text "Allow microphone" || true
+sleep 3
+shot 27e-voice-mic-permission
+tap_text "While using the app" || tap_exact "Allow" || tap_text "Allow" || true
+sleep 3
+shot 27f-voice-offline-selected
+# Download Bangla (first Download button) on emulator network
+tap_exact "Download" || tap_text "Download" || true
+sleep 5
+shot 27g-voice-downloading
+wait_text "Installed" 60 || true
+sleep 3
+shot 27h-voice-bangla-installed
+swipe_up; sleep 2
+shot 27i-voice-storage-test
+tap_text "Test voice" || true
+sleep 4
+shot 27j-voice-test-listening
+tap_text "Test voice" || true
+sleep 3
+shot 27k-voice-test-result
+adb shell input keyevent BACK; sleep 2
+# Other screen: Devtools row must be gone
+swipe_up; sleep 1; swipe_up; sleep 2
+tap_exact "Other" || tap_text "Other" || true
+sleep 3
+shot 28-other-no-devtools
+adb shell input keyevent BACK; sleep 2
+# Dictation bar from keyboard mic (offline mode, Bangla installed)
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+adb shell input tap 1010 1655; sleep 4
+shot 29-offline-dictation-bar
+adb shell input tap 1000 1655; sleep 3
+shot 29b-offline-dictation-stopped
 adb shell input keyevent BACK; sleep 2
 
 

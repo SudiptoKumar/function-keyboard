@@ -9,11 +9,11 @@
 [![Latest release](https://img.shields.io/github/v/release/SudiptoKumar/function-keyboard?label=release&color=blue)](https://github.com/SudiptoKumar/function-keyboard/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
-[![No internet](https://img.shields.io/badge/internet-none%20%7C%20no%20ads-orange.svg)](#privacy)
+[![Typing never sent](https://img.shields.io/badge/typing-never%20sent%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.3.0)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.0)
 
-Free and open source · No ads · No account · No INTERNET permission
+Free and open source · No ads · No account · Typing never sent
 
 </div>
 
@@ -42,9 +42,12 @@ of a word. Function Keyboard adds a scrollable function row above a full
 daily-typing keyboard, so the same keyboard works for chat, code editors,
 SSH sessions and terminals.
 
-It is also private by construction, not by promise: the app has **no
-INTERNET permission**, so it cannot send your typing anywhere — you can
-check the manifest yourself. No ads, no analytics, no account, no tracking.
+> **Your typing never leaves your phone.** No ads, no analytics, no
+> account. Internet is used only to download a voice language you choose —
+> tap Download, that model file comes from Hugging Face, nothing about you
+> or your typing is ever sent. After download, voice works fully offline,
+> even in airplane mode.
+
 Suggestions, autocorrection and word learning all happen on your device.
 
 ## Features
@@ -110,8 +113,11 @@ Suggestions, autocorrection and word learning all happen on your device.
   out of history (default on), optional auto-expire for unpinned items,
   clear-system-clipboard action
 - ✔ Emoji panel with search
-- ✔ Voice typing through your phone's system voice service — no
-  microphone permission needed by this app
+- ✔ Voice typing your way: **System voice** (default, your phone's voice
+  service) or **Offline voice** — download Bangla (29 MB) or English
+  (46 MB) in **Settings → Voice input** and dictate on-device, even in
+  airplane mode, no Google app needed. Bangla is best for short messages
+  in clear, standard Bangla
 - ✔ Quick-action bar: clipboard, emoji, select all, copy, paste, cut,
   settings, switch language, one-handed, floating, undo, redo, incognito
   and more, in your own order
@@ -135,7 +141,7 @@ Suggestions, autocorrection and word learning all happen on your device.
 
 - **Platform** — Android 8.0+
 - **Language** — Kotlin
-- **Privacy** — No INTERNET permission, no ads, no analytics
+- **Privacy** — Typing/audio never sent, no ads, no analytics; internet only for voice model downloads you tap
 - **Distribution** — GitHub Releases APK, Apache-2.0
 
 
@@ -154,23 +160,30 @@ docs/   Icon and screenshots
 
 ## Privacy
 
-Function Keyboard collects no data. There is nothing to collect with:
+**Your typing never leaves your phone.** No ads, no analytics, no
+account. Internet is used only to download a voice language you choose —
+tap Download, that model file comes from Hugging Face, nothing about you
+or your typing is ever sent. After download, voice works fully offline,
+even in airplane mode.
+
+Permissions, complete list:
 
 - **`VIBRATE`** — Haptic feedback on key presses
 - **`POST_NOTIFICATIONS`** — Crash-report notifications
+- **`RECORD_AUDIO`** — Only if you turn on Offline voice; asked at that
+  moment, used only while you dictate, audio never stored or sent
+- **`INTERNET` + `ACCESS_NETWORK_STATE`** — Only to download a voice
+  language model when you tap Download (allowlisted hosts, SHA-256
+  verified, Wi-Fi-only option). No other network use exists in the app
 
-
-That is the complete list. There is **no INTERNET permission** and no
-microphone permission, so nothing you type can leave your device through
-this app. Learned words, clipboard history, macros and settings stay in
-app storage on your phone. Links in the About screen (GitHub, X,
-portfolio, Buy Me a Coffee) only open when you tap them, in your browser
-or mail app.
+Learned words, clipboard history, macros, voice models and settings stay
+in app storage on your phone. Links in the About screen (GitHub, X,
+portfolio, Buy Me a Coffee) only open when you tap them, in your browser.
 
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.3.0).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.0).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then
@@ -200,7 +213,9 @@ It works, but it is still labelled beta and off by default while it gets
 more real-device testing. Turn it on in **Gestures and glide typing**.
 
 **Does it need internet or an account?**
-No. No INTERNET permission, no ads, no account, no in-app purchases.
+No account, no ads, no in-app purchases. Internet is used only if you tap
+Download on an offline voice language; typing and dictation work fully
+offline, even in airplane mode.
 
 **Is it on the Google Play Store?**
 Not yet — for now it is distributed as a signed APK/AAB through GitHub
@@ -217,6 +232,7 @@ releases. Play Store release is on the roadmap.
 ```bash
 git clone https://github.com/SudiptoKumar/function-keyboard.git
 cd function-keyboard
+bash .github/scripts/fetch-sherpa.sh   # pinned offline-voice runtime AAR
 ./gradlew assembleDebug        # debug APK
 ./gradlew testDebugUnitTest    # unit tests, incl. the autocorrect typo suite
 ```
@@ -235,6 +251,10 @@ Third-party licenses). Copyright headers and license notices from upstream
 are kept throughout the source. Function Keyboard is not affiliated with
 or endorsed by the FlorisBoard project; please report Function Keyboard
 issues in this repository, not upstream.
+
+Offline voice uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+(Apache-2.0) with ONNX Runtime (MIT); Bangla and English voice models are
+Apache-2.0 and download from Hugging Face only when you tap Download.
 
 Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
 

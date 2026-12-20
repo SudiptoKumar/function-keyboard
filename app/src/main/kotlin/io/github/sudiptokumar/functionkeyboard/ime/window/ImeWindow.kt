@@ -122,7 +122,7 @@ fun ImeRootWindow() {
                 windowController.updateRootInsets(newInsets)
             },
     ) {
-        DevtoolsOverlay()
+        if (io.github.sudiptokumar.functionkeyboard.BuildConfig.DEBUG) DevtoolsOverlay()
         ImeWindow()
         BottomSheetWindow()
         ImeSystemUi()

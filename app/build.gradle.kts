@@ -71,6 +71,13 @@ configure<ApplicationExtension> {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Offline voice (sherpa-onnx) native libs: arm64 for phones,
+        // x86_64 for the emulator screenshot rig. 32-bit ABIs are dropped
+        // in v1.4.0 to keep the APK size sane.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${getGitCommitHash().get()}\"")
         buildConfigField("String", "REPO_URL", "\"https://github.com/SudiptoKumar/function-keyboard\"")
 
@@ -229,6 +236,10 @@ dependencies {
     implementation(libs.mikepenz.aboutlibraries.core)
     implementation(libs.mikepenz.aboutlibraries.compose)
     implementation(libs.okio)
+    // sherpa-onnx offline voice runtime (Apache-2.0). The AAR is fetched
+    // pinned + SHA-256 verified by .github/scripts/fetch-sherpa.sh in CI;
+    // it is not committed (58 MB). Models download in-app, never bundled.
+    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
     implementation(libs.patrickgold.compose.tooltip)
     implementation(libs.patrickgold.jetpref.datastore.model)
     ksp(libs.patrickgold.jetpref.datastore.model.processor)

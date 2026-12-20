@@ -84,6 +84,9 @@ jobs:
             echo "::warning::Release signing secrets are not configured. Publishing a clearly named debug-signed APK instead, so the release is never empty. Add ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD secrets for signed releases."
           fi
 
+      - name: Fetch sherpa-onnx AAR (offline voice)
+        run: bash .github/scripts/fetch-sherpa.sh
+
       - name: Build signed release APK and AAB
         if: steps.signing.outputs.signed == 'true'
         run: ./gradlew assembleRelease bundleRelease
@@ -123,35 +126,38 @@ jobs:
           fi
           notes="## Function Keyboard ${version} - TEST CANDIDATE
 
-          Esc, Tab, Ctrl, Alt and F1-F12 - a full function row for every text field. A free, offline Android keyboard by Sudipto Kumar (Karn).
+          Esc, Tab, Ctrl, Alt and F1-F12 - a full function row for every text field. A free, private Android keyboard by Sudipto Kumar (Karn).
 
           ${signing_note}
 
-          ### Highlights
-          - Learn from typing switch: off stops recording and using your personal dictionary; Forget learned words and per-word delete in Dictionary settings
-          - Terminal-aware: in Termux, SSH and code editors, autocorrect, suggestions, learning and glide turn off so input stays exactly as typed
-          - Clipboard: edit clips inline, add tags, filter and search by tag; privacy guards keep sensitive and password-manager clips out of history, optional auto-expire, Clear system clipboard
-          - Selection-delete: hold backspace and slide left or right to select text, release to delete
-          - Dynamic macro templates: {clipboard} {selection} {date} {time} {uuid} and cursor marker {|}
-          - Glide typing decoder upgrade (still beta, off by default)
-          - Function row: Esc, Tab, Ctrl, Alt, Shift, Meta, arrows, Home/End, PgUp/PgDn, Ins, Del, F1-F12 with sticky modifiers and real key events for Termux, SSH and code editors
-          - Custom macros plus Git, Terminal, Markdown and Coding preset packs
-          - Smart typing: suggestions, autocorrection, next-word prediction, personal dictionary learning, auto-capitalization, glide typing (beta)
-          - Gboard-style long-press numbers on the top row and complete symbols pages
-          - Spacebar slide moves the cursor; optional hold-spacebar language switch
-          - Voice typing through your system voice service
-          - Many languages with easy add (including Bangla Unijoy), clipboard history with pin and search, emoji search, themes, number row, one-handed and floating modes, incognito mode, backup/restore to file
+          ### New in 1.4.0: Offline voice
+          - Settings > Voice input: System voice (default) or Offline voice
+          - Download a voice language you choose: Bangla 29 MB, English 46 MB; progress, checksum verification, installed state, delete, storage used, Wi-Fi-only option
+          - Dictate on-device even in airplane mode, no Google app needed; live text in the suggestion strip, Test voice in settings
+          - Bangla is best for short messages in clear, standard Bangla
+          - Devtools removed from user settings; raw internal keys are never shown
+
+          ### Also included
+          - Learn from typing switch and Forget learned words; terminal-aware mode for Termux/SSH/code
+          - Clipboard inline edit, tags, privacy guards, auto-expire
+          - Selection-delete: hold backspace and slide to select, release to delete
+          - Dynamic macro templates: {clipboard} {selection} {date} {time} {uuid} {|}
+          - Function row with sticky modifiers and real key events; custom macros and preset packs
+          - Suggestions, autocorrection, personal dictionary, auto-capitalization, glide typing (beta)
+          - Long-press numbers, Gboard symbols pages, spacebar slide cursor
+          - Many languages with easy add (including Bangla Unijoy), emoji search, themes, incognito, backup/restore
 
           ### Privacy
-          No INTERNET permission, no ads, no analytics, no account. Suggestions and learning stay on your device. Permissions: vibration and notifications only.
+          Your typing never leaves your phone. No ads, no analytics, no account. Internet is used only to download a voice language you choose - tap Download, that model file comes from Hugging Face, nothing about you or your typing is ever sent. After download, voice works fully offline, even in airplane mode. Microphone permission is asked only when you turn on Offline voice; audio is never stored or sent.
 
           ### Install
           1. Download the APK below.
           2. Open it and allow install from your browser/files app if Android asks.
           3. Open Function Keyboard, enable it, then switch to it as your keyboard.
-          Requires Android 8.0 or newer. Installing over an older Function Keyboard keeps your settings.
+          4. For offline voice: Settings > Voice input > Offline voice > Download Bangla or English > Test voice.
+          Requires Android 8.0 or newer, 64-bit (arm64/x86_64). Installing over an older Function Keyboard keeps your settings.
 
-          Based on FlorisBoard (Apache-2.0); see README attribution.
+          Based on FlorisBoard (Apache-2.0); offline voice uses sherpa-onnx (Apache-2.0). See README attribution.
           Contact: GitHub issues - https://x.com/SudiptoKarn - https://sudiptokumar.vercel.app - https://buymeacoffee.com/sudiptokumar"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber

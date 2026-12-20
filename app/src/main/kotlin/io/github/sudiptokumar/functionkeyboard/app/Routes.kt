@@ -70,7 +70,9 @@ import io.github.sudiptokumar.functionkeyboard.app.settings.smartbar.SmartbarScr
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.ThemeScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.ThemeSelectionScreen
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.ThemeSelectionScreenAction
+import io.github.sudiptokumar.functionkeyboard.BuildConfig
 import io.github.sudiptokumar.functionkeyboard.app.settings.typing.TypingScreen
+import io.github.sudiptokumar.functionkeyboard.app.settings.voice.VoiceScreen
 import io.github.sudiptokumar.functionkeyboard.app.setup.SetupScreen
 import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionType
 import kotlinx.serialization.Serializable
@@ -157,6 +159,10 @@ object Routes {
         @Serializable
         @Deeplink("settings/gestures")
         object Gestures
+
+        @Serializable
+        @Deeplink("settings/voice")
+        object Voice
 
         @Serializable
         @Deeplink("settings/clipboard")
@@ -300,6 +306,8 @@ object Routes {
 
             composableWithDeepLink(Settings.Gestures::class) { GesturesScreen() }
 
+            composableWithDeepLink(Settings.Voice::class) { VoiceScreen() }
+
             composableWithDeepLink(Settings.Clipboard::class) { ClipboardScreen() }
 
             composableWithDeepLink(Settings.Media::class) { MediaScreen() }
@@ -316,13 +324,18 @@ object Routes {
             composableWithDeepLink(Settings.ProjectLicense::class) { ProjectLicenseScreen() }
             composableWithDeepLink(Settings.ThirdPartyLicenses::class) { ThirdPartyLicensesScreen() }
 
-            composableWithDeepLink(Devtools.Home::class) { DevtoolsScreen() }
-            composableWithDeepLink(Devtools.AndroidLocales::class) { AndroidLocalesScreen() }
-            composableWithDeepLink(Devtools.AndroidSettings::class) { navBackStack ->
-                val payload = navBackStack.toRoute<Devtools.AndroidSettings>()
-                AndroidSettingsScreen(payload.name)
+            // Devtools is a debug-build-only tool. In release/beta builds the
+            // screens are not registered at all, so raw internal preference
+            // keys can never be shown to users.
+            if (BuildConfig.DEBUG) {
+                composableWithDeepLink(Devtools.Home::class) { DevtoolsScreen() }
+                composableWithDeepLink(Devtools.AndroidLocales::class) { AndroidLocalesScreen() }
+                composableWithDeepLink(Devtools.AndroidSettings::class) { navBackStack ->
+                    val payload = navBackStack.toRoute<Devtools.AndroidSettings>()
+                    AndroidSettingsScreen(payload.name)
+                }
+                composableWithDeepLink(Devtools.ExportDebugLog::class) { ExportDebugLogScreen() }
             }
-            composableWithDeepLink(Devtools.ExportDebugLog::class) { ExportDebugLogScreen() }
 
             composableWithDeepLink(Ext.Detail::class) { navBackStack ->
                 val payload = navBackStack.toRoute<Ext.Detail>()

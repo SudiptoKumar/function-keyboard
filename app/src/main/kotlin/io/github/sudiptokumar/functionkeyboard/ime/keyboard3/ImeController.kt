@@ -62,6 +62,11 @@ import io.github.sudiptokumar.functionkeyboard.ime.nlp.ClipboardSuggestionCandid
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.SuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.AutocorrectRules
 import io.github.sudiptokumar.functionkeyboard.ime.text.key.KeyVariation
+import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
 import kotlinx.coroutines.CoroutineScope
@@ -814,6 +819,67 @@ class ImeController(
             return true
         }
 
+        /**
+         * Offline voice mic tap (v1.4.0): start dictation, or stop it if
+         * already listening. Live partial text shows in the Smartbar
+         * listening bar; the final sentence is committed with the same
+         * spacing rule as system voice. Password fields are refused and
+         * every failure is shown plainly, never silent.
+         */
+        fun toggleOfflineVoice() {
+            when (OfflineVoiceManager.state.value) {
+                is OfflineVoiceManager.State.Listening,
+                is OfflineVoiceManager.State.Loading -> {
+                    OfflineVoiceManager.stop()
+                    return
+                }
+                is OfflineVoiceManager.State.Error -> OfflineVoiceManager.clearError()
+                OfflineVoiceManager.State.Idle -> Unit
+            }
+            if (state.editor.info.isPasswordEditor) {
+                OfflineVoiceManager.showError("Voice input is off in password fields")
+                return
+            }
+            val context = FlorisApplication.getHack()
+            val selectedId = prefs.voice.language.get()
+            val model = VoiceCatalog.models.firstOrNull { it.id == selectedId }
+                ?.takeIf { VoiceModelStore.isInstalled(context, it) }
+                ?: VoiceCatalog.models.firstOrNull {
+                    VoiceModelStore.isInstalled(context, it)
+                }
+            if (model == null || !OfflineVoiceManager.hasMicPermission(context)) {
+                // Nothing to dictate with yet: take the user straight to
+                // the download section instead of failing silently.
+                OfflineVoiceManager.showError(
+                    "Download a voice language in Settings > Voice input",
+                )
+                FlorisImeService.launchSettings()
+                return
+            }
+            OfflineVoiceManager.start(
+                context = context,
+                model = model,
+                onFinal = { text ->
+                    if (text.isNotBlank()) {
+                        updateStateBlocking {
+                            val charBefore = state.editor
+                                .getSurroundingText(1, 0).textBefore.lastOrNull()
+                            val prepared = VoiceText.prepare(listOf(text), charBefore)
+                            if (prepared != null) {
+                                state.editor.replaceSelection(prepared, null)
+                                val newCursor = state.content.selection.min + prepared.length
+                                resetContent(
+                                    K3TextRange(newCursor, newCursor),
+                                    state.editor.getSurroundingText(50, 10),
+                                )
+                            }
+                        }
+                    }
+                },
+                onError = { message -> OfflineVoiceManager.showError(message) },
+            )
+        }
+
         override fun emitDescriptor(descriptor: K3Descriptor) {
             // Backspace must not clear the autocorrect undo record: it is the
             // gesture that triggers the undo in emitBackspace().
@@ -922,9 +988,11 @@ class ImeController(
                 ImeActions.CompactLayoutToLeft -> windowController?.actions?.compactLayoutToLeft()
                 ImeActions.CompactLayoutToRight -> windowController?.actions?.compactLayoutToRight()
                 ImeActions.ExternalVoiceInput -> {
-                    // Preferred: enabled system voice IME. Fallback:
-                    // system recognizer UI. Never silent (Karn v1.2.3).
-                    if (!FlorisImeService.switchToVoiceInputMethod()) {
+                    if (prefs.voice.mode.get() == VoiceMode.OFFLINE) {
+                        toggleOfflineVoice()
+                    } else if (!FlorisImeService.switchToVoiceInputMethod()) {
+                        // Preferred: enabled system voice IME. Fallback:
+                        // system recognizer UI. Never silent (Karn v1.2.3).
                         FlorisImeService.launchVoiceRecognizer()
                     }
                 }

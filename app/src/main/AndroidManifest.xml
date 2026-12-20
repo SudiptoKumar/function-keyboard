@@ -8,6 +8,17 @@
     <!-- Permission needed to create notifications on devices running Android 13+ -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
 
+    <!-- Offline voice only: microphone is requested at runtime only when the
+         user turns on Offline voice in Settings > Voice input. Audio is
+         processed on the phone, never stored, never sent. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+
+    <!-- Used ONLY to download an offline voice language model when the user
+         taps Download in Settings > Voice input (allowlisted hosts, checksum
+         verified). Typing and audio are never sent. See VoiceModelDownloader. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+
     <!-- Android 11+ only: Define that Function Keyboard requests to see all apps that
           ship with an IME or Spell Check service. This is used to guide the user
           in the Settings Ui why Function Keyboard may not be working.
