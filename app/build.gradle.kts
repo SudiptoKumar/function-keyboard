@@ -73,6 +73,12 @@ configure<ApplicationExtension> {
 
         // ABI selection lives in splits.abi below (arm64 + x86_64 only;
         // 32-bit ABIs dropped in v1.4.0 for offline-voice native size).
+        // AAB builds disable splits, so they need explicit abiFilters.
+        if (providers.gradleProperty("disableAbiSplits").isPresent) {
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
 
         buildConfigField("String", "BUILD_COMMIT_HASH", "\"${getGitCommitHash().get()}\"")
         buildConfigField("String", "REPO_URL", "\"https://github.com/SudiptoKumar/function-keyboard\"")
