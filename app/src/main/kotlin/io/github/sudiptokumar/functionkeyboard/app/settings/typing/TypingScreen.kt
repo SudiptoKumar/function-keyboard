@@ -19,6 +19,7 @@ package io.github.sudiptokumar.functionkeyboard.app.settings.typing
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material3.Card
@@ -45,6 +46,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.FlorisHyperlinkTex
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
+import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
