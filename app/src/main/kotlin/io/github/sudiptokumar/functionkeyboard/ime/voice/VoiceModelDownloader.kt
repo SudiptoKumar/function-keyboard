@@ -48,6 +48,9 @@ object VoiceModelDownloader {
         "cdn-lfs.huggingface.co",
         "cdn-lfs-us-1.huggingface.co",
         "cas-bridge.xethub.hf.co",
+        // HF Xet bridge CDN (verified redirect host 2026-12-20)
+        "us.aws.cdn.hf.co",
+        "eu.aws.cdn.hf.co",
         "github.com",
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
