@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.app.LocalNavController
+import io.github.sudiptokumar.functionkeyboard.app.Routes
 import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
 import io.github.sudiptokumar.functionkeyboard.app.enumDisplayEntriesOf
