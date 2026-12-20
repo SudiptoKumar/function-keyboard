@@ -62,6 +62,13 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      */
     @Volatile
     var useLearnedWords: Boolean = true
+        set(value) {
+            if (field != value) {
+                field = value
+                // Cached decisions may have used (or ignored) learned words.
+                synchronized(autocorrectCache) { autocorrectCache.clear() }
+            }
+        }
 
     /** Capitalized display form of a learned word (lowercase -> "Sudipto"). */
     private val learnedForms = mutableMapOf<String, String>()
