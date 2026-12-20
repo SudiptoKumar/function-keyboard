@@ -706,7 +706,7 @@ fun ClipboardInputLayout(
                             elementName = FlorisImeUi.ClipboardClearAllDialogButton.elementName,
                             onClick = {
                                 clipboardManager.clearSystemClipboard()
-                                interactionController.showShortToast(clearedSystemMsg)
+                                scope.launch { interactionController.showShortToast(clearedSystemMsg) }
                                 showClearAllHistory = false
                             },
                         ) {
