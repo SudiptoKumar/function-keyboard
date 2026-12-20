@@ -121,7 +121,9 @@ configure<ApplicationExtension> {
     // (modern phones); debug x86_64 split feeds the emulator rig.
     splits {
         abi {
-            isEnable = true
+            // AAB builds disable splits (-PdisableAbiSplits): AGP cannot
+            // bundle with multi-APK splits; Play splits the AAB itself.
+            isEnable = !providers.gradleProperty("disableAbiSplits").isPresent
             reset()
             include("arm64-v8a", "x86_64")
             isUniversalApk = false
