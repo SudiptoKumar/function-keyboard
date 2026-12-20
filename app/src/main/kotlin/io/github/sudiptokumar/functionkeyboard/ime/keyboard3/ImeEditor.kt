@@ -136,6 +136,19 @@ open class ImeEditor(
         ic.commitText(text, 1)
     }
 
+    /** Moves the cursor to [position]; raw editors may ignore this. */
+    fun setSelection(position: Int) {
+        val ic = ic.get() ?: return
+        ic.setSelection(position, position)
+    }
+
+    /** Selects [start]..[end] (selection-delete highlight). */
+    fun setSelectionRange(start: Int, end: Int) {
+        val ic = ic.get() ?: return
+        ic.finishComposingText()
+        ic.setSelection(start, end)
+    }
+
     fun finishComposingText() {
         val ic = ic.get() ?: return
         ic.finishComposingText()

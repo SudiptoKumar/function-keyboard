@@ -17,6 +17,7 @@
 package io.github.sudiptokumar.functionkeyboard.ime.clipboard
 
 import android.content.ClipData
+import android.content.ClipDescription.EXTRA_IS_SENSITIVE
 import android.content.Context
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.appContext
@@ -40,6 +41,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidClipboardManager
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidClipboardManager_OnPrimaryClipChangedListener
+import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.android.clearPrimaryClipAnyApi
 import io.github.sudiptokumar.functionkeyboard.lib.android.setOrClearPrimaryClip
 import io.github.sudiptokumar.functionkeyboard.lib.android.systemService
@@ -148,6 +150,9 @@ class ClipboardManager(
         val itemsSorted = items.sortedByDescending { it.creationTimestampMs }
         val clipHistory = ClipboardHistory(itemsSorted)
         enforceHistoryLimit(clipHistory)
+        // Also on load, so already-expired items are gone when the
+        // panel opens instead of up to a minute later.
+        enforceExpiryDate(clipHistory)
         historyFlow.value = clipHistory
     }
 
@@ -212,9 +217,35 @@ class ClipboardManager(
 
                 val isEqual = internalPrimaryClip?.isEqualTo(systemPrimaryClip) == true
                 if (!isEqual) {
-                    val item = ClipboardItem.fromClipData(appContext, systemPrimaryClip, cloneUri = true)
+                    // Privacy guards: decide before cloning any media
+                    // file, so an excluded clip leaves no copy behind.
+                    // Android does not expose which app set the clip,
+                    // so the password-manager check uses the clip
+                    // label; the Android 13 sensitive flag is exact.
+                    val isSensitive = if (AndroidVersion.ATLEAST_API33_T) {
+                        systemPrimaryClip.description?.extras
+                            ?.getBoolean(EXTRA_IS_SENSITIVE) ?: false
+                    } else {
+                        false
+                    }
+                    val decision = clipboardCaptureDecision(
+                        isSensitive = isSensitive,
+                        sourcePackage = null,
+                        clipLabel = systemPrimaryClip.description?.label?.toString(),
+                        excludeSensitive = prefs.clipboard.excludeSensitiveFromHistory.get(),
+                        excludePasswordManagers =
+                            prefs.clipboard.excludePasswordManagerFromHistory.get(),
+                    )
+                    val capture = decision == ClipboardCaptureDecision.CAPTURE
+                    val item = ClipboardItem.fromClipData(
+                        appContext, systemPrimaryClip, cloneUri = capture,
+                    )
+                    // Paste/suggestion keep working either way; only
+                    // the persisted history is guarded.
                     primaryClip = item
-                    insertOrMoveBeginning(item)
+                    if (capture) {
+                        insertOrMoveBeginning(item)
+                    }
                 }
             }
         }
@@ -258,11 +289,12 @@ class ClipboardManager(
             if (historyElement != null) {
                 moveToTheBeginning(
                     oldItem = historyElement,
-                    newItem = if (historyElement.isPinned) {
-                        newItem.copy(isPinned = true)
-                    } else {
-                        newItem
-                    }
+                    // Re-copying moves the clip to the front; keep the
+                    // pin and any tags the user gave the existing entry.
+                    newItem = newItem.copy(
+                        isPinned = historyElement.isPinned,
+                        tags = historyElement.tags,
+                    )
                 )
             } else {
                 insertClip(newItem)
@@ -289,6 +321,13 @@ class ClipboardManager(
             val nonPinnedItems = clipHistory.recent + clipHistory.other
             val expiryTime = System.currentTimeMillis() - (prefs.clipboard.historyAutoCleanOldAfter.get() * 60 * 1000)
             itemsToRemove.addAll(nonPinnedItems.filter { it.creationTimestampMs < expiryTime })
+        }
+        val autoExpire = prefs.clipboard.historyAutoExpireUnpinned.get()
+        if (autoExpire != ClipboardAutoExpire.OFF) {
+            val nowMs = System.currentTimeMillis()
+            itemsToRemove.addAll(clipHistory.all.filter {
+                isClipboardItemExpired(it.creationTimestampMs, it.isPinned, autoExpire, nowMs)
+            })
         }
         if (prefs.clipboard.historyAutoCleanSensitiveEnabled.get()) {
             val sensitiveData = clipHistory.all.filter { it.isSensitive }
@@ -392,6 +431,45 @@ class ClipboardManager(
         ioScope.launch {
             clipHistoryDao?.update(item.copy(isPinned = false))
         }
+    }
+
+    /**
+     * Inline edit of a text clip. Blank text is ignored (delete is the
+     * way to remove a clip). If the edited clip is the current primary
+     * clip, the primary/system clip is updated to match.
+     */
+    fun editClipText(item: ClipboardItem, newText: String) {
+        if (item.type != ItemType.TEXT || newText.isBlank() || newText == item.text) return
+        val edited = item.copy(text = newText)
+        ioScope.launch {
+            clipHistoryDao?.update(edited)
+        }
+        if (primaryClip?.id == item.id && item.id != 0L) {
+            updatePrimaryClip(edited)
+        }
+    }
+
+    /** Replaces a clip's tags; input is normalized before persisting. */
+    fun setClipTags(item: ClipboardItem, tags: List<String>) {
+        val encoded = encodeClipboardTags(tags)
+        if (encoded == item.tags) return
+        ioScope.launch {
+            clipHistoryDao?.update(item.copy(tags = encoded))
+        }
+    }
+
+    /**
+     * Clears the system clipboard (and the internal primary clip).
+     * History is only touched when the existing
+     * clear-primary-clip-affects-history setting says so, matching
+     * the quick-action behaviour.
+     */
+    fun clearSystemClipboard() {
+        if (prefs.clipboard.clearPrimaryClipAffectsHistoryIfUnpinned.get()) {
+            primaryClip?.let { deleteClip(it, onlyIfUnpinned = true) }
+        }
+        primaryClip = null
+        systemClipboardManager.clearPrimaryClipAnyApi()
     }
 
     fun pasteItem(item: ClipboardItem) {

@@ -27,11 +27,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import io.github.sudiptokumar.functionkeyboard.FlorisApplication
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.LocalNavController
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.DialogProperty
@@ -99,6 +102,7 @@ fun UserDictionaryScreen(type: UserDictionaryType) = FlorisScreen {
     var languageList by remember { mutableStateOf(emptyList<FlorisLocale>()) }
     var wordList by remember { mutableStateOf(emptyList<UserDictionaryEntry>()) }
     var userDictionaryEntryForDialog by remember { mutableStateOf<UserDictionaryEntry?>(null) }
+    var showForgetConfirm by remember { mutableStateOf(false) }
 
     fun userDictionaryDao(): UserDictionaryDao? {
         return when (type) {
@@ -239,6 +243,15 @@ fun UserDictionaryScreen(type: UserDictionaryType) = FlorisScreen {
                 },
                 text = { Text(text = stringRes(R.string.action__export)) },
             )
+            if (type == UserDictionaryType.FLORIS) {
+                DropdownMenuItem(
+                    onClick = {
+                        showForgetConfirm = true
+                        expanded = false
+                    },
+                    text = { Text(text = stringRes(R.string.settings__udm__forget_learned__label)) },
+                )
+            }
             if (type == UserDictionaryType.SYSTEM) {
                 DropdownMenuItem(
                     onClick = {
@@ -310,8 +323,47 @@ fun UserDictionaryScreen(type: UserDictionaryType) = FlorisScreen {
                             "freq" to wordEntry.freq,
                             "shortcut" to wordEntry.shortcut,
                         ),
+                        trailing = {
+                            IconButton(
+                                onClick = {
+                                    userDictionaryDao()?.delete(wordEntry)
+                                    if (type == UserDictionaryType.FLORIS) {
+                                        FlorisApplication.getHack().nlpManager.value
+                                            .forgetLearnedWord(wordEntry.word)
+                                    }
+                                    buildUi()
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = stringRes(
+                                        R.string.settings__udm__delete_word,
+                                    ),
+                                )
+                            }
+                        },
                     )
                 }
+            }
+        }
+
+        if (showForgetConfirm) {
+            JetPrefAlertDialog(
+                title = stringRes(R.string.settings__udm__forget_learned__title),
+                confirmLabel = stringRes(R.string.settings__udm__forget_learned__confirm),
+                onConfirm = {
+                    // Personal dictionary entries plus learned frequencies
+                    // (in-memory words and the counts file).
+                    userDictionaryDao()?.deleteAll()
+                    FlorisApplication.getHack().nlpManager.value.forgetAllLearned()
+                    showForgetConfirm = false
+                    currentLocale = null
+                    buildUi()
+                },
+                dismissLabel = stringRes(R.string.action__cancel),
+                onDismiss = { showForgetConfirm = false },
+            ) {
+                Text(text = stringRes(R.string.settings__udm__forget_learned__body))
             }
         }
 
@@ -377,6 +429,10 @@ fun UserDictionaryScreen(type: UserDictionaryType) = FlorisScreen {
                 },
                 onNeutral = {
                     userDictionaryDao()?.delete(wordEntry)
+                    if (type == UserDictionaryType.FLORIS) {
+                        FlorisApplication.getHack().nlpManager.value
+                            .forgetLearnedWord(wordEntry.word)
+                    }
                     userDictionaryEntryForDialog = null
                     buildUi()
                 },

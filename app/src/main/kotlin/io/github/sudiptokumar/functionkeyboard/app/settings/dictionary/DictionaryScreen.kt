@@ -34,6 +34,11 @@ fun DictionaryScreen() = FlorisScreen {
 
     content {
         SwitchPreference(
+            prefs.typing.learnFromTyping,
+            title = stringRes(R.string.pref__typing__learn_from_typing__label),
+            summary = stringRes(R.string.pref__typing__learn_from_typing__summary),
+        )
+        SwitchPreference(
             prefs.dictionary.enableSystemUserDictionary,
             title = stringRes(R.string.pref__dictionary__enable_system_user_dictionary__label),
             summary = stringRes(R.string.pref__dictionary__enable_system_user_dictionary__summary),

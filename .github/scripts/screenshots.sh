@@ -60,6 +60,39 @@ PY
   sleep 2
 }
 
+# tap_exact <text> : exact text/desc match only (no substring fallback)
+tap_exact() {
+  dump_ui
+  local coords
+  coords=$(python3 - "$1" <<'PYEOF'
+import re, sys
+needle = sys.argv[1].lower()
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(1)
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    tv = (text.group(1) if text else "").lower()
+    dv = (desc.group(1) if desc else "").lower()
+    if needle in (tv, dv):
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            if x2 > x1 and y2 > y1 and y1 > 300:
+                found = ((x1 + x2) // 2, (y1 + y2) // 2)
+try:
+    print(found[0], found[1])
+except NameError:
+    sys.exit(1)
+PYEOF
+) || return 1
+  echo "tap_exact '$1' at $coords"
+  adb shell input tap $coords
+  sleep 2
+}
+
 # tap_class <class-substring> : tap first node of that class (e.g. EditText)
 tap_class() {
   dump_ui
@@ -443,6 +476,75 @@ shot 21c-symbols2-dark
 adb shell input tap 80 2225; sleep 2
 adb shell cmd uimode night no || true
 sleep 2
+
+echo "== 23 v1.3: learning gate + terminal-aware + dictionary forget =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Typing" || { swipe_up; tap_text "Typing" || true; }
+sleep 3
+shot 23-typing-learning-gate
+swipe_up; sleep 2
+shot 23b-typing-terminal-aware
+for i in 1 2 3 4 5 6 7 8 9 10; do tap_exact "User dictionaries" && break; swipe_up; sleep 1; done
+sleep 3
+shot 23c-dictionary
+tap_text "Manage internal" || tap_text "internal user dictionary" || true
+sleep 3
+shot 23d-learned-words
+adb shell input tap 1000 150; sleep 2
+shot 23e-forget-menu
+tap_text "Forget learned words" || true
+sleep 2
+shot 23f-forget-confirm
+tap_text "Cancel" || adb shell input keyevent BACK
+sleep 2
+
+echo "== 24 v1.3: clipboard privacy settings =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Clipboard" || { swipe_up; tap_text "Clipboard" || true; }
+sleep 3
+swipe_up; sleep 1; swipe_up; sleep 1; swipe_up; sleep 2
+shot 24-clipboard-privacy
+adb shell input keyevent BACK; sleep 2
+
+echo "== 25 v1.3: macro template editor hint =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
+sleep 3
+for i in 1 2 3 4 5 6 7 8 9 10 11 12; do tap_exact "Your own keys: create a key that inserts text or sends a key combination, then it appears in the function row" && break; swipe_up; sleep 1; done
+sleep 3
+tap_text "Add" || adb shell input tap 950 2200
+sleep 3
+shot 25-macro-template-editor
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 26 v1.3: selection-delete + clipboard panel =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+adb shell input text "selectiondeleteproof"; sleep 2
+shot 26a-before-selection-delete
+# hold backspace (bottom-right area) and slide left slowly
+adb shell input swipe 972 1995 650 1995 1200; sleep 1
+shot 26b-after-selection-delete
+adb shell input keycombination 113 29; sleep 1
+adb shell input keycombination 113 31; sleep 2
+adb shell input tap 175 1665; sleep 3
+shot 26c-clipboard-panel-v13
+adb shell input swipe 300 1750 300 1750 900; sleep 2
+shot 26d-clipboard-item-menu
+adb shell input tap 700 2155; sleep 2
+sleep 2
+shot 26e-clipboard-tags-editor
+adb shell input keyevent BACK; sleep 2
+
 
 ls -lh "$OUT"
 echo "journey done"

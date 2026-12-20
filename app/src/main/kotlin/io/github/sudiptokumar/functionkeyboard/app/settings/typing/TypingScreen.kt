@@ -19,6 +19,7 @@ package io.github.sudiptokumar.functionkeyboard.app.settings.typing
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.SpaceBar
 import androidx.compose.material3.Card
@@ -35,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.app.LocalNavController
+import io.github.sudiptokumar.functionkeyboard.app.Routes
 import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
 import io.github.sudiptokumar.functionkeyboard.app.enumDisplayEntriesOf
@@ -45,6 +47,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.FlorisHyperlinkTex
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
+import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
@@ -83,7 +86,7 @@ fun TypingScreen() {
 
             SegmentedListColumn(title = stringRes(R.string.pref__suggestion__title)) {
                 val countOffset = if (AndroidVersion.ATLEAST_API30_R) 1 else 0
-                val count = 3 + countOffset
+                val count = 4 + countOffset
                 SwitchPreference(
                     prefs.suggestion.enabled,
                     shapes = ListItemDefaults.segmentedShapes(0, count),
@@ -91,8 +94,14 @@ fun TypingScreen() {
                     summary = stringRes(R.string.pref__suggestion__enabled__summary),
                 )
                 SwitchPreference(
-                    prefs.suggestion.blockPossiblyOffensive,
+                    prefs.typing.learnFromTyping,
                     shapes = ListItemDefaults.segmentedShapes(1, count),
+                    title = stringRes(R.string.pref__typing__learn_from_typing__label),
+                    summary = stringRes(R.string.pref__typing__learn_from_typing__summary),
+                )
+                SwitchPreference(
+                    prefs.suggestion.blockPossiblyOffensive,
+                    shapes = ListItemDefaults.segmentedShapes(2, count),
                     title = stringRes(R.string.pref__suggestion__block_possibly_offensive__label),
                     summary = stringRes(R.string.pref__suggestion__block_possibly_offensive__summary),
                     enabledIf = { prefs.suggestion.enabled isEqualTo true },
@@ -100,14 +109,14 @@ fun TypingScreen() {
                 if (AndroidVersion.ATLEAST_API30_R) {
                     SwitchPreference(
                         prefs.suggestion.api30InlineSuggestionsEnabled,
-                        shapes = ListItemDefaults.segmentedShapes(2, count),
+                        shapes = ListItemDefaults.segmentedShapes(3, count),
                         title = stringRes(R.string.pref__suggestion__api30_inline_suggestions_enabled__label),
                         summary = stringRes(R.string.pref__suggestion__api30_inline_suggestions_enabled__summary),
                     )
                 }
                 ListPreference(
                     prefs.suggestion.incognitoMode,
-                    shapes = ListItemDefaults.segmentedShapes(2 + countOffset, count),
+                    shapes = ListItemDefaults.segmentedShapes(3 + countOffset, count),
                     icon = ImageVector.vectorResource(id = R.drawable.ic_incognito),
                     title = stringRes(R.string.pref__suggestion__incognito_mode__label),
                     entries = enumDisplayEntriesOf(IncognitoMode::class),
@@ -115,7 +124,7 @@ fun TypingScreen() {
             }
 
             SegmentedListColumn(title = stringRes(R.string.pref__correction__title)) {
-                val count = 3
+                val count = 4
                 val isAutoSpacePunctuationEnabled by prefs.correction.autoSpacePunctuation.collectAsState()
                 SwitchPreference(
                     prefs.correction.autoCorrection,
@@ -152,6 +161,12 @@ fun TypingScreen() {
                     shapes = ListItemDefaults.segmentedShapes(2, count),
                     title = stringRes(R.string.pref__correction__double_space_period__label),
                     summary = stringRes(R.string.pref__correction__double_space_period__summary),
+                )
+                SwitchPreference(
+                    prefs.typing.terminalAware,
+                    shapes = ListItemDefaults.segmentedShapes(3, count),
+                    title = stringRes(R.string.pref__typing__terminal_aware__label),
+                    summary = stringRes(R.string.pref__typing__terminal_aware__summary),
                 )
             }
 
@@ -193,7 +208,6 @@ fun TypingScreen() {
                 */
             }
 
-            /*
             SegmentedListColumn(title = stringRes(R.string.settings__dictionary__title)) {
                 val count = 1
                 Preference(
@@ -201,10 +215,8 @@ fun TypingScreen() {
                     icon = Icons.AutoMirrored.Filled.LibraryBooks,
                     title = stringRes(R.string.settings__dictionary__title),
                     onClick = { navController.navigate(Routes.Settings.Dictionary) },
-                    enabledIf = { false },
                 )
             }
-            */
         }
     }
 }

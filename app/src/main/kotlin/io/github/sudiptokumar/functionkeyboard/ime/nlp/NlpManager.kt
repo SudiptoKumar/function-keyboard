@@ -24,6 +24,7 @@ import io.github.sudiptokumar.functionkeyboard.clipboardManager
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ClipboardItem
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.provider.ItemType
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
+import io.github.sudiptokumar.functionkeyboard.ime.editor.TerminalEditor
 import io.github.sudiptokumar.functionkeyboard.ime.media.emoji.EmojiSuggestionProvider
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.LatinLanguageProvider
 import io.github.sudiptokumar.functionkeyboard.inferFlorisApplication
@@ -67,6 +68,15 @@ class NlpManager(context: Context) {
      */
     private val isPrivateSession: Boolean
         get() = imeController.snapshotState().flags.isIncognitoMode
+
+    /**
+     * Terminal-aware mode in a terminal/SSH/code editor: no suggestions,
+     * no autocorrect and no learning, whatever triggered the request.
+     * (ImeController already gates its own calls; this covers the rest.)
+     */
+    private val isTerminalSession: Boolean
+        get() = prefs.typing.terminalAware.get() &&
+            TerminalEditor.isTerminalEditor(imeController.snapshotState().editor.info)
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val clipboardSuggestionProvider = ClipboardSuggestionProvider(context)
@@ -212,6 +222,10 @@ class NlpManager(context: Context) {
             || providerForcesSuggestionOn(subtypeManager.activeSubtype)
 
     fun suggest(subtype: Subtype, content: K3Content) {
+        if (isTerminalSession) {
+            clearSuggestions()
+            return
+        }
         val reqTime = SystemClock.uptimeMillis()
         scope.launch {
             val emojiSuggestions = when {
@@ -281,6 +295,7 @@ class NlpManager(context: Context) {
      * word must not be corrected). Never blocks on IO.
      */
     fun autocorrect(typedWord: String): String? {
+        if (isTerminalSession) return null
         if (!prefs.correction.autoCorrection.get()) return null
         val subtype = subtypeManager.activeSubtype
         if (subtype.nlpProviders.suggestion != LatinLanguageProvider.ProviderId ||
@@ -295,7 +310,19 @@ class NlpManager(context: Context) {
 
     /** The user undid an autocorrect; teach the personal dictionary. */
     fun notifyAutocorrectUndone(typedWord: String) {
+        if (isTerminalSession) return
         latinLanguageProvider.notifyAutocorrectUndone(typedWord, isPrivateSession)
+    }
+
+    /** Forgets one learned word in the running keyboard (Settings manager). */
+    fun forgetLearnedWord(word: String) {
+        latinLanguageProvider.forgetLearnedWord(word)
+    }
+
+    /** Forgets all learned words and counts in the running keyboard. */
+    fun forgetAllLearned() {
+        latinLanguageProvider.forgetAllLearned()
+        clearSuggestions()
     }
 
     fun removeSuggestion(subtype: Subtype, candidate: SuggestionCandidate): Boolean {

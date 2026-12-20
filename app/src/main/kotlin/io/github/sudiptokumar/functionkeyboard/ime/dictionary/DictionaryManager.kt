@@ -56,6 +56,8 @@ class DictionaryManager private constructor(context: Context) {
     }
 
     fun queryUserDictionary(word: String, locale: FlorisLocale): List<SuggestionCandidate> {
+        // "Learn from typing" off: the personal dictionary is not used.
+        if (!prefs.typing.learnFromTyping.get()) return emptyList()
         val florisDao = florisUserDictionaryDao()
         val systemDao = systemUserDictionaryDao()
         if (florisDao == null && systemDao == null) {
@@ -91,6 +93,7 @@ class DictionaryManager private constructor(context: Context) {
     }
 
     fun spell(word: String, locale: FlorisLocale): Boolean {
+        if (!prefs.typing.learnFromTyping.get()) return false
         val florisDao = florisUserDictionaryDao()
         val systemDao = systemUserDictionaryDao()
         if (florisDao == null && systemDao == null) {

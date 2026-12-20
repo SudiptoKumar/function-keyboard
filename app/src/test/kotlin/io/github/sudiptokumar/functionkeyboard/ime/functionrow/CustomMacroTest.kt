@@ -207,6 +207,58 @@ class CustomMacroTest : FunSpec({
         }
     }
 
+    context("macro templates") {
+        val context = MacroTemplate.Context(
+            clipboard = "copied text",
+            selection = "selected",
+            date = "2026-12-20",
+            time = "19:52",
+            uuid = "123e4567-e89b-12d3-a456-426614174000",
+        )
+
+        test("expands every placeholder") {
+            MacroTemplate.expand(
+                "clip={clipboard} sel={selection} on {date} at {time} id={uuid}",
+                context,
+            ) shouldBe MacroTemplate.Expanded(
+                "clip=copied text sel=selected on 2026-12-20 at 19:52 " +
+                    "id=123e4567-e89b-12d3-a456-426614174000",
+                cursorOffset = null,
+            )
+        }
+
+        test("repeated placeholders expand each time, empty values vanish") {
+            MacroTemplate.expand("{date}/{date}", context).text shouldBe
+                "2026-12-20/2026-12-20"
+            MacroTemplate.expand("a{clipboard}b", MacroTemplate.Context()).text shouldBe "ab"
+            MacroTemplate.expand("plain text", context) shouldBe
+                MacroTemplate.Expanded("plain text", cursorOffset = null)
+        }
+
+        test("cursor marker reports its offset in the expanded text") {
+            MacroTemplate.expand("git commit -m \"{|}\"", context) shouldBe
+                MacroTemplate.Expanded("git commit -m \"\"", cursorOffset = 15)
+            // Offset counts expanded placeholder text before the marker.
+            MacroTemplate.expand("{date} {|}", context) shouldBe
+                MacroTemplate.Expanded("2026-12-20 ", cursorOffset = 11)
+            MacroTemplate.expand("{|}start", context).cursorOffset shouldBe 0
+            MacroTemplate.expand("end{|}", context) shouldBe
+                MacroTemplate.Expanded("end", cursorOffset = 3)
+        }
+
+        test("only the first cursor marker counts, later ones are dropped") {
+            MacroTemplate.expand("a{|}b{|}c", context) shouldBe
+                MacroTemplate.Expanded("abc", cursorOffset = 1)
+        }
+
+        test("unknown and unclosed placeholders stay verbatim") {
+            MacroTemplate.expand("hi {foo} and {clipboard", context).text shouldBe
+                "hi {foo} and {clipboard"
+            MacroTemplate.expand("{}", context).text shouldBe "{}"
+            MacroTemplate.expand("{Clipboard}", context).text shouldBe "{Clipboard}"
+        }
+    }
+
     context("serializer") {
         test("round-trips insert-text and step macros") {
             val macros = CustomMacros(macros = listOf(insertMacro, stepsMacro))

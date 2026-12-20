@@ -36,10 +36,12 @@ import io.github.sudiptokumar.functionkeyboard.ime.core.SubtypeManager
 import io.github.sudiptokumar.functionkeyboard.ime.editor.FlorisEditorInfo
 import io.github.sudiptokumar.functionkeyboard.ime.editor.ImeOptions
 import io.github.sudiptokumar.functionkeyboard.ime.editor.InputAttributes
+import io.github.sudiptokumar.functionkeyboard.ime.editor.TerminalEditor
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.CustomMacro
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKey
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.FunctionKeyEvents
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.MacroAction
+import io.github.sudiptokumar.functionkeyboard.ime.functionrow.MacroTemplate
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierKey
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierStates
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.StickyModifierTracker
@@ -83,6 +85,10 @@ import org.k3lp.runtime.K3InputMethod
 import org.k3lp.runtime.K3SurroundingText
 import org.k3lp.runtime.K3TextRange
 import java.lang.ref.WeakReference
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 
@@ -381,6 +387,8 @@ class ImeController(
                         when (newTouchLayerId) {
                             ImeLayerIds.Numpad, ImeLayerIds.Telpad -> false
                             else -> keyVariation != KeyVariation.PASSWORD &&
+                                !(prefs.typing.terminalAware.get() &&
+                                    TerminalEditor.isTerminalEditor(info)) &&
                                 // TODO review if this is the correct approach for composing region support detection
                                 //  important: for codemirror6 in browsers, it is important that composing is disabled,
                                 //  else all sorts of weird behavior starts to occur
@@ -491,10 +499,14 @@ class ImeController(
             if (plan.isEmpty()) return
             stickyModifiers.consumeOneShots()
             syncModifierStates()
+            // Capture the selection before finishing composing: a
+            // {selection} template wraps it, and the expanded text then
+            // replaces it.
+            val selectionText = state.content.surroundingText.textSelected
             state.editor.finishComposingText()
             for (action in plan) {
                 when (action) {
-                    is MacroAction.InsertText -> emitText(action.text.asK3String())
+                    is MacroAction.InsertText -> emitMacroText(action.text, selectionText)
                     is MacroAction.KeyEvent -> {
                         val clipboardShortcut = action.clipboardShortcut
                         when {
@@ -517,6 +529,54 @@ class ImeController(
             }
             expectedContentQueue.clear()
             reevaluateInputShiftState()
+        }
+
+        /**
+         * Inserts an insert-text macro, expanding its template
+         * placeholders ({clipboard}, {selection}, {date}, {time},
+         * {uuid}) with live values and landing the cursor on the {|}
+         * marker when present. Clipboard text is never expanded into a
+         * password field, mirroring the Ctrl+V macro-step rule.
+         */
+        private fun emitMacroText(template: String, selectionText: String) {
+            val now = Date()
+            val expanded = MacroTemplate.expand(
+                template,
+                MacroTemplate.Context(
+                    clipboard = if (state.editor.info.isPasswordEditor) {
+                        ""
+                    } else {
+                        clipboardManager.primaryClip?.text.orEmpty()
+                    },
+                    selection = selectionText,
+                    date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now),
+                    time = SimpleDateFormat("HH:mm", Locale.US).format(now),
+                    uuid = UUID.randomUUID().toString(),
+                ),
+            )
+            if (expanded.text.isEmpty()) return
+            emitText(expanded.text.asK3String())
+            val cursorOffset = expanded.cursorOffset ?: return
+            val trailing = expanded.text.length - cursorOffset
+            if (trailing <= 0) return
+            // Move the cursor back over the text after the marker, in
+            // the editor and in the local content model alike.
+            val content = state.content
+            val newCursor = content.selection.min - trailing
+            if (newCursor < 0) return
+            val trailingText = expanded.text.substring(cursorOffset)
+            state = state.copy(
+                content = content.copy(
+                    surroundingText = content.surroundingText.copy(
+                        textBefore = content.surroundingText.textBefore
+                            .removeSuffix(trailingText),
+                        textAfter = trailingText + content.surroundingText.textAfter,
+                    ),
+                    selection = K3TextRange(newCursor, newCursor),
+                    composition = null,
+                ),
+            )
+            state.editor.setSelection(newCursor)
         }
 
         /**
@@ -646,8 +706,18 @@ class ImeController(
          * password, email, URL, person-name or filter fields, and never when
          * the editor asked for no suggestions or provides its own completions.
          */
+        /**
+         * Terminal-aware mode in a terminal/SSH/code editor: input is
+         * raw — no autocorrect, suggestions or learning (see
+         * [TerminalEditor]). Glide typing checks the same rule.
+         */
+        private fun isTerminalEditor(): Boolean =
+            prefs.typing.terminalAware.get() &&
+                TerminalEditor.isTerminalEditor(state.editor.info)
+
         private fun isEligibleForSuggestions(): Boolean {
             val info = state.editor.info
+            if (isTerminalEditor()) return false
             if (info.isRawInputEditor) return false
             val attributes = info.inputAttributes
             if (attributes.type != InputAttributes.Type.TEXT) return false
@@ -893,6 +963,55 @@ class ImeController(
             reevaluateInputShiftState()
         }
 
+
+        /**
+         * Selection-delete (v1.3.0): anchor is the collapsed cursor when
+         * the slide starts; [updateSelectionDelete] highlights [steps]
+         * characters from it (negative = before), release deletes via
+         * [commitSelectionDelete]. Clamped to the known surrounding text.
+         */
+        fun selectionDeleteAnchor(): Int? =
+            state.content.selection.takeIf { it.isCollapsed() }?.min
+
+        fun updateSelectionDelete(anchor: Int, steps: Int) {
+            val surrounding = state.content.surroundingText
+            val knownStart = anchor - surrounding.textBefore.length
+            val knownEnd = anchor + surrounding.textAfter.length
+            val target = (anchor + steps).coerceIn(knownStart, knownEnd)
+            val start = minOf(anchor, target)
+            val end = maxOf(anchor, target)
+            val known = surrounding.textBefore + surrounding.textSelected + surrounding.textAfter
+            val anchorOffset = surrounding.textBefore.length
+            val targetOffset = (anchorOffset + (target - anchor)).coerceIn(0, known.length)
+            val selStart = minOf(anchorOffset, targetOffset)
+            val selEnd = maxOf(anchorOffset, targetOffset)
+            state = state.copy(
+                content = state.content.copy(
+                    surroundingText = surrounding.copy(
+                        textBefore = known.substring(0, selStart),
+                        textSelected = known.substring(selStart, selEnd),
+                        textAfter = known.substring(selEnd),
+                    ),
+                    selection = K3TextRange(start, end),
+                    composition = null,
+                ),
+            )
+            state.editor.setSelectionRange(start, end)
+        }
+
+        fun commitSelectionDelete() {
+            if (state.content.selection.isCollapsed()) return
+            lastAutocorrect = null
+            state.editor.replaceSelection("", null)
+            val cursor = state.content.selection.min
+            resetContent(
+                K3TextRange(cursor, cursor),
+                state.editor.getSurroundingText(50, 10),
+            )
+            expectedContentQueue.push(state.content)
+            requestSuggestions()
+        }
+
         override fun emitBackspace() {
             val info = state.editor.info
             if (info.isRawInputEditor) {
@@ -1118,7 +1237,8 @@ class ImeController(
             // our try-out field, do not). When the setting is on, also
             // capitalize at sentence starts we detect ourselves, except
             // in password/email/URL/no-suggestions fields.
-            val sentenceStart = inputAttributes.type == InputAttributes.Type.TEXT &&
+            val sentenceStart = !isTerminalEditor() &&
+                inputAttributes.type == InputAttributes.Type.TEXT &&
                 inputAttributes.variation !in setOf(
                     InputAttributes.Variation.PASSWORD,
                     InputAttributes.Variation.VISIBLE_PASSWORD,
