@@ -130,12 +130,14 @@ jobs:
 
           ${signing_note}
 
-          ### New in 1.4.0: Offline voice
-          - Settings > Voice input: System voice (default) or Offline voice
-          - Download a voice language you choose: Bangla 29 MB, English 46 MB; progress, checksum verification, installed state, delete, storage used, Wi-Fi-only option
-          - Dictate on-device even in airplane mode, no Google app needed; live text in the suggestion strip, Test voice in settings
-          - Bangla is best for short messages in clear, standard Bangla
-          - Devtools removed from user settings; raw internal keys are never shown
+          ### New in 1.4.1: 30 offline voice languages
+          - Settings > Voice input: search, Installed group first, then Available; Bangla and English first, then A-Z
+          - Streaming (words live): Bangla, English, Hindi, Urdu, Tamil, Telugu (experimental), Turkish (beta), Russian, Mandarin Chinese, Indonesian, French
+          - Phrase (text after you pause): Spanish, German, Portuguese, Vietnamese, Korean, Thai, Japanese, Marathi, Punjabi, Gujarati, Malayalam, Nepali, Assamese, Odia
+          - One shared 104 MB download with automatic language: Arabic, Persian, Sinhala, Malay, Filipino. Hindi/Urdu/Tamil/Telugu also share one download
+          - Download only what you choose (23.5-197.7 MB per language); progress, checksum verification, installed state, delete with shared-pack warning, storage used, Wi-Fi-only option
+          - Dictate on-device even in airplane mode, no Google app needed; Test voice in settings. Bangla/English models from 1.4.0 stay installed
+          - Honest limits: phrase languages show text after a pause, not live; large Indic models are 197.7 MB; quality varies by language and is labelled in the list
 
           ### Also included
           - Learn from typing switch and Forget learned words; terminal-aware mode for Termux/SSH/code
@@ -154,7 +156,7 @@ jobs:
           1. Download the APK below.
           2. Open it and allow install from your browser/files app if Android asks.
           3. Open Function Keyboard, enable it, then switch to it as your keyboard.
-          4. For offline voice: Settings > Voice input > Offline voice > Download Bangla or English > Test voice.
+          4. For offline voice: Settings > Voice input > Offline voice > Download a language > Test voice.
           Requires Android 8.0 or newer, 64-bit (arm64/x86_64). Installing over an older Function Keyboard keeps your settings.
 
           Based on FlorisBoard (Apache-2.0); offline voice uses sherpa-onnx (Apache-2.0). See README attribution.

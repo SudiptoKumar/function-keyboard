@@ -11,7 +11,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
 [![Typing never sent](https://img.shields.io/badge/typing-never%20sent%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.0)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.1)
 
 Free and open source · No ads · No account · Typing never sent
 
@@ -114,10 +114,30 @@ Suggestions, autocorrection and word learning all happen on your device.
   clear-system-clipboard action
 - ✔ Emoji panel with search
 - ✔ Voice typing your way: **System voice** (default, your phone's voice
-  service) or **Offline voice** — download Bangla (29 MB) or English
-  (46 MB) in **Settings → Voice input** and dictate on-device, even in
-  airplane mode, no Google app needed. Bangla is best for short messages
-  in clear, standard Bangla
+  service) or **Offline voice** — download a voice language in
+  **Settings → Voice input** and dictate on-device, even in airplane
+  mode, no Google app needed. 30 offline voice languages (below);
+  Bangla is best for short messages in clear, standard Bangla
+
+#### Offline voice languages
+
+Download only the languages you choose. **Streaming** languages show
+words live while you speak; **Phrase** languages show the text after
+you pause. Sizes are the one-time download; shared packs are one
+download covering several languages.
+
+- Streaming: Bangla (28.4 MB), English (45.2 MB), Hindi (28.5 MB),
+  Urdu (28.5 MB), Tamil (28.5 MB), Telugu (28.5 MB, experimental) —
+  Hindi/Urdu/Tamil/Telugu share one download
+- Streaming: Turkish (23.5 MB, beta), Russian (28.6 MB),
+  Mandarin Chinese (31.0 MB), Indonesian (72.5 MB), French (129.8 MB)
+- Phrase: Spanish (131.7 MB), German (136.5 MB), Portuguese
+  (160.6 MB, shared pack), Vietnamese (77.1 MB), Korean (84.7 MB),
+  Thai (160.9 MB), Japanese (177.2 MB)
+- Phrase: Marathi, Punjabi, Gujarati, Malayalam, Nepali, Assamese and
+  Odia (197.7 MB each, large downloads)
+- Phrase, one shared 104.2 MB download with automatic language:
+  Arabic, Persian, Sinhala, Malay and Filipino
 - ✔ Quick-action bar: clipboard, emoji, select all, copy, paste, cut,
   settings, switch language, one-handed, floating, undo, redo, incognito
   and more, in your own order
@@ -183,7 +203,7 @@ portfolio, Buy Me a Coffee) only open when you tap them, in your browser.
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.0).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.1).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then
@@ -253,8 +273,9 @@ or endorsed by the FlorisBoard project; please report Function Keyboard
 issues in this repository, not upstream.
 
 Offline voice uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-(Apache-2.0) with ONNX Runtime (MIT); Bangla and English voice models are
-Apache-2.0 and download from Hugging Face only when you tap Download.
+(Apache-2.0) with ONNX Runtime (MIT). Voice models are Apache-2.0, MIT
+or CC-BY-4.0 (the license is shown in the app catalog) and download
+from Hugging Face only when you tap Download.
 
 Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
 
