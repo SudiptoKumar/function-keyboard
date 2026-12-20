@@ -1,10 +1,10 @@
 Function Keyboard is a free, open-source keyboard for Android by Sudipto Kumar (Karn).
 
-No INTERNET permission: the app cannot send your typing anywhere. No ads, no analytics, no tracking, no account.
+Your typing never leaves your phone. No ads, no analytics, no tracking, no account. Internet is used only to download a voice language you choose; after download, voice works fully offline, even in airplane mode.
 
 Features: many languages and layouts (including Bengali/Unijoy), themes with a built-in editor, Smartbar quick actions, clipboard history, emoji panel, glide typing, one-handed and floating modes.
 
-Includes a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12), custom macros, autocorrection, long-press numbers and Gboard-style symbols pages.
+Includes a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12), custom macros, autocorrection, long-press numbers, Gboard-style symbols pages and optional offline voice (Bangla/English language downloads).
 
 Based on FlorisBoard (Apache-2.0), with full credit to The FlorisBoard Contributors.
 

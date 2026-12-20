@@ -424,6 +424,8 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        // Never keep the microphone open after leaving a field.
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "finishing=$finishingInput" }
         super.onFinishInputView(finishingInput)
         currentInputConnection?.requestCursorUpdates(0)
@@ -448,6 +450,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onWindowHidden() {
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         super.onWindowHidden()
         if (windowController.onWindowHidden()) {
             flogInfo(LogTopic.IMS_EVENTS)

@@ -585,6 +585,30 @@
     <string name="settings__udm__dialog__locale_label" comment="Label for the language code in the user dictionary add/edit dialog">Language code (optional)</string>
     <string name="settings__udm__dialog__locale_error_invalid" comment="Error label for the language code in the user dictionary add/edit dialog">This language code does not conform to the expected syntax. The code must either be a language only (like en), a language and country (like en_US) or a language, country, and script (like en_US-script).</string>
 
+    <string name="settings__voice__title">Voice input</string>
+    <string name="pref__voice__mode_system__label">System voice</string>
+    <string name="pref__voice__mode_system__summary">Use your phone’s voice typing service (default)</string>
+    <string name="pref__voice__mode_offline__label">Offline voice</string>
+    <string name="pref__voice__mode_offline__summary">Dictate on this phone, even in airplane mode. Download a language below</string>
+    <string name="pref__voice__explain__title">Offline voice privacy</string>
+    <string name="pref__voice__explain__body">Microphone is used only while you dictate. Audio is processed on your phone, never stored, never sent. Internet is used only to download a voice language you choose.</string>
+    <string name="pref__voice__allow_mic">Allow microphone</string>
+    <string name="pref__voice__not_now">Not now</string>
+    <string name="pref__voice__mic_off">Microphone permission is off</string>
+    <string name="pref__voice__open_settings">Open settings</string>
+    <string name="pref__voice__languages__title">Voice languages</string>
+    <string name="pref__voice__download">Download</string>
+    <string name="pref__voice__installed">Installed</string>
+    <string name="pref__voice__delete">Delete</string>
+    <string name="pref__voice__verifying">Verifying…</string>
+    <string name="pref__voice__wifi_only__label">Wi-Fi only downloads</string>
+    <string name="pref__voice__wifi_only__summary">Large language models download only on Wi-Fi</string>
+    <string name="pref__voice__storage">Storage used by voice: {size} MB</string>
+    <string name="pref__voice__test__label">Test voice</string>
+    <string name="pref__voice__test__summary">Speak and see the text here, no text field needed</string>
+    <string name="pref__voice__test_listening">Listening… speak now</string>
+    <string name="pref__voice__test_stop">Stop</string>
+
     <string name="settings__gestures__title" comment="Title of Gestures screen">Gestures and glide typing</string>
     <string name="pref__glide__title" comment="Preference group title">Glide typing</string>
     <string name="pref__glide__enabled__label" comment="Preference title">Enable glide typing (beta)</string>

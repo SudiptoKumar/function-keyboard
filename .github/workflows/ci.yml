@@ -44,6 +44,9 @@ jobs:
       - name: Check Rust toolchain (native lib build needs cargo/rustup)
         run: rustup --version && cargo --version
 
+      - name: Fetch sherpa-onnx AAR (offline voice)
+        run: bash .github/scripts/fetch-sherpa.sh
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest :lib:kotlin:test
 

@@ -33,6 +33,9 @@ jobs:
           # does not list platforms;android-37, so do not install explicitly.
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
 
+      - name: Fetch sherpa-onnx AAR (offline voice)
+        run: bash .github/scripts/fetch-sherpa.sh
+
       - name: Build debug APK
         run: ./gradlew assembleDebug
 

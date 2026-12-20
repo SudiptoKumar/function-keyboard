@@ -56,6 +56,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickAct
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.quickaction.QuickActionJsonConfig
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.SwipeAction
 import io.github.sudiptokumar.functionkeyboard.ime.theme.PreferredThemeMode
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowConfig
 import dev.patrickgold.jetpref.datastore.annotations.Preferences
 import dev.patrickgold.jetpref.datastore.jetprefDataStoreOf
@@ -790,6 +791,24 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         // and glide typing stay off so input reaches the app raw.
         val terminalAware = boolean(
             key = "typing__terminal_aware",
+            default = true,
+        )
+    }
+
+    val voice = Voice()
+    inner class Voice {
+        // System voice is the default; offline voice is opt-in only.
+        val mode = enum(
+            key = "voice__mode",
+            default = VoiceMode.SYSTEM,
+        )
+        // Selected offline voice language catalog id (e.g. "bn", "en").
+        val language = string(
+            key = "voice__language",
+            default = "bn",
+        )
+        val downloadWifiOnly = boolean(
+            key = "voice__download_wifi_only",
             default = true,
         )
     }

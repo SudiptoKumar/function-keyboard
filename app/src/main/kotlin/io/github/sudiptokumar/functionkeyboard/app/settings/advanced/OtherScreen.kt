@@ -17,7 +17,6 @@
 package io.github.sudiptokumar.functionkeyboard.app.settings.advanced
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Adb
 import androidx.compose.material.icons.filled.Archive
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.Language
@@ -65,17 +64,22 @@ fun OtherScreen() {
     ) { contentPadding ->
         ScrollableScreenColumn(contentPadding) {
             SegmentedListColumn {
-                val count = 6
+                // No Devtools row in user settings (debug routes only). The show-app-icon
+                // row only where it can still work (API 28 and below). Users
+                // never see raw internal or permanently disabled rows.
+                val showAppIconRow = AndroidVersion.ATMOST_API28_P
+                val count = 4 + (if (showAppIconRow) 1 else 0)
+                var rowIndex = 0
                 ListPreference(
                     prefs.other.settingsTheme,
-                    shapes = ListItemDefaults.segmentedShapes(0, count),
+                    shapes = ListItemDefaults.segmentedShapes(rowIndex++, count),
                     icon = Icons.Default.Palette,
                     title = stringRes(R.string.pref__other__settings_theme__label),
                     entries = enumDisplayEntriesOf(AppTheme::class),
                 )
                 ColorPickerPreference(
                     pref = prefs.other.accentColor,
-                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    shapes = ListItemDefaults.segmentedShapes(rowIndex++, count),
                     title = stringRes(R.string.pref__other__settings_accent_color__label),
                     defaultValueLabel = stringRes(R.string.action__default),
                     icon = Icons.Default.FormatColorFill,
@@ -92,7 +96,7 @@ fun OtherScreen() {
                 )
                 ListPreference(
                     prefs.other.settingsLanguage,
-                    shapes = ListItemDefaults.segmentedShapes(2, count),
+                    shapes = ListItemDefaults.segmentedShapes(rowIndex++, count),
                     icon = Icons.Default.Language,
                     title = stringRes(R.string.pref__other__settings_language__label),
                     entries = listPrefEntries {
@@ -157,9 +161,9 @@ fun OtherScreen() {
                         }
                     },
                 )
-                SwitchPreference(
+                if (showAppIconRow) SwitchPreference(
                     prefs.other.showAppIcon,
-                    shapes = ListItemDefaults.segmentedShapes(3, count),
+                    shapes = ListItemDefaults.segmentedShapes(rowIndex++, count),
                     icon = Icons.Default.Preview,
                     title = stringRes(R.string.pref__other__show_app_icon__label),
                     summary = when {
@@ -169,16 +173,10 @@ fun OtherScreen() {
                     enabledIf = { AndroidVersion.ATMOST_API28_P },
                 )
                 Preference(
-                    shapes = ListItemDefaults.segmentedShapes(4, count),
+                    shapes = ListItemDefaults.segmentedShapes(rowIndex++, count),
                     icon = ImageVector.vectorResource(R.drawable.ic_keyboard_keys),
                     title = stringRes(R.string.physical_keyboard__title),
                     onClick = { navController.navigate(Routes.Settings.PhysicalKeyboard) },
-                )
-                Preference(
-                    shapes = ListItemDefaults.segmentedShapes(5, count),
-                    icon = Icons.Default.Adb,
-                    title = stringRes(R.string.devtools__title),
-                    onClick = { navController.navigate(Routes.Devtools.Home) },
                 )
             }
 
