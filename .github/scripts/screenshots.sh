@@ -444,5 +444,73 @@ adb shell input tap 80 2225; sleep 2
 adb shell cmd uimode night no || true
 sleep 2
 
+echo "== 23 v1.3: learning gate + terminal-aware + dictionary forget =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Typing" || { swipe_up; tap_text "Typing" || true; }
+sleep 3
+shot 23-typing-learning-gate
+swipe_up; sleep 2
+shot 23b-typing-terminal-aware
+tap_text "Dictionary" || { swipe_up; tap_text "Dictionary" || true; }
+sleep 3
+shot 23c-dictionary
+tap_text "Personal dictionary" || tap_text "Internal" || true
+sleep 3
+shot 23d-learned-words
+adb shell input tap 1000 150; sleep 2
+shot 23e-forget-menu
+tap_text "Forget learned words" || true
+sleep 2
+shot 23f-forget-confirm
+tap_text "Cancel" || adb shell input keyevent BACK
+sleep 2
+
+echo "== 24 v1.3: clipboard privacy settings =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Clipboard" || { swipe_up; tap_text "Clipboard" || true; }
+sleep 3
+swipe_up; sleep 1; swipe_up; sleep 2
+shot 24-clipboard-privacy
+adb shell input keyevent BACK; sleep 2
+
+echo "== 25 v1.3: macro template editor hint =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+wait_text "Try out your setup" 10 || true
+tap_text "Function row" || { swipe_up; tap_text "Function row" || true; }
+sleep 3
+swipe_up; sleep 1; swipe_up; sleep 2
+tap_text "Custom macros" || { swipe_up; tap_text "Custom macros" || true; }
+sleep 3
+tap_text "Add" || adb shell input tap 950 2200
+sleep 3
+shot 25-macro-template-editor
+adb shell input keyevent BACK; sleep 2
+adb shell input keyevent BACK; sleep 2
+
+echo "== 26 v1.3: selection-delete + clipboard panel =="
+adb shell am start -n "$ACTIVITY" || true
+sleep 3
+tap_text "Try out your setup" || tap_class "EditText" || true
+sleep 4
+adb shell input text "selectiondeleteproof"; sleep 2
+shot 26a-before-selection-delete
+# hold backspace (bottom-right area) and slide left slowly
+adb shell input swipe 972 1995 650 1995 1200; sleep 1
+shot 26b-after-selection-delete
+adb shell input tap 645 1665; sleep 3
+shot 26c-clipboard-panel-v13
+adb shell input swipe 300 1900 300 1900 900; sleep 2
+shot 26d-clipboard-item-menu
+tap_text "Tags" || true
+sleep 2
+shot 26e-clipboard-tags-editor
+adb shell input keyevent BACK; sleep 2
+
+
 ls -lh "$OUT"
 echo "journey done"

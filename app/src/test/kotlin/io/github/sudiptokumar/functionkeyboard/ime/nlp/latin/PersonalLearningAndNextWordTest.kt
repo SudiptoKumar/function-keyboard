@@ -141,6 +141,64 @@ class PersonalLearningAndNextWordTest : FunSpec({
         }
     }
 
+    context("learning gate and forget") {
+        test("forget removes one word and its count, forgetAll clears everything") {
+            val tracker = LearnedWordTracker()
+            tracker.recordUndo("karn")
+            tracker.recordKept("dhaka")
+            tracker.recordKept("dhaka")
+            tracker.keptCounts() shouldBe mapOf("dhaka" to 2)
+
+            tracker.forget("Karn") shouldBe true
+            tracker.isLearned("karn") shouldBe false
+            tracker.forget("karn") shouldBe false
+            // The other word's count survives a single forget.
+            tracker.recordKept("dhaka") shouldBe true
+
+            tracker.recordKept("sylhet")
+            tracker.forgetAll()
+            tracker.isLearned("dhaka") shouldBe false
+            tracker.keptCounts() shouldBe emptyMap()
+            tracker.serializeCounts() shouldBe ""
+        }
+
+        test("learned words are ignored while use is off, restored when back on") {
+            val dictionary = EnglishDictionary(
+                mapOf("the" to 255, "teh" to 155, "karen" to 206),
+            )
+            dictionary.learnWord("teh")
+            dictionary.learnWord("Karn")
+            dictionary.isLearned("teh") shouldBe true
+
+            // "Learn from typing" off: stored but not used anywhere.
+            dictionary.useLearnedWords = false
+            dictionary.isLearned("teh") shouldBe false
+            dictionary.learnedForm("karn") shouldBe null
+            dictionary.autocorrectWord("teh") shouldBe "the"
+            dictionary.prefixCompletions("kar", 5).contains("karn") shouldBe false
+            AutocorrectRules.correctionFor("karn", dictionary) shouldBe null
+
+            // Back on: the same stored words apply again, no relearning.
+            dictionary.useLearnedWords = true
+            dictionary.isLearned("teh") shouldBe true
+            dictionary.autocorrectWord("teh") shouldBe null
+            dictionary.prefixCompletions("kar", 5) shouldContain "karn"
+        }
+
+        test("forgetWord and clearLearnedWords drop learned words for good") {
+            val dictionary = EnglishDictionary(mapOf("the" to 255, "teh" to 155))
+            dictionary.learnWord("teh")
+            dictionary.learnWord("karn")
+            dictionary.forgetWord("teh")
+            dictionary.isLearned("teh") shouldBe false
+            dictionary.autocorrectWord("teh") shouldBe "the"
+            dictionary.isLearned("karn") shouldBe true
+
+            dictionary.clearLearnedWords()
+            dictionary.learnedWords() shouldBe emptySet()
+        }
+    }
+
     context("next-word suggestions") {
         test("common collocations") {
             NextWordSuggestions.suggest("thank", false, 3).first() shouldBe "you"

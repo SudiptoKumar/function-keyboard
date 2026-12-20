@@ -16,19 +16,26 @@
 
 package io.github.sudiptokumar.functionkeyboard.app.settings.clipboard
 
+import android.widget.Toast
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.Composable
 import io.github.sudiptokumar.functionkeyboard.R
+import io.github.sudiptokumar.functionkeyboard.clipboardManager
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
 import io.github.sudiptokumar.functionkeyboard.app.enumDisplayEntriesOf
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.CLIPBOARD_HISTORY_NUM_GRID_COLUMNS_AUTO
+import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardAutoExpire
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardSyncBehavior
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
 import dev.patrickgold.jetpref.datastore.ui.DialogSliderPreference
 import dev.patrickgold.jetpref.datastore.ui.ExperimentalJetPrefDatastoreUi
 import dev.patrickgold.jetpref.datastore.ui.ListPreference
+import dev.patrickgold.jetpref.datastore.ui.Preference
 import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.compose.pluralsRes
@@ -38,6 +45,8 @@ import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 @Composable
 fun ClipboardScreen() {
     val prefs by FlorisPreferenceStore
+    val context = LocalContext.current
+    val clipboardManager by context.clipboardManager()
 
     FlorisScreenNg(
         title = stringRes(R.string.settings__clipboard__title),
@@ -193,6 +202,46 @@ fun ClipboardScreen() {
                     title = stringRes(R.string.pref__clipboard__clear_primary_clip_affects_history_if_unpinned__label),
                     summary = stringRes(R.string.pref__clipboard__clear_primary_clip_affects_history_if_unpinned__summary),
                     enabledIf = { prefs.clipboard.historyEnabled isEqualTo true },
+                )
+            }
+
+            SegmentedListColumn(title = stringRes(R.string.pref__clipboard__group_privacy__label)) {
+                val count = 4
+                SwitchPreference(
+                    prefs.clipboard.excludeSensitiveFromHistory,
+                    shapes = ListItemDefaults.segmentedShapes(0, count),
+                    title = stringRes(R.string.pref__clipboard__exclude_sensitive__label),
+                    summary = stringRes(R.string.pref__clipboard__exclude_sensitive__summary),
+                    enabledIf = { prefs.clipboard.historyEnabled isEqualTo true },
+                )
+                SwitchPreference(
+                    prefs.clipboard.excludePasswordManagerFromHistory,
+                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    title = stringRes(R.string.pref__clipboard__exclude_password_manager__label),
+                    summary = stringRes(R.string.pref__clipboard__exclude_password_manager__summary),
+                    enabledIf = { prefs.clipboard.historyEnabled isEqualTo true },
+                )
+                ListPreference(
+                    prefs.clipboard.historyAutoExpireUnpinned,
+                    shapes = ListItemDefaults.segmentedShapes(2, count),
+                    title = stringRes(R.string.pref__clipboard__auto_expire_unpinned__label),
+                    summary = stringRes(R.string.pref__clipboard__auto_expire_unpinned__summary),
+                    entries = enumDisplayEntriesOf(ClipboardAutoExpire::class),
+                    enabledIf = { prefs.clipboard.historyEnabled isEqualTo true },
+                )
+                Preference(
+                    shapes = ListItemDefaults.segmentedShapes(3, count),
+                    icon = Icons.Default.DeleteSweep,
+                    title = stringRes(R.string.clipboard__clear_system_clipboard),
+                    summary = stringRes(R.string.pref__clipboard__clear_system_clipboard__summary),
+                    onClick = {
+                        clipboardManager.clearSystemClipboard()
+                        Toast.makeText(
+                            context,
+                            R.string.clipboard__cleared_system_clipboard,
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                 )
             }
         }

@@ -485,7 +485,7 @@
     <string name="custom_macros__label__label" comment="Text field label">Label</string>
     <string name="custom_macros__label__hint" comment="Text field hint">Shown on the key, up to 24 characters</string>
     <string name="custom_macros__insert_text__label" comment="Text field label">Text to insert</string>
-    <string name="custom_macros__insert_text__hint" comment="Text field hint">Inserted exactly as written. Leave empty to use key steps instead.</string>
+    <string name="custom_macros__insert_text__hint" comment="Text field hint">Inserted as written. Placeholders: {clipboard} {selection} {date} {time} {uuid}, and {|} for the cursor position. Leave empty to use key steps instead.</string>
     <string name="custom_macros__steps__label" comment="Section label">Key steps</string>
     <string name="custom_macros__steps__hint" comment="Section hint">Pick modifiers and a key, then add the step. Steps run in order.</string>
     <string name="custom_macros__key__label" comment="Dropdown label">Key</string>
@@ -527,6 +527,10 @@
     <string name="pref__suggestion__api30_inline_suggestions_enabled__label" comment="Preference title">System autofill suggestions</string>
     <string name="pref__suggestion__api30_inline_suggestions_enabled__summary" comment="Preference summary">Show inline suggestions provided by autofill services</string>
     <string name="pref__suggestion__incognito_mode__label" comment="Label of Incognito mode preference in Typing">Incognito mode</string>
+    <string name="pref__typing__learn_from_typing__label" comment="Preference title">Learn from typing</string>
+    <string name="pref__typing__learn_from_typing__summary" comment="Preference summary">Remember words you type for suggestions and autocorrect. When off, nothing is recorded and your personal dictionary is not used</string>
+    <string name="pref__typing__terminal_aware__label" comment="Preference title">Terminal-aware</string>
+    <string name="pref__typing__terminal_aware__summary" comment="Preference summary">In terminal, SSH and code editors, turn off autocorrect, suggestions, learning and glide typing so input stays exactly as typed</string>
     <string name="pref__correction__title" comment="Preference group title">Corrections</string>
     <string name="pref__correction__auto_correction__label" comment="Preference title">Auto-correction</string>
     <string name="pref__correction__auto_correction__summary" comment="Preference summary">Fix misspelled words when you press space or punctuation. Press backspace right after a correction to undo it</string>
@@ -561,6 +565,11 @@
     <string name="settings__udm__word_summary_freq_shortcut" comment="Summary label for a word entry. The first placeholder inserts the frequency for the word it summarizes, the second placeholder the shortcut defined.">Frequency: {freq} | Shortcut: {shortcut}</string>
     <string name="settings__udm__all_languages" comment="Label of the For all languages entry in the language list">For all languages</string>
     <string name="settings__udm__open_system_manager_ui" comment="Label of the Open system manager UI menu option">Open system manager UI</string>
+    <string name="settings__udm__forget_learned__label" comment="Menu option to forget all learned words">Forget learned words</string>
+    <string name="settings__udm__forget_learned__title" comment="Title of the forget learned words confirmation dialog">Forget learned words?</string>
+    <string name="settings__udm__forget_learned__body" comment="Body of the forget learned words confirmation dialog">This deletes every word in this personal dictionary and all learned word frequencies. This cannot be undone.</string>
+    <string name="settings__udm__forget_learned__confirm" comment="Confirm button of the forget learned words dialog">Forget</string>
+    <string name="settings__udm__delete_word" comment="Content description for deleting one learned word">Delete word</string>
     <string name="settings__udm__dictionary_import_success" comment="Message for dictionary import success">User dictionary imported successfully!</string>
     <string name="settings__udm__dictionary_export_success" comment="Message for dictionary export success">User dictionary exported successfully!</string>
     <string name="settings__udm__dialog__title_add" comment="Label for the title (when in adding mode) in the user dictionary add/edit dialog">Add word</string>
@@ -1192,4 +1201,24 @@
         <item quantity="other">{v} candidates</item>
     </plurals>
 
+    <string name="pref__clipboard__group_privacy__label">Privacy</string>
+    <string name="pref__clipboard__exclude_sensitive__label">Keep sensitive clips out of history</string>
+    <string name="pref__clipboard__exclude_sensitive__summary">Clips Android marks sensitive (Android 13+) can still be pasted, but are never saved to history. Default: on</string>
+    <string name="pref__clipboard__exclude_password_manager__label">Keep password-manager clips out of history</string>
+    <string name="pref__clipboard__exclude_password_manager__summary">Best effort: clips labelled by a known password manager are never saved to history. Default: on</string>
+    <string name="pref__clipboard__auto_expire_unpinned__label">Auto-expire unpinned items</string>
+    <string name="pref__clipboard__auto_expire_unpinned__summary">Unpinned items are deleted after the chosen time. Pinned items never expire. Default: off</string>
+    <string name="pref__clipboard__clear_system_clipboard__summary">Clears the current system clipboard right now</string>
+    <string name="clipboard__clear_system_clipboard">Clear system clipboard</string>
+    <string name="clipboard__cleared_system_clipboard">Cleared system clipboard</string>
+    <string name="clip__edit_item">Edit</string>
+    <string name="clip__edit_tags">Tags</string>
+    <string name="clipboard__edit_item_title">Edit clip</string>
+    <string name="clipboard__edit_item_hint">Clip text</string>
+    <string name="clipboard__edit_tags_title">Edit tags</string>
+    <string name="clipboard__edit_tags_hint">Tags, separated by commas</string>
+    <string name="enum__clipboard_auto_expire__off" comment="Enum value label">Off (default)</string>
+    <string name="enum__clipboard_auto_expire__after_1_hour" comment="Enum value label">After 1 hour</string>
+    <string name="enum__clipboard_auto_expire__after_24_hours" comment="Enum value label">After 24 hours</string>
+    <string name="enum__clipboard_auto_expire__after_7_days" comment="Enum value label">After 7 days</string>
 </resources>

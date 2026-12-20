@@ -105,6 +105,31 @@ class LearnedWordTracker {
         return learned.add(normalized)
     }
 
+    /**
+     * Forgets one word completely: learned state, taught form and any
+     * in-progress count. Returns true when anything was forgotten.
+     */
+    @Synchronized
+    fun forget(word: String): Boolean {
+        val normalized = normalize(word) ?: return false
+        val wasLearned = learned.remove(normalized)
+        learnedForms.remove(normalized)
+        val hadCount = keptCounts.remove(normalized) != null
+        return wasLearned || hadCount
+    }
+
+    /** Forgets every learned word and every in-progress count. */
+    @Synchronized
+    fun forgetAll() {
+        learned.clear()
+        learnedForms.clear()
+        keptCounts.clear()
+    }
+
+    /** In-progress kept-word counts (the learned frequencies). */
+    @Synchronized
+    fun keptCounts(): Map<String, Int> = keptCounts.toMap()
+
     /** Counts file format: one `word=count` per line. */
     @Synchronized
     fun serializeCounts(): String =

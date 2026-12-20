@@ -23,6 +23,7 @@ import io.github.sudiptokumar.functionkeyboard.app.settings.theme.ColorPreferenc
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.DisplayKbdAfterDialogs
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.SnyggLevel
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.CLIPBOARD_HISTORY_NUM_GRID_COLUMNS_AUTO
+import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardAutoExpire
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardSyncBehavior
 import io.github.sudiptokumar.functionkeyboard.ime.core.DisplayLanguageNamesIn
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
@@ -157,6 +158,22 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val clearPrimaryClipAffectsHistoryIfUnpinned = boolean(
             key = "clipboard__clear_primary_clip_affects_history_if_unpinned",
             default = true,
+        )
+        // Privacy guards (v1.3.0). Safe defaults: sensitive and
+        // password-manager clips are kept out of history unless the
+        // user turns the guard off; auto-expire defaults to OFF so
+        // nothing is deleted until the user picks a window.
+        val excludeSensitiveFromHistory = boolean(
+            key = "clipboard__exclude_sensitive_from_history",
+            default = true,
+        )
+        val excludePasswordManagerFromHistory = boolean(
+            key = "clipboard__exclude_password_manager_from_history",
+            default = true,
+        )
+        val historyAutoExpireUnpinned = enum(
+            key = "clipboard__history_auto_expire_unpinned",
+            default = ClipboardAutoExpire.OFF,
         )
     }
 
@@ -760,6 +777,20 @@ abstract class FlorisPreferenceModel : PreferenceModel() {
         val shiftKeyBehavior = enum(
             key = "typing__shift_key_behavior",
             default = ShiftKeyBehavior.CAPSLOCK_BY_DOUBLE_TAP,
+        )
+        // Learn from typing: when off, nothing is recorded and the
+        // personal dictionary / learned frequencies are not used either
+        // (they are kept, just ignored, until switched back on).
+        val learnFromTyping = boolean(
+            key = "typing__learn_from_typing",
+            default = true,
+        )
+        // Terminal-aware: in terminal/SSH/code editors (see
+        // TerminalEditor) autocorrect, suggestions, learning, composing
+        // and glide typing stay off so input reaches the app raw.
+        val terminalAware = boolean(
+            key = "typing__terminal_aware",
+            default = true,
         )
     }
 

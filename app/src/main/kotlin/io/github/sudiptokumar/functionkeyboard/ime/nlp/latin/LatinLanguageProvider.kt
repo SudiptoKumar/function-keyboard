@@ -17,6 +17,7 @@
 package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 
 import android.content.Context
+import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.appContext
 import io.github.sudiptokumar.functionkeyboard.ime.core.Subtype
 import io.github.sudiptokumar.functionkeyboard.ime.dictionary.DictionaryManager
@@ -58,6 +59,22 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
     }
 
     private val appContext by context.appContext()
+    private val prefs by FlorisPreferenceStore
+
+    /**
+     * The "Learn from typing" setting. Off means: record nothing (no
+     * kept-word counts, no undo learning, nothing persisted) and use
+     * nothing personal (learned words are ignored for autocorrect,
+     * suggestions and spell-check). Stored words are kept, so switching
+     * back on restores them without relearning. Read fresh on every
+     * entry point so toggling takes effect without a restart.
+     */
+    private fun learningEnabled(): Boolean = prefs.typing.learnFromTyping.get()
+
+    /** Applies the current learning gate to the loaded dictionary. */
+    private fun applyLearningGate(dict: EnglishDictionary) {
+        dict.useLearnedWords = learningEnabled()
+    }
 
     private val loadMutex = Mutex()
     @Volatile
@@ -110,6 +127,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
     ): SpellingResult {
         if (!isEnglish(subtype)) return SpellingResult.unspecified()
         val dict = ensureDictionaryLoaded() ?: return SpellingResult.unspecified()
+        applyLearningGate(dict)
         return when (val verdict = dict.spellCheck(word)) {
             is EnglishDictionary.SpellVerdict.Valid -> SpellingResult.validWord()
             is EnglishDictionary.SpellVerdict.Typo -> SpellingResult.typo(
@@ -138,6 +156,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         // numbers or emoji-shortcode queries, which other providers handle).
         if (typedWord.any { !it.isLetter() && it != '\'' }) return emptyList()
         val dict = ensureDictionaryLoaded() ?: return emptyList()
+        applyLearningGate(dict)
         return dict.suggestWords(typedWord.lowercase(), maxCandidateCount)
             .filter { suggestion ->
                 suggestion.word !in removedWords &&
@@ -197,8 +216,9 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
      */
     fun autocorrect(typedWord: String, isPrivateSession: Boolean = false): String? {
         val dict = dictionary ?: return null
+        applyLearningGate(dict)
         val correction = AutocorrectRules.correctionFor(typedWord, dict)
-        if (correction == null && !isPrivateSession) {
+        if (correction == null && !isPrivateSession && learningEnabled()) {
             val lower = typedWord.lowercase()
             // Only words the dictionary does not already know well need
             // learning; counting "hello" would just churn the counts file.
@@ -219,7 +239,7 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
      * Never learns in a private (incognito) session.
      */
     fun notifyAutocorrectUndone(typedWord: String, isPrivateSession: Boolean = false) {
-        if (isPrivateSession) return
+        if (isPrivateSession || !learningEnabled()) return
         val dict = dictionary ?: return
         if (learnedTracker.recordUndo(typedWord)) {
             onWordLearned(learnedTracker.learnedForm(typedWord) ?: typedWord.lowercase(), dict)
@@ -232,6 +252,30 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         ioScope.launch {
             persistLearnedWord(word)
             persistCountsNow()
+        }
+    }
+
+    /**
+     * Forgets one learned word in memory and in the counts file. The
+     * caller deletes the user-dictionary entry itself (Settings manager);
+     * this keeps the running keyboard from using the word until restart.
+     */
+    fun forgetLearnedWord(word: String) {
+        learnedTracker.forget(word)
+        dictionary?.forgetWord(word)
+        persistCounts()
+    }
+
+    /**
+     * Forgets everything learned: in-memory words, taught forms and the
+     * in-progress counts file. The caller clears the personal dictionary
+     * entries; together that is the Settings "Forget learned words".
+     */
+    fun forgetAllLearned() {
+        learnedTracker.forgetAll()
+        dictionary?.clearLearnedWords()
+        ioScope.launch {
+            runCatching { File(appContext.filesDir, LEARNED_COUNTS_FILE).delete() }
         }
     }
 

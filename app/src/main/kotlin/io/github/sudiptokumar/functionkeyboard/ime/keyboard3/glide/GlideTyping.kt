@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.IntSize
 import io.github.sudiptokumar.functionkeyboard.FlorisApplication
 import io.github.sudiptokumar.functionkeyboard.ime.editor.FlorisEditorInfo
 import io.github.sudiptokumar.functionkeyboard.ime.editor.InputAttributes
+import io.github.sudiptokumar.functionkeyboard.ime.editor.TerminalEditor
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchLayer
@@ -112,8 +113,12 @@ object GlideTyping {
      * suggestions or provides its own completions. Same field rules as
      * suggestions/autocorrect. In ineligible fields touch handling is
      * completely untouched, so tap typing behaves exactly as before.
+     * In a terminal/SSH/code editor (terminal-aware on) glide is off:
+     * a dictionary word plus trailing space must never reach a shell,
+     * so typing there stays raw.
      */
-    fun isEligibleEditor(info: FlorisEditorInfo): Boolean {
+    fun isEligibleEditor(info: FlorisEditorInfo, terminalAware: Boolean = true): Boolean {
+        if (terminalAware && TerminalEditor.isTerminalEditor(info)) return false
         if (info.isRawInputEditor || info.isPasswordEditor) return false
         val attributes = info.inputAttributes
         if (attributes.type != InputAttributes.Type.TEXT) return false

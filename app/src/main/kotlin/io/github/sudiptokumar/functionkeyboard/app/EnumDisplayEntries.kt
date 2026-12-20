@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.DisplayKbdAfterDialogs
 import io.github.sudiptokumar.functionkeyboard.app.settings.theme.SnyggLevel
+import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardAutoExpire
 import io.github.sudiptokumar.functionkeyboard.ime.clipboard.ClipboardSyncBehavior
 import io.github.sudiptokumar.functionkeyboard.ime.core.DisplayLanguageNamesIn
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.ShiftKeyBehavior
@@ -124,6 +125,26 @@ private val ENUM_DISPLAY_ENTRIES = mapOf<Pair<KClass<*>, String>, @Composable ()
                 key = ClipboardSyncBehavior.ALL_EVENTS,
                 label = stringRes(R.string.enum__clipboard_sync_behavior__all_events),
                 description = stringRes(R.string.enum__clipboard_sync_behavior__all_events__description),
+            )
+        }
+    },
+    ClipboardAutoExpire::class to DEFAULT to {
+        listPrefEntries {
+            entry(
+                key = ClipboardAutoExpire.OFF,
+                label = stringRes(R.string.enum__clipboard_auto_expire__off),
+            )
+            entry(
+                key = ClipboardAutoExpire.AFTER_1_HOUR,
+                label = stringRes(R.string.enum__clipboard_auto_expire__after_1_hour),
+            )
+            entry(
+                key = ClipboardAutoExpire.AFTER_24_HOURS,
+                label = stringRes(R.string.enum__clipboard_auto_expire__after_24_hours),
+            )
+            entry(
+                key = ClipboardAutoExpire.AFTER_7_DAYS,
+                label = stringRes(R.string.enum__clipboard_auto_expire__after_7_days),
             )
         }
     },

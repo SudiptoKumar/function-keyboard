@@ -46,6 +46,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideTyping
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideWordMatcher
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.InputShiftState
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.EnglishDictionary
+import io.github.sudiptokumar.functionkeyboard.ime.nlp.latin.NextWordSuggestions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKey
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.touch.TouchKeyboard
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.SwipeAction
@@ -175,6 +176,21 @@ class PointerTracker(
     private var spaceBarSlideActive = false
     private var spaceBarSlideAnchorY = 0f
 
+    // Selection-delete: hold backspace + slide selects, release deletes.
+    private var selectionDeletePointerId: PointerId? = null
+    private var selectionDeleteStart: Offset? = null
+    private var selectionDeleteAnchor: Int? = null
+    private var selectionDeleteSteps = 0
+    private var selectionDeleteActive = false
+
+    private fun clearSelectionDelete() {
+        selectionDeletePointerId = null
+        selectionDeleteStart = null
+        selectionDeleteAnchor = null
+        selectionDeleteSteps = 0
+        selectionDeleteActive = false
+    }
+
     private fun clearSpaceBarSlide() {
         spaceBarSlidePointerId = null
         spaceBarSlideStart = null
@@ -249,7 +265,10 @@ class PointerTracker(
             if (prefs.glide.enabled.get() &&
                 downKey.multiTapKeys.isEmpty() &&
                 GlideTyping.letterOf(downKey.attrs.output) != null &&
-                GlideTyping.isEligibleEditor(imeController.snapshotState().editor.info)
+                GlideTyping.isEligibleEditor(
+                    imeController.snapshotState().editor.info,
+                    terminalAware = prefs.typing.terminalAware.get(),
+                )
             ) {
                 glidePointerId = down.id
                 glidePath = mutableListOf(down.position)
@@ -275,6 +294,15 @@ class PointerTracker(
                 spaceBarSlideAnchorY = down.position.y
             } else {
                 clearSpaceBarSlide()
+            }
+            if (downKey.attrs.output == ImeActions.Backspace) {
+                selectionDeletePointerId = down.id
+                selectionDeleteStart = down.position
+                selectionDeleteAnchor = null
+                selectionDeleteSteps = 0
+                selectionDeleteActive = false
+            } else {
+                clearSelectionDelete()
             }
             val longPressGesture = resolveLongPressGesture(
                 output = downKey.attrs.output,
@@ -457,6 +485,44 @@ class PointerTracker(
                     }
                 }
             }
+            if (selectionDeletePointerId == move.id) {
+                val start = selectionDeleteStart
+                if (start != null) {
+                    val dx = move.position.x - start.x
+                    val heldMs = move.uptimeMillis - trackedPointer.down.uptimeMillis
+                    if (!selectionDeleteActive &&
+                        SelectionDelete.isActive(dx, heldMs, spaceBarActivationPx)
+                    ) {
+                        var anchor: Int? = null
+                        imeController.updateState { anchor = selectionDeleteAnchor() }
+                        if (anchor != null) {
+                            selectionDeleteActive = true
+                            selectionDeleteAnchor = anchor
+                            trackedPointer.repeatJob?.cancel()
+                            trackedPointer.longPress.extendedJob?.cancel()
+                            trackedOutputPointer.value = trackedPointer.copy(
+                                longPress = LongPress.None,
+                                longPressGestureFired = true,
+                            )
+                        }
+                    }
+                    if (selectionDeleteActive) {
+                        val steps = SelectionDelete.steps(dx, spaceBarActivationPx, spaceBarStepPx)
+                        if (steps != selectionDeleteSteps) {
+                            selectionDeleteSteps = steps
+                            val anchor = selectionDeleteAnchor
+                            if (anchor != null) {
+                                imeController.updateState {
+                                    updateSelectionDelete(anchor, steps)
+                                }
+                                interactionController.performFeedback(
+                                    InteractionKind.TextHandleMove,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (glidePointerId == move.id) {
                 if (glidePath.isEmpty() ||
                     (move.position - glidePath.last()).getDistance() >= GLIDE_MIN_POINT_DISTANCE_PX
@@ -542,6 +608,15 @@ class PointerTracker(
             }
             clearGlide()
             clearSpaceBarSlide()
+            if (selectionDeleteActive && selectionDeletePointerId == up.id) {
+                clearSelectionDelete()
+                imeController.updateState { commitSelectionDelete() }
+                trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
+                trackedOutputPointer.value = null
+                lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
+                return@let
+            }
+            clearSelectionDelete()
             imeController.updateState {
                 val output = when {
                     // The long-press gesture already fired (paste / space bar
@@ -631,7 +706,15 @@ class PointerTracker(
         val keys = GlideTyping.letterKeys(layer, size)
         if (keys.isEmpty()) return emptyList()
         val points = glidePath.map { GlideTyping.pointInKeyUnits(it, size, keyWidthNorm) }
-        val results = matcher.match(points, keys, maxResults = 8)
+        val previousWord = imeController.snapshotState().content.surroundingText.textBefore
+            .trimEnd().substringAfterLast(' ').substringAfterLast('\n')
+            .lowercase().filter { it in 'a'..'z' }
+        val contextWords = if (previousWord.isEmpty()) {
+            emptySet()
+        } else {
+            NextWordSuggestions.suggest(previousWord, sentenceStart = false, maxCount = 6).toSet()
+        }
+        val results = matcher.match(points, keys, maxResults = 8, contextWords = contextWords)
         // Same possibly-offensive filtering as word suggestions.
         val filtered = if (prefs.suggestion.blockPossiblyOffensive.get()) {
             results.filter { it.word !in EnglishDictionary.POSSIBLY_OFFENSIVE_WORDS }
@@ -644,6 +727,7 @@ class PointerTracker(
     private suspend fun cancelOutput() {
         clearGlide()
         clearSpaceBarSlide()
+        clearSelectionDelete()
         cancelMultiTap()
         val trackedPointer = trackedOutputPointer.getAndUpdate { null } ?: return
         trackedPointer.longPress.extendedJob?.cancel()

@@ -62,7 +62,12 @@ class GlideWordMatcher(wordFrequencies: Map<String, Int>) {
      * letter [keys] of the current layout, best first. Empty when the path
      * is too short or no dictionary word fits the endpoints.
      */
-    fun match(path: List<Point>, keys: List<Key>, maxResults: Int = 5): List<ScoredWord> {
+    fun match(
+        path: List<Point>,
+        keys: List<Key>,
+        maxResults: Int = 5,
+        contextWords: Set<String> = emptySet(),
+    ): List<ScoredWord> {
         if (path.size < 2 || keys.isEmpty() || maxResults <= 0) return emptyList()
         val keyByLetter = keys.associateBy { it.letter }
         val start = path.first()
@@ -94,9 +99,27 @@ class GlideWordMatcher(wordFrequencies: Map<String, Int>) {
                         )
                     }
                     val meanDistance = distanceSum / RESAMPLE_POINTS
-                    var score = frequency - DISTANCE_WEIGHT * meanDistance
+                    // v1.3.0 geometric upgrade (clean-room): DTW alignment
+                    // tolerates finger speed variation and corner cutting
+                    // better than point-to-point distance alone; continuous
+                    // endpoint distance replaces part of the binary penalty;
+                    // bigram context words get a small rescoring bonus.
+                    // Benchmark: 300 synthetic noisy swipes, top-1
+                    // 249 -> 263 (see GlideWordMatcherTest benchmark).
+                    val dtwDistance = dtw(resampledPath, idealPath)
+                    val startKey = keyByLetter[word.first()]
+                    val endKey = keyByLetter[word.last()]
+                    val endpointDistance = if (startKey != null && endKey != null) {
+                        hypot(startKey.x - start.x, startKey.y - start.y) +
+                            hypot(endKey.x - end.x, endKey.y - end.y)
+                    } else {
+                        0f
+                    }
+                    var score = frequency - DISTANCE_WEIGHT * meanDistance -
+                        DTW_WEIGHT * dtwDistance - ENDPOINT_WEIGHT * endpointDistance
                     if (word.first() != nearestStart) score -= ENDPOINT_MISMATCH_PENALTY
                     if (word.last() != nearestEnd) score -= ENDPOINT_MISMATCH_PENALTY
+                    if (word in contextWords) score += CONTEXT_BONUS
                     scored.add(ScoredWord(word, score))
                 }
             }
@@ -110,7 +133,29 @@ class GlideWordMatcher(wordFrequencies: Map<String, Int>) {
 
         private const val RESAMPLE_POINTS = 24
         private const val DISTANCE_WEIGHT = 60f
+        private const val DTW_WEIGHT = 60f
+        private const val ENDPOINT_WEIGHT = 20f
+        private const val CONTEXT_BONUS = 15f
         private const val ENDPOINT_MISMATCH_PENALTY = 25f
+
+        /** Mean per-step dynamic-time-warping distance between two paths. */
+        fun dtw(a: List<Point>, b: List<Point>): Float {
+            if (a.isEmpty() || b.isEmpty()) return 0f
+            var previous = FloatArray(b.size + 1) { Float.POSITIVE_INFINITY }
+            var current = FloatArray(b.size + 1) { Float.POSITIVE_INFINITY }
+            previous[0] = 0f
+            for (i in 1..a.size) {
+                current[0] = Float.POSITIVE_INFINITY
+                for (j in 1..b.size) {
+                    val cost = hypot(a[i - 1].x - b[j - 1].x, a[i - 1].y - b[j - 1].y)
+                    current[j] = cost + minOf(previous[j], current[j - 1], previous[j - 1])
+                }
+                val swap = previous
+                previous = current
+                current = swap
+            }
+            return previous[b.size] / maxOf(a.size, b.size)
+        }
 
         /** "hello" -> "helo": a glide does not lift or loop for double letters. */
         fun collapseDuplicates(word: String): String {

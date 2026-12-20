@@ -55,6 +55,14 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     /** Words the user taught the keyboard; never autocorrected again. */
     private val learnedWords = mutableSetOf<String>()
 
+    /**
+     * Whether learned words may be used at all. The "Learn from typing"
+     * setting turns this off: learned words stay stored but are ignored
+     * for autocorrect, suggestions and spell-check until it is back on.
+     */
+    @Volatile
+    var useLearnedWords: Boolean = true
+
     /** Capitalized display form of a learned word (lowercase -> "Sudipto"). */
     private val learnedForms = mutableMapOf<String, String>()
 
@@ -73,7 +81,8 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     fun allWords(): List<String> = sortedWords
 
-    fun isLearned(word: String): Boolean = synchronized(learnedWords) { word in learnedWords }
+    fun isLearned(word: String): Boolean =
+        useLearnedWords && synchronized(learnedWords) { word in learnedWords }
 
     fun learnedWords(): Set<String> = synchronized(learnedWords) { learnedWords.toSet() }
 
@@ -98,7 +107,26 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     /** Capitalized display form of a learned word, or null if none taught. */
     fun learnedForm(word: String): String? =
-        synchronized(learnedWords) { learnedForms[word] }
+        if (useLearnedWords) synchronized(learnedWords) { learnedForms[word] } else null
+
+    /** Forgets one learned word (lowercase form), e.g. deleted in Settings. */
+    fun forgetWord(word: String) {
+        val lower = word.lowercase()
+        synchronized(learnedWords) {
+            learnedWords.remove(lower)
+            learnedForms.remove(lower)
+        }
+        synchronized(autocorrectCache) { autocorrectCache.remove(lower) }
+    }
+
+    /** Forgets every learned word; the bundled dictionary is untouched. */
+    fun clearLearnedWords() {
+        synchronized(learnedWords) {
+            learnedWords.clear()
+            learnedForms.clear()
+        }
+        synchronized(autocorrectCache) { autocorrectCache.clear() }
+    }
 
     /**
      * Words starting with [prefix] (excluding [prefix] itself), most frequent first.
@@ -115,9 +143,11 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
             if (word != prefix) matches.add(word)
             index++
         }
-        synchronized(learnedWords) {
-            for (word in learnedWords) {
-                if (word != prefix && word.startsWith(prefix) && word !in matches) matches.add(word)
+        if (useLearnedWords) {
+            synchronized(learnedWords) {
+                for (word in learnedWords) {
+                    if (word != prefix && word.startsWith(prefix) && word !in matches) matches.add(word)
+                }
             }
         }
         return matches

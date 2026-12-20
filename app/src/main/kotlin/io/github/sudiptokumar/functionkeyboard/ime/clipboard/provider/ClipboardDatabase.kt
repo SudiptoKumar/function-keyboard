@@ -55,6 +55,7 @@ import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.android.UriSerializer
 import io.github.sudiptokumar.functionkeyboard.lib.android.query
 import io.github.sudiptokumar.functionkeyboard.lib.android.stringRes
+import io.github.sudiptokumar.functionkeyboard.ime.clipboard.decodeClipboardTags
 import io.github.sudiptokumar.functionkeyboard.lib.kotlin.tryOrNull
 
 private const val CLIPBOARD_HISTORY_TABLE = "clipboard_history"
@@ -97,7 +98,20 @@ data class ClipboardItem(
     @EncodeDefault
     @ColumnInfo(name= "is_remote_device", defaultValue = "0")
     val isRemoteDevice: Boolean = false,
+    /**
+     * User tags in storage form: comma-joined normalized tags, "" when
+     * untagged. A plain String column (not List<String>) on purpose:
+     * [Converters] already maps List<String> for mimeTypes, and Room
+     * cannot tell two List<String> converters apart. Use [tagList].
+     */
+    @EncodeDefault
+    @ColumnInfo(name = "tags", defaultValue = "''")
+    val tags: String = "",
 ) {
+    /** Parsed [tags]; see ClipboardGuards for normalization rules. */
+    val tagList: List<String>
+        get() = decodeClipboardTags(tags)
+
     companion object {
         /**
          * So that every item doesn't have to allocate its own array.
@@ -318,10 +332,14 @@ interface ClipboardHistoryDao {
 
 @Database(
     entities = [ClipboardItem::class],
-    version = 4,
+    version = 5,
     autoMigrations = [
         AutoMigration(from = 2, to = 4),
         AutoMigration(from = 3, to = 4, spec = ClipboardHistoryDatabase.MIGRATE_3_TO_4::class),
+        // v5 only adds the `tags` column with default '', so Room can
+        // auto-migrate; existing rows start untagged. The 2->4 and
+        // 3->4 steps above chain into this one (2->4->5, 3->4->5).
+        AutoMigration(from = 4, to = 5),
     ],
 )
 @TypeConverters(Converters::class)

@@ -11,7 +11,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
 [![No internet](https://img.shields.io/badge/internet-none%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.5)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.3.0)
 
 Free and open source · No ads · No account · No INTERNET permission
 
@@ -63,6 +63,8 @@ Suggestions, autocorrection and word learning all happen on your device.
 ### Custom macros and preset packs
 - ✔ Build your own keys: insert any text, or send a key combo with
   Ctrl / Alt / Shift / Meta (up to 8 steps, up to 50 macros)
+- ✔ Dynamic templates in insert-text macros: `{clipboard}`,
+  `{selection}`, `{date}`, `{time}`, `{uuid}` and `{|}` cursor position
 - ✔ One-tap preset packs: **Git** (`git status`, `git add`, `git commit`,
   `git push`), **Terminal** (Ctrl+C, `clear`, `ls`, `cd ..`),
   **Markdown** (`**`, `##`, `- [ ]`) and **Coding** (`|`, `{}`, `[]`,
@@ -75,8 +77,13 @@ Suggestions, autocorrection and word learning all happen on your device.
   `suport` → `support`, `dont` → `don't`, `im` → `I'm`)
 - ✔ Personal dictionary: words you keep are learned on-device and never
   corrected again; view, add and delete learned words in settings
+- ✔ **Learn from typing** switch: off stops recording *and* using
+  learned words; **Forget learned words** deletes them all
+- ✔ Terminal-aware mode: in Termux, SSH and code editors autocorrect,
+  suggestions, learning and glide stay off so commands stay exact
 - ✔ Auto-capitalization at sentence start, standalone `i` → `I`
-- ✔ Glide typing (beta, off by default — enable in Gestures settings)
+- ✔ Glide typing (beta, off by default — enable in Gestures settings;
+  geometric decoder with DTW path alignment and bigram rescoring)
 - ✔ Auto-correction, suggestions and spell check each have an on/off switch
 
 ### Gestures
@@ -86,6 +93,7 @@ Suggestions, autocorrection and word learning all happen on your device.
   (default, like Gboard), with a small vibration tick per step
 - ✔ Or set spacebar hold to change language instead
 - ✔ Long-press **V** to paste
+- ✔ Hold backspace and slide to select text, release to delete it
 - ✔ Globe key: tap to change language, long-press to change keyboard app
 - ✔ Configurable spacebar long-press action and swipe gestures
 
@@ -96,7 +104,11 @@ Suggestions, autocorrection and word learning all happen on your device.
   now; other layouts type normally (see Roadmap)
 
 ### Everyday tools
-- ✔ Clipboard history with pin and search
+- ✔ Clipboard history with pin, search, inline edit and tags with
+  tag filtering
+- ✔ Clipboard privacy guards: sensitive and password-manager clips stay
+  out of history (default on), optional auto-expire for unpinned items,
+  clear-system-clipboard action
 - ✔ Emoji panel with search
 - ✔ Voice typing through your phone's system voice service — no
   microphone permission needed by this app
@@ -151,14 +163,14 @@ Function Keyboard collects no data. There is nothing to collect with:
 That is the complete list. There is **no INTERNET permission** and no
 microphone permission, so nothing you type can leave your device through
 this app. Learned words, clipboard history, macros and settings stay in
-app storage on your phone. Links in the About screen (GitHub, email, X,
+app storage on your phone. Links in the About screen (GitHub, X,
 portfolio, Buy Me a Coffee) only open when you tap them, in your browser
 or mail app.
 
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.2.5).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.3.0).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then

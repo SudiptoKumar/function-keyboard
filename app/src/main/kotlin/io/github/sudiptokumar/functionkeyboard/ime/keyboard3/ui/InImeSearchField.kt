@@ -65,6 +65,11 @@ class InImeSearchState internal constructor(
     val query: String
         get() = editor.value.text
 
+    /** Prefills the field (clipboard inline edit / tag editing). */
+    fun setText(text: String) {
+        editor.value = TextFieldValue(text, TextRange(text.length))
+    }
+
     internal class SearchEditor : ImeEditor(WeakReference(null), FlorisEditorInfo.Unspecified) {
         var value by mutableStateOf(TextFieldValue())
 
@@ -102,6 +107,7 @@ class InImeSearchState internal constructor(
     fun Field(
         placeholder: String,
         modifier: Modifier = Modifier,
+        singleLine: Boolean = true,
     ) {
         val scope = rememberCoroutineScope()
         Box(modifier = modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -111,7 +117,8 @@ class InImeSearchState internal constructor(
             BasicTextField(
                 modifier = Modifier.fillMaxWidth(),
                 value = editor.value,
-                singleLine = true,
+                singleLine = singleLine,
+                maxLines = if (singleLine) 1 else 4,
                 onValueChange = { newValue ->
                     scope.launch {
                         inputMethod.updateState {
