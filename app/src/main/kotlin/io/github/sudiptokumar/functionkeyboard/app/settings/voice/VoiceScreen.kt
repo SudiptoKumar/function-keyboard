@@ -95,6 +95,7 @@ fun VoiceScreen() {
     var micGranted by remember { mutableStateOf(OfflineVoiceManager.hasMicPermission(context)) }
     var showExplain by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
+    var downloadError by remember { mutableStateOf<String?>(null) }
     var testText by remember { mutableStateOf<String?>(null) }
     var testPartial by remember { mutableStateOf("") }
 
@@ -244,6 +245,8 @@ fun VoiceScreen() {
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 } catch (e: Exception) {
+                                    downloadError =
+                                        "Download failed: ${e.message ?: "check connection and retry"}"
                                     Toast.makeText(
                                         context,
                                         "Download failed: ${e.message ?: "check connection and retry"}",
@@ -271,7 +274,19 @@ fun VoiceScreen() {
                 }
             }
 
+            downloadError?.let { err ->
+                SegmentedListColumn {
+                    Preference(
+                        shapes = ListItemDefaults.segmentedShapes(0, 1),
+                        title = err,
+                        onClick = { downloadError = null },
+                    )
+                }
+            }
+
             SegmentedListColumn {
+                // Recompose storage total after install/delete.
+                @Suppress("UNUSED_EXPRESSION") refreshTick
                 val count = 3
                 SwitchPreference(
                     prefs.voice.downloadWifiOnly,
