@@ -130,7 +130,11 @@ jobs:
 
           ${signing_note}
 
-          ### New in 1.4.1: 30 offline voice languages
+          ### New in 1.4.2: Gboard twin key geometry
+          - Key width, height, row distance, side/bottom margins and corner radius measured against Gboard on the same phone and matched (keys were 17% too tall)
+          - Same design, colours, function row and suggestion strip; your custom keyboard resize ratio is preserved on upgrade
+
+          ### Also included from 1.4.1: 30 offline voice languages
           - Settings > Voice input: search, Installed group first, then Available; Bangla and English first, then A-Z
           - Streaming (words live): Bangla, English, Hindi, Urdu, Tamil, Telugu (experimental), Turkish (beta), Russian, Mandarin Chinese, Indonesian, French
           - Phrase (text after you pause): Spanish, German, Portuguese, Vietnamese, Korean, Thai, Japanese, Marathi, Punjabi, Gujarati, Malayalam, Nepali, Assamese, Odia

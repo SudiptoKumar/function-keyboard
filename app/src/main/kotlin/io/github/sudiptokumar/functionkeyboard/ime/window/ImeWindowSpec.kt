@@ -148,7 +148,8 @@ sealed class ImeWindowSpec {
                 paddingRight = newPaddingRight
             }
 
-            if (fixedMode == ImeWindowMode.Fixed.NORMAL && paddingLeft != 0.dp && paddingRight != 0.dp) {
+            // Snap only a user-narrowed window; the 5dp twin inset is not a resize.
+            if (fixedMode == ImeWindowMode.Fixed.NORMAL && paddingLeft + paddingRight > 5.dp) {
                 // maybe snap to center
                 if (abs((paddingLeft - paddingRight).value).dp <= constraints.snapToCenterWidth) {
                     val avgPadding = (paddingLeft + paddingRight) / 2

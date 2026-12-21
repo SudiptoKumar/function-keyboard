@@ -61,8 +61,11 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
     abstract val defKeyMarginV: Dp
 
     open val baselineRowCount: Float = 4f
-    open val smartbarDynamicScalingFactor = 0.20f
-    open val smartbarStaticScalingFactor by calculation { 0.753f - smartbarDynamicScalingFactor }
+    // v1.4.2 twin geometry: letter rows scale by 0.881 to match Gboard on
+    // Karn's phone, while Smartbar/function-row height stays as before.
+    // 0.753 / 0.881 = 0.855 total smartbar scaling against the smaller row.
+    open val smartbarDynamicScalingFactor = 0.227f
+    open val smartbarStaticScalingFactor by calculation { 0.855f - smartbarDynamicScalingFactor }
 
     open val resizeHandleTouchSize: Dp = 48.dp
     open val resizeHandleTouchOffsetFloating: Dp by calculation { resizeHandleTouchSize / 2 }
@@ -89,10 +92,18 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
 
     sealed class Fixed(rootInsets: ImeInsets.Root) : ImeWindowConstraints(rootInsets) {
         protected open val desiredMinPaddingHorizontal = 0.dp
-        protected open val desiredDefPaddingHorizontal = 0.dp
+        protected open val desiredDefPaddingHorizontal = 5.dp // 2.5dp each side, Gboard twin edge
         open val minPaddingHorizontal by calculation { rootBounds.width - maxKeyboardWidth }
         open val maxPaddingHorizontal by calculation { rootBounds.width - minKeyboardWidth }
         open val defPaddingHorizontal by calculation { rootBounds.width - defKeyboardWidth }
+        // Twin-geometry insets, coerced so default props stay fully visible
+        // even on tiny/zero root bounds (property tests cover those).
+        protected val defPaddingSide by calculation {
+            min(2.5.dp, maxPaddingHorizontal / 2).coerceAtLeast(0.dp)
+        }
+        protected val defPaddingBottom by calculation {
+            min(5.dp, (rootBounds.height - defKeyboardHeight).coerceAtLeast(0.dp))
+        }
 
         override val minKeyboardWidth by calculation {
             when (formFactor.typeGuess) {
@@ -111,10 +122,10 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
             val factor = when (formFactor.typeGuess) {
                 ImeFormFactor.Type.DESKTOP,
                 ImeFormFactor.Type.LARGE_TABLET,
-                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.27f
-                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.17f
-                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.35f
-                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.16f
+                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.238f
+                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.150f
+                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.308f
+                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.141f
             }
             (baselineScreen.height * factor).coerceAtMost(rootBounds.height)
         }
@@ -133,10 +144,10 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
             val factor = when (formFactor.typeGuess) {
                 ImeFormFactor.Type.DESKTOP,
                 ImeFormFactor.Type.LARGE_TABLET,
-                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.35f
-                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.22f
-                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.47f
-                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.26f
+                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.308f
+                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.194f
+                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.414f
+                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.229f
             }
             (baselineScreen.height * factor).coerceIn(minKeyboardHeight, maxKeyboardHeight)
         }
@@ -179,9 +190,9 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
             override val defaultProps by calculation {
                 ImeWindowProps.Fixed(
                     keyboardHeight = defKeyboardHeight,
-                    paddingLeft = 0.dp,
-                    paddingRight = 0.dp,
-                    paddingBottom = 0.dp,
+                    paddingLeft = defPaddingSide,
+                    paddingRight = defPaddingSide,
+                    paddingBottom = defPaddingBottom,
                 )
             }
         }
@@ -226,9 +237,9 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
             override val defaultProps by calculation {
                 ImeWindowProps.Fixed(
                     keyboardHeight = defKeyboardHeight,
-                    paddingLeft = 0.dp,
-                    paddingRight = 0.dp,
-                    paddingBottom = 0.dp,
+                    paddingLeft = defPaddingSide,
+                    paddingRight = defPaddingSide,
+                    paddingBottom = defPaddingBottom,
                 )
             }
         }
@@ -272,11 +283,11 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
         override val minKeyboardHeight by calculation {
             val factor = when (formFactor.typeGuess) {
                 ImeFormFactor.Type.DESKTOP,
-                ImeFormFactor.Type.LARGE_TABLET -> 0.25f
-                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.30f
-                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.18f
-                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.28f
-                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.20f
+                ImeFormFactor.Type.LARGE_TABLET -> 0.220f
+                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.264f
+                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.159f
+                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.247f
+                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.176f
             }
             (baselineScreen.height * factor).coerceAtMost(rootBounds.height)
         }
@@ -295,10 +306,10 @@ sealed class ImeWindowConstraints(rootInsets: ImeInsets.Root) {
             val factor = when (formFactor.typeGuess) {
                 ImeFormFactor.Type.DESKTOP,
                 ImeFormFactor.Type.LARGE_TABLET,
-                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.35f
-                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.22f
-                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.45f
-                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.22f
+                ImeFormFactor.Type.TABLET_LANDSCAPE -> 0.308f
+                ImeFormFactor.Type.TABLET_PORTRAIT -> 0.194f
+                ImeFormFactor.Type.PHONE_LANDSCAPE -> 0.396f
+                ImeFormFactor.Type.PHONE_PORTRAIT -> 0.194f
             }
             (baselineScreen.height * factor).coerceIn(minKeyboardHeight, maxKeyboardHeight)
         }
