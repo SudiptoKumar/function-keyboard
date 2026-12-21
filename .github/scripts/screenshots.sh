@@ -546,7 +546,7 @@ shot 26e-clipboard-tags-editor
 adb shell input keyevent BACK; sleep 2
 
 
-echo "== 27 v1.4: voice input download section + Other (no Devtools) =="
+echo "== 27 v1.4.1: voice languages list, search, real downloads =="
 # Reset navigation state: earlier sections leave the app deep in settings.
 adb shell am force-stop "$PKG" || true
 sleep 2
@@ -559,10 +559,17 @@ shot 27-settings-home-voice-row
 tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
 sleep 3
 shot 27b-voice-screen
+# Full language list: scroll shots (30 languages, Bangla/English first)
 swipe_up; sleep 2
-shot 27c-voice-languages
+shot 27c-voice-languages-1
+swipe_up; sleep 2
+shot 27c2-voice-languages-2
+swipe_up; sleep 2
+shot 27c3-voice-languages-3
+swipe_up; sleep 2
+shot 27c4-voice-languages-4
 # back to top, select Offline voice -> explain dialog -> mic permission
-for i in 1 2 3; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
+for i in 1 2 3 4 5; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
 tap_exact "Offline voice" || tap_text "Offline voice" || true
 sleep 3
 shot 27d-voice-explain
@@ -572,21 +579,77 @@ shot 27e-voice-mic-permission
 tap_text "While using the app" || tap_exact "Allow" || tap_text "Allow" || true
 sleep 3
 shot 27f-voice-offline-selected
-# Download Bangla (first Download button) on emulator network
+
+# search_voice <term>: type into the voice language search box
+search_voice() {
+  tap_text "Search voice languages" || true
+  sleep 2
+  adb shell input text "$1" || true
+  sleep 3
+}
+
+# Real download 1: Hindi (shared Indic-Lekhan pack, 28.5 MB).
+# The app verifies SHA-256 of every file before marking Installed.
+search_voice "Hindi"
+shot 27g-voice-search-hindi
 tap_exact "Download" || tap_text "Download" || true
 sleep 5
-shot 27g-voice-downloading
-wait_text "Installed" 60 || true
+shot 27h-voice-hindi-downloading
+wait_text "Installed" 90 || true
 sleep 3
-shot 27h-voice-bangla-installed
-swipe_up; sleep 2
-shot 27i-voice-storage-test
+shot 27i-voice-hindi-installed
+
+# Restart to clear the search box; installed models persist.
+adb shell am force-stop "$PKG" || true
+sleep 2
+adb shell am start -n "$ACTIVITY" || true
+sleep 4
+wait_text "Voice input" 10 || true
+tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
+sleep 3
+shot 27j-voice-installed-group
+
+# Real download 2: Turkish (23.5 MB streaming, beta).
+search_voice "Turkish"
+shot 27k-voice-search-turkish
+tap_exact "Download" || tap_text "Download" || true
+sleep 5
+shot 27l-voice-turkish-downloading
+wait_text "Installed" 90 || true
+sleep 3
+shot 27m-voice-turkish-installed
+
+# Restart, then real download 3: Spanish phrase model (131.7 MB) so the
+# phrase-mode recognizer load is exercised on the emulator too.
+adb shell am force-stop "$PKG" || true
+sleep 2
+adb shell am start -n "$ACTIVITY" || true
+sleep 4
+wait_text "Voice input" 10 || true
+tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
+sleep 3
+search_voice "Spanish"
+shot 27n-voice-search-spanish
+tap_exact "Download" || tap_text "Download" || true
+sleep 5
+shot 27o-voice-spanish-downloading
+wait_text "Installed" 120 || true
+sleep 3
+shot 27p-voice-spanish-installed
+
+# Storage + Test voice (Spanish selected after download = phrase mode;
+# emulator mic is silent, so this proves recognizer load + listening
+# hint + stop, not transcription quality). The search filter is still
+# "Spanish", so the list is short and Test voice is a few swipes down.
+adb shell input keyevent BACK; sleep 2
+for i in 1 2 3 4; do swipe_up; sleep 1; done
+shot 27q-voice-storage-test
+tap_text "Test voice" || true
+sleep 6
+shot 27r-voice-test-listening-phrase
 tap_text "Test voice" || true
 sleep 4
-shot 27j-voice-test-listening
-tap_text "Test voice" || true
-sleep 3
-shot 27k-voice-test-result
+shot 27s-voice-test-result
 adb shell input keyevent BACK; sleep 2
 # Other screen: Devtools row must be gone
 swipe_up; sleep 1; swipe_up; sleep 2
@@ -594,7 +657,7 @@ tap_exact "Other" || tap_text "Other" || true
 sleep 3
 shot 28-other-no-devtools
 adb shell input keyevent BACK; sleep 2
-# Dictation bar from keyboard mic (offline mode, Bangla installed)
+# Dictation bar from keyboard mic (offline mode, Spanish phrase installed)
 adb shell ime set "$IME" || true
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
