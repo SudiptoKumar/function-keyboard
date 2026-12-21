@@ -189,64 +189,64 @@ shot 05a-field-start-suggestions
 # v1.2.1 Karn proof: real key taps "my name is sudipto kumar." must
 # auto-capitalize to "My name is sudipto kumar." (field start), and after
 # the period the suggestion strip must show quick actions, not blank boxes.
-# Keys 1080x2400: row1 y=1775 x=54+108i (q..p), row2 y=1885 x=108+108i
+# Keys 1080x2400: row1 y=1835 x=54+108i (q..p), row2 y=1958 x=108+108i
 # (a..l), row3 y=2085 (z=216,x=324,c=432,v=540,b=648,n=756,m=864),
 # bottom y=2225 (space=590, period=864, ?123/ABC=54).
-for xy in "864 2085" "594 1775" "590 2225" "756 2085" "108 1885" "864 2085" "270 1775" "590 2225" "810 1775" "216 1885" "590 2225" "216 1885" "702 1775" "324 1885" "810 1775" "1026 1775" "486 1775" "918 1775" "590 2225" "864 1885" "702 1775" "864 2085" "108 1885" "378 1775" "864 2225"; do adb shell input tap $xy; sleep 0.4; done
+for xy in "864 2081" "594 1835" "590 2204" "756 2081" "108 1958" "864 2081" "270 1835" "590 2204" "810 1835" "216 1958" "590 2204" "216 1958" "702 1835" "324 1958" "810 1835" "1026 1835" "486 1835" "918 1835" "590 2204" "864 1958" "702 1835" "864 2081" "108 1958" "378 1835" "864 2204"; do adb shell input tap $xy; sleep 0.4; done
 sleep 2
 shot 05a2-autocap-sentence-empty-strip-actions
 # Symbols layout: strip must still show actions, never blank grey boxes.
-adb shell input tap 54 2225; sleep 2
+adb shell input tap 54 2204; sleep 2
 shot 05a3-symbols-layout-strip
-adb shell input tap 54 2225; sleep 2
+adb shell input tap 54 2204; sleep 2
 shot 05-keyboard-smartbar
 
 # IME window not in uiautomator dumps: coordinates for 1080x2400 profile
-# from run1 screenshots: function row y=1545 (Ctrl x=340), smartbar
+# from run1 screenshots: function row y=1626 (Ctrl x=340), smartbar
 # suggestions strip y=1655 (expand arrow x=55), globe key (320,2225).
 echo "== 05b Ctrl one-shot / locked / F-keys =="
-adb shell input tap 340 1545; sleep 2
+adb shell input tap 340 1626; sleep 2
 shot 05b-ctrl-oneshot
-adb shell input tap 340 1545; sleep 1
-adb shell "input tap 340 1545; input tap 340 1545"; sleep 2
+adb shell input tap 340 1626; sleep 1
+adb shell "input tap 340 1626; input tap 340 1626"; sleep 2
 shot 05c-ctrl-locked
-adb shell input tap 340 1545; sleep 1
-adb shell input swipe 950 1545 150 1545 300; sleep 2
-adb shell input swipe 950 1545 150 1545 300; sleep 2
+adb shell input tap 340 1626; sleep 1
+adb shell input swipe 950 1626 150 1626 300; sleep 2
+adb shell input swipe 950 1626 150 1626 300; sleep 2
 shot 05d-function-fkeys
-adb shell input swipe 150 1545 950 1545 300; sleep 1
-adb shell input swipe 150 1545 950 1545 300; sleep 2
+adb shell input swipe 150 1626 950 1626 300; sleep 1
+adb shell input swipe 150 1626 950 1626 300; sleep 2
 
 echo "== 05e autocorrect teh -> the =="
 # tap real keys (adb input text bypasses the IME): space t e h space
-adb shell input tap 590 2225; sleep 1
-adb shell input tap 485 1775; sleep 1
-adb shell input tap 270 1775; sleep 1
-adb shell input tap 700 1885; sleep 1
+adb shell input tap 590 2204; sleep 1
+adb shell input tap 485 1835; sleep 1
+adb shell input tap 270 1835; sleep 1
+adb shell input tap 700 1958; sleep 1
 shot 05e0-suggestions-teh
-adb shell input tap 590 2225; sleep 2
+adb shell input tap 590 2204; sleep 2
 shot 05e-autocorrect
 
 
 echo "== 05f Karn bug: suport + space + all (space must survive) =="
-# keys 1080x2400: s(162,1885) u(700,1775) p(972,1775) o(864,1775) r(378,1775) t(485,1775)
-for xy in "162 1885" "700 1775" "1023 1775" "915 1775" "378 1775" "485 1775"; do adb shell input tap $xy; sleep 1; done
-adb shell input tap 590 2225; sleep 2
+# keys 1080x2400: s(162,1958) u(700,1835) p(972,1835) o(864,1835) r(378,1835) t(485,1835)
+for xy in "162 1958" "700 1835" "1023 1835" "915 1835" "378 1835" "485 1835"; do adb shell input tap $xy; sleep 1; done
+adb shell input tap 590 2204; sleep 2
 shot 05f-suport-space
-for xy in "54 1885" "972 1885" "972 1885"; do adb shell input tap $xy; sleep 1; done
+for xy in "54 1958" "972 1958" "972 1958"; do adb shell input tap $xy; sleep 1; done
 sleep 2
 shot 05f2-support-all
 
 echo "== 05g v1.2.3 spacebar slide moves cursor (default) =="
-# Slide left on spacebar (590,2225 -> 290,2225): cursor must move left
+# Slide left on spacebar (590,2204 -> 290,2204): cursor must move left
 # inside the text and NO space may be inserted on release.
-adb shell input swipe 590 2225 290 2225 700; sleep 2
+adb shell input swipe 590 2204 290 2204 700; sleep 2
 shot 05g-spacebar-slide-cursor-left
-adb shell input swipe 400 2225 700 2225 700; sleep 2
+adb shell input swipe 400 2204 700 2204 700; sleep 2
 shot 05g2-spacebar-slide-cursor-right
 
 echo "== 05h v1.2.3 voice tap (system voice IME or recognizer, never silent) =="
-adb shell input tap 1010 1655; sleep 4
+adb shell input tap 1010 1736; sleep 4
 shot 05h-voice-tap
 adb shell ime set "$IME" || true
 sleep 2
@@ -255,9 +255,9 @@ sleep 4
 shot 05h2-voice-back-to-keyboard
 
 echo "== 06z v1.2.3 customize action order (Karn default) =="
-adb shell input tap 55 1655; sleep 3
+adb shell input tap 55 1736; sleep 3
 shot 06z-actions-row
-adb shell input tap 885 1655; sleep 3
+adb shell input tap 885 1736; sleep 3
 shot 06z2-actions-overflow
 shot 06z3-actions-overflow-top
 adb shell input swipe 540 1900 540 900 400; sleep 2
@@ -272,12 +272,12 @@ adb shell input keyevent BACK; sleep 2
 echo "== 06 smartbar actions / emoji / clipboard =="
 shot 06a-smartbar-actions
 # actions row icons (from 05e): clipboard x=645, overflow x=885
-adb shell input tap 885 1655; sleep 3
+adb shell input tap 885 1736; sleep 3
 shot 06a2-smartbar-overflow
-adb shell input tap 135 1780; sleep 3
+adb shell input tap 135 1861; sleep 3
 shot 06-emoji-panel
-adb shell input tap 70 2220; sleep 3
-adb shell input tap 645 1655; sleep 3
+adb shell input tap 70 2199; sleep 3
+adb shell input tap 645 1736; sleep 3
 shot 07-clipboard-panel
 adb shell input keyevent BACK; sleep 2
 
@@ -302,9 +302,9 @@ adb shell input keyevent BACK; sleep 2
 echo "== 09 globe tap switches language =="
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-adb shell input tap 320 2225; sleep 3
+adb shell input tap 320 2204; sleep 3
 shot 09-globe-bangla
-adb shell input tap 320 2225; sleep 3
+adb shell input tap 320 2204; sleep 3
 shot 09b-globe-back-english
 adb shell input keyevent BACK; sleep 2
 
@@ -413,8 +413,8 @@ shot 18-glide-settings
 adb shell input keyevent BACK; sleep 2
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-# swipe h(700,1885)->e(270,1775)->l(972,1885)->l->o(864,1775) chained
-adb shell input swipe 700 1885 270 1775 250; sleep 1
+# swipe h(700,1958)->e(270,1835)->l(972,1958)->l->o(864,1835) chained
+adb shell input swipe 700 1958 270 1835 250; sleep 1
 shot 18b-glide-result
 adb shell input keyevent BACK; sleep 2
 
@@ -452,14 +452,14 @@ tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
 shot 20-letters-number-hints
 # ?123 bottom-left, then =\< on symbols page 1 row 3
-adb shell input tap 80 2225; sleep 3
+adb shell input tap 80 2204; sleep 3
 shot 20b-symbols1-light
-adb shell input tap 80 2005; sleep 3
+adb shell input tap 80 2081; sleep 3
 shot 20c-symbols2-light
 # ABC returns to letters; long-press q (=1) and p (=0)
-adb shell input tap 80 2225; sleep 3
-adb shell input swipe 54 1785 54 1785 700; sleep 2
-adb shell input swipe 1026 1785 1026 1785 700; sleep 2
+adb shell input tap 80 2204; sleep 3
+adb shell input swipe 54 1835 54 1835 700; sleep 2
+adb shell input swipe 1026 1835 1026 1835 700; sleep 2
 shot 20d-longpress-q-p-numbers
 
 echo "== 21 v1.2.4: symbols pages (dark) =="
@@ -469,11 +469,11 @@ sleep 3
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
 shot 21-dark-letters-number-hints
-adb shell input tap 80 2225; sleep 3
+adb shell input tap 80 2204; sleep 3
 shot 21b-symbols1-dark
-adb shell input tap 80 2005; sleep 3
+adb shell input tap 80 2081; sleep 3
 shot 21c-symbols2-dark
-adb shell input tap 80 2225; sleep 2
+adb shell input tap 80 2204; sleep 2
 adb shell cmd uimode night no || true
 sleep 2
 
@@ -532,11 +532,11 @@ sleep 4
 adb shell input text "selectiondeleteproof"; sleep 2
 shot 26a-before-selection-delete
 # hold backspace (bottom-right area) and slide left slowly
-adb shell input swipe 972 1995 650 1995 1200; sleep 1
+adb shell input swipe 972 2081 650 2081 1200; sleep 1
 shot 26b-after-selection-delete
 adb shell input keycombination 113 29; sleep 1
 adb shell input keycombination 113 31; sleep 2
-adb shell input tap 175 1665; sleep 3
+adb shell input tap 175 1746; sleep 3
 shot 26c-clipboard-panel-v13
 adb shell input swipe 300 1750 300 1750 900; sleep 2
 shot 26d-clipboard-item-menu
@@ -661,9 +661,9 @@ adb shell input keyevent BACK; sleep 2
 adb shell ime set "$IME" || true
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-adb shell input tap 1010 1655; sleep 4
+adb shell input tap 1010 1736; sleep 4
 shot 29-offline-dictation-bar
-adb shell input tap 1000 1655; sleep 3
+adb shell input tap 1000 1736; sleep 3
 shot 29b-offline-dictation-stopped
 adb shell input keyevent BACK; sleep 2
 

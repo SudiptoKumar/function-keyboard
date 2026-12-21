@@ -20,6 +20,7 @@ import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogError
 import dev.patrickgold.jetpref.datastore.model.PreferenceSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import androidx.compose.ui.unit.dp
 
 /**
  * Alias for mapping form factor guesses to window configs.
@@ -46,7 +47,36 @@ data class ImeWindowConfig(
     val fixedProps: Map<ImeWindowMode.Fixed, ImeWindowProps.Fixed> = emptyMap(),
     val floatingMode: ImeWindowMode.Floating = ImeWindowMode.Floating.NORMAL,
     val floatingProps: Map<ImeWindowMode.Floating, ImeWindowProps.Floating> = emptyMap(),
+    // 1 = pre-v1.4.2 tall geometry (also the implicit value in old stored
+    // JSON, which has no such field); 2 = Gboard twin geometry.
+    val geometryVersion: Int = 1,
 ) {
+    /**
+     * One-time v1.4.2 migration: scale stored keyboard heights by 0.881 so a
+     * user's relative resize choice is preserved on the new Gboard-sized
+     * base, and give untouched full-width fixed layouts the twin side/bottom
+     * padding. Idempotent: version 2 configs pass through unchanged.
+     */
+    fun migratedToTwinGeometry(): ImeWindowConfig {
+        if (geometryVersion >= 2) return this
+        return copy(
+            fixedProps = fixedProps.mapValues { (mode, props) ->
+                val untouchedPadding = props.paddingLeft == 0.dp &&
+                    props.paddingRight == 0.dp && props.paddingBottom == 0.dp
+                props.copy(
+                    keyboardHeight = props.keyboardHeight * 0.881f,
+                    paddingLeft = if (untouchedPadding && mode != ImeWindowMode.Fixed.COMPACT) 2.5.dp else props.paddingLeft,
+                    paddingRight = if (untouchedPadding && mode != ImeWindowMode.Fixed.COMPACT) 2.5.dp else props.paddingRight,
+                    paddingBottom = if (untouchedPadding && mode != ImeWindowMode.Fixed.COMPACT) 5.dp else props.paddingBottom * 0.881f,
+                )
+            },
+            floatingProps = floatingProps.mapValues { (_, props) ->
+                props.copy(keyboardHeight = props.keyboardHeight * 0.881f)
+            },
+            geometryVersion = 2,
+        )
+    }
+
     /**
      * Helper for serializing [ImeWindowConfigByType] to prefs.
      */
@@ -57,7 +87,8 @@ data class ImeWindowConfig(
 
         override fun deserialize(value: String): ImeWindowConfigByType {
             return try {
-                Json.decodeFromString(value)
+                Json.decodeFromString<ImeWindowConfigByType>(value)
+                    .mapValues { (_, config) -> config.migratedToTwinGeometry() }
             } catch (e: Throwable) {
                 flogError { "Failed to deserialize ImeWindowConfig.ByType: ${e.message}" }
                 emptyMap()
@@ -73,6 +104,7 @@ data class ImeWindowConfig(
             mode = ImeWindowMode.FIXED,
             fixedMode = ImeWindowMode.Fixed.NORMAL,
             floatingMode = ImeWindowMode.Floating.NORMAL,
+            geometryVersion = 2,
         )
     }
 }

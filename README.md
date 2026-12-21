@@ -11,7 +11,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
 [![Typing never sent](https://img.shields.io/badge/typing-never%20sent%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.1)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.2)
 
 Free and open source · No ads · No account · Typing never sent
 
@@ -74,6 +74,8 @@ Suggestions, autocorrection and word learning all happen on your device.
   `=>`, `!=`)
 
 ### Typing
+- ✔ Gboard-sized keys: key width, height, spacing, margins and corner
+  radius matched to Gboard measurements (v1.4.2), design unchanged
 - ✔ Word suggestions and next-word prediction in a stable 3-slot strip
 - ✔ Autocorrection with keyboard-distance ranking — 95.9% correct on a
   271-case typo test suite that runs in CI (`teh` → `the`,
@@ -203,7 +205,7 @@ portfolio, Buy Me a Coffee) only open when you tap them, in your browser.
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.1).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.2).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then
