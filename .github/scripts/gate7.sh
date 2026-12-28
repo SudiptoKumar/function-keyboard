@@ -138,6 +138,18 @@ wait_text() {
 }
 
 
+enable_ime() {
+  for i in $(seq 1 15); do
+    adb shell ime enable "$IME" && adb shell ime set "$IME" && { echo "IME enabled+selected (try $i)"; adb shell ime list -s; return 0; }
+    echo "ime enable/set retry $i"
+    adb shell ime list -a 2>/dev/null | grep -i -A2 -B2 functionkeyboard || true
+    sleep 4
+  done
+  echo "IME enable failed after retries; ime list -a:"
+  adb shell ime list -a || true
+  return 1
+}
+
 fail() { echo "GATE7 FAIL: $1"; shot "99-gate7-fail"; exit 1; }
 pkg_info() { adb shell dumpsys package "$PKG" | grep -E "versionCode=|versionName=|firstInstallTime=|lastUpdateTime=" | head -n 6; }
 
@@ -197,8 +209,7 @@ wait_text "Get started" 20 || true
 shot 01-v142-setup
 tap_text "Get started" || true
 sleep 3
-adb shell ime enable "$IME" || true
-adb shell ime set "$IME" || true
+enable_ime || fail "IME enable/set failed"
 sleep 2
 for i in 1 2 3 4 5 6; do
   if tap_text "Skip for now"; then sleep 2
@@ -256,8 +267,7 @@ adb shell input keyevent BACK; sleep 2
 echo "== Voice screen list/search + downloads =="
 adb shell am force-stop "$PKG" || true
 sleep 2
-adb shell ime enable "$IME" || true
-adb shell ime set "$IME" || true
+enable_ime || fail "IME enable/set failed"
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
 wait_text "Voice input" 15 || fail "Voice input row not found"
@@ -327,8 +337,7 @@ shot 21-voice-english-installed
 echo "== dictation bar + keyboard twin geometry =="
 adb shell am force-stop "$PKG" || true
 sleep 2
-adb shell ime enable "$IME" || true
-adb shell ime set "$IME" || true
+enable_ime || fail "IME enable/set failed"
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
 tap_text "Try out your setup" || tap_class "EditText" || fail "try-out field not found for dictation"
