@@ -1,0 +1,15 @@
+{
+  "uniqueId": "rust-thiserror",
+  "name": "thiserror (Rust crate)",
+  "developers": [
+    {
+      "name": "David Tolnay"
+    }
+  ],
+  "website": "https://github.com/dtolnay/thiserror",
+  "licenses": [
+    "mit",
+    "apache-2.0"
+  ],
+  "artifactVersion": "1.0.69"
+}

@@ -3,7 +3,7 @@
 
     <string name="functionkeyboard__repo_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard</string>
     <string name="functionkeyboard__issue_tracker_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/issues</string>
-    <string name="functionkeyboard__privacy_policy_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard#privacy</string>
+    <string name="functionkeyboard__privacy_policy_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md</string>
     <string name="functionkeyboard__changelog_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/releases/tag/v{version}</string>
     <string name="functionkeyboard__commit_by_hash_url" translatable="false">https://github.com/SudiptoKumar/function-keyboard/commit/{hash}</string>
 

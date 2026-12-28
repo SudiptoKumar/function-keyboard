@@ -546,127 +546,177 @@ shot 26e-clipboard-tags-editor
 adb shell input keyevent BACK; sleep 2
 
 
-echo "== 27 v1.4.1: voice languages list, search, real downloads =="
-# Reset navigation state: earlier sections leave the app deep in settings.
+echo "== 27 v1.5.0 TinyASR: voice packs list, search, real downloads =="
+# This section is a hard-fail proof, not a best-effort screenshot walk:
+# Bangla download, English download, Test voice listening, and the
+# keyboard dictation bar must all actually happen or the job fails.
+fail() { echo "JOURNEY FAIL: $1"; shot "99-journey-fail"; exit 1; }
+
+# tap_first_exact <text>: tap FIRST exact text/desc node (topmost pack row)
+tap_first_exact() {
+  dump_ui
+  local coords
+  coords=$(python3 - "$1" <<'PYEOF'
+import re, sys
+needle = sys.argv[1].lower()
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(1)
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    tv = (text.group(1) if text else "").lower()
+    dv = (desc.group(1) if desc else "").lower()
+    if needle in (tv, dv):
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            if x2 > x1 and y2 > y1 and y1 > 300:
+                print((x1 + x2) // 2, (y1 + y2) // 2)
+                sys.exit(0)
+sys.exit(1)
+PYEOF
+) || return 1
+  echo "tap_first_exact '$1' at $coords"
+  adb shell input tap $coords
+  sleep 2
+}
+
+# wait_installed_size <size-label>: poll until a row shows
+# "Installed · <size>" (header may be scrolled off, so count nothing).
+wait_installed_size() {
+  local label="Installed · $1"
+  for i in $(seq 1 90); do
+    dump_ui
+    if grep -qF "$label" /tmp/window_dump.xml 2>/dev/null; then
+      echo "installed row '$label' found (try $i)"; return 0
+    fi
+    sleep 2
+  done
+  echo "installed row '$label' NOT found after polling"
+  return 1
+}
+
 adb shell am force-stop "$PKG" || true
 sleep 2
 adb shell ime enable "$IME" || true
 adb shell ime set "$IME" || true
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
-wait_text "Voice input" 10 || true
+wait_text "Voice input" 15 || fail "settings home / Voice input row not found"
 shot 27-settings-home-voice-row
-tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
+tap_text "Voice input" || { swipe_up; tap_text "Voice input"; } || fail "Voice input tap failed"
 sleep 3
+wait_text "Offline voice" 10 || fail "voice screen did not open"
 shot 27b-voice-screen
-# Full language list: scroll shots (30 languages, Bangla/English first)
 swipe_up; sleep 2
 shot 27c-voice-languages-1
-swipe_up; sleep 2
-shot 27c2-voice-languages-2
-swipe_up; sleep 2
-shot 27c3-voice-languages-3
-swipe_up; sleep 2
-shot 27c4-voice-languages-4
-# back to top, select Offline voice -> explain dialog -> mic permission
 for i in 1 2 3 4 5; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
-tap_exact "Offline voice" || tap_text "Offline voice" || true
+tap_exact "Offline voice" || tap_text "Offline voice" || fail "Offline voice tap failed"
 sleep 3
 shot 27d-voice-explain
-tap_text "Allow microphone" || true
+tap_text "Allow microphone" || fail "explain dialog Allow microphone not found"
 sleep 3
 shot 27e-voice-mic-permission
-tap_text "While using the app" || tap_exact "Allow" || tap_text "Allow" || true
+tap_text "While using the app" || tap_exact "Allow" || tap_text "Allow" || fail "mic permission Allow not found"
 sleep 3
 shot 27f-voice-offline-selected
 
-# search_voice <term>: type into the voice language search box
 search_voice() {
-  tap_text "Search voice languages" || true
+  tap_text "Search voice languages" || fail "voice search box not found"
   sleep 2
-  adb shell input text "$1" || true
+  adb shell input text "$1" || fail "typing search $1 failed"
   sleep 3
+  # Hide the keyboard so it cannot cover the Download button.
+  adb shell input keyevent BACK; sleep 2
 }
 
-# Real download 1: Hindi (shared Indic-Lekhan pack, 28.5 MB).
-# The app verifies SHA-256 of every file before marking Installed.
-search_voice "Hindi"
-shot 27g-voice-search-hindi
-tap_exact "Download" || tap_text "Download" || true
+# Real download 1: Bangla pack + shared helpers.
+search_voice "Bangla"
+shot 27g-voice-search-bangla
+tap_first_exact "Download" || fail "Bangla Download button not found"
 sleep 5
-shot 27h-voice-hindi-downloading
-wait_text "Installed" 90 || true
+shot 27h-voice-bangla-downloading
+wait_installed_size "35.8 MB" || fail "Bangla pack did not reach Installed"
 sleep 3
-shot 27i-voice-hindi-installed
+shot 27i-voice-bangla-installed
 
-# Restart to clear the search box; installed models persist.
+# Restart to clear the search box; installed packs persist.
 adb shell am force-stop "$PKG" || true
 sleep 2
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
-wait_text "Voice input" 10 || true
-tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
-sleep 3
+wait_text "Voice input" 15 || fail "settings home after restart not found"
+# Tap can miss while the settings list settles; retry until the voice
+# screen is actually open (Offline voice row visible).
+opened=0
+for i in 1 2 3 4 5; do
+  tap_text "Voice input" || swipe_up
+  sleep 3
+  dump_ui
+  if grep -q "Offline voice" /tmp/window_dump.xml 2>/dev/null; then opened=1; break; fi
+  swipe_up; sleep 1
+done
+[ "$opened" = 1 ] || fail "voice screen did not reopen after restart"
+wait_installed_size "35.8 MB" || fail "Bangla Installed did not persist after restart"
 shot 27j-voice-installed-group
 
-# Real download 2: Turkish (23.5 MB streaming, beta).
-search_voice "Turkish"
-shot 27k-voice-search-turkish
-tap_exact "Download" || tap_text "Download" || true
+# Real download 2: English pack (helpers already installed).
+search_voice "English"
+shot 27k-voice-search-english
+swipe_up; sleep 2
+shot 27k2-voice-search-english-scrolled
+tap_first_exact "Download" || fail "English Download button not found"
 sleep 5
-shot 27l-voice-turkish-downloading
-wait_text "Installed" 90 || true
+shot 27l-voice-english-downloading
+wait_installed_size "32.2 MB" || fail "English pack did not reach Installed"
 sleep 3
-shot 27m-voice-turkish-installed
+shot 27m-voice-english-installed
 
-# Restart, then real download 3: Spanish phrase model (131.7 MB) so the
-# phrase-mode recognizer load is exercised on the emulator too.
+# Storage + Test voice (English pack selected after download; silent
+# emulator mic proves model load + listening + stop, not transcription).
+dump_ui
+for i in 1 2 3 4 5 6; do
+  if grep -qi "Test voice" /tmp/window_dump.xml 2>/dev/null; then break; fi
+  swipe_up; sleep 1; dump_ui
+done
+shot 27q-voice-storage-test
+tap_text "Test voice" || fail "Test voice row not found"
+sleep 2
+wait_text "Listening" 15 || fail "Test voice did not reach Listening"
+# Stop at once: the English pack is multi-language, so silent audio
+# reaches the language-detection timeout in about 10 s and errors.
+tap_text "Test voice" || fail "Test voice stop tap failed"
+shot 27r-voice-test-listening
+sleep 4
+wait_text "nothing heard" 15 || fail "Test voice did not finish with (nothing heard)"
+shot 27s-voice-test-result
+
+# Dictation bar from keyboard mic (offline mode, English pack installed).
 adb shell am force-stop "$PKG" || true
 sleep 2
+adb shell ime enable "$IME" || true
+adb shell ime set "$IME" || true
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
-wait_text "Voice input" 10 || true
-tap_text "Voice input" || { swipe_up; tap_text "Voice input" || true; }
-sleep 3
-search_voice "Spanish"
-shot 27n-voice-search-spanish
-tap_exact "Download" || tap_text "Download" || true
-sleep 5
-shot 27o-voice-spanish-downloading
-wait_text "Installed" 120 || true
-sleep 3
-shot 27p-voice-spanish-installed
-
-# Storage + Test voice (Spanish selected after download = phrase mode;
-# emulator mic is silent, so this proves recognizer load + listening
-# hint + stop, not transcription quality). The search filter is still
-# "Spanish", so the list is short and Test voice is a few swipes down.
-adb shell input keyevent BACK; sleep 2
-for i in 1 2 3 4; do swipe_up; sleep 1; done
-shot 27q-voice-storage-test
-tap_text "Test voice" || true
-sleep 6
-shot 27r-voice-test-listening-phrase
-tap_text "Test voice" || true
+tap_text "Try out your setup" || tap_class "EditText" || fail "try-out field not found"
 sleep 4
-shot 27s-voice-test-result
-adb shell input keyevent BACK; sleep 2
-# Other screen: Devtools row must be gone
-swipe_up; sleep 1; swipe_up; sleep 2
-tap_exact "Other" || tap_text "Other" || true
-sleep 3
-shot 28-other-no-devtools
-adb shell input keyevent BACK; sleep 2
-# Dictation bar from keyboard mic (offline mode, Spanish phrase installed)
-adb shell ime set "$IME" || true
-tap_text "Try out your setup" || tap_class "EditText" || true
-sleep 4
-adb shell input tap 1010 1736; sleep 4
+shot 28b-keyboard-before-dictation
+adb logcat -c || true
+# Smartbar mic: right end of the suggestion row (1080x2400 journey size).
+adb shell input tap 1005 1685; sleep 3
 shot 29-offline-dictation-bar
-adb shell input tap 1000 1736; sleep 3
+found=""
+for i in $(seq 1 15); do
+  if adb logcat -d 2>/dev/null | grep -q "dictation listening"; then found=1; break; fi
+  sleep 2
+done
+[ -n "$found" ] || fail "dictation bar / listening session did not start from keyboard mic"
+echo "dictation listening proven by logcat marker"
+# Stop button is at the right end of the listening bar.
+adb shell input tap 1005 1685; sleep 4
 shot 29b-offline-dictation-stopped
-adb shell input keyevent BACK; sleep 2
-
 
 ls -lh "$OUT"
 echo "journey done"

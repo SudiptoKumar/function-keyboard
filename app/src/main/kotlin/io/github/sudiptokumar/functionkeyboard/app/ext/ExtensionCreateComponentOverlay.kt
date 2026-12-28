@@ -149,16 +149,28 @@ fun ExtensionCreateComponentOverlay(
                         id = componentId,
                         stylesheetPath = null,
                     )
-                val srcRef = when {
-                    componentName.extensionId == "" -> {
-                        workspaceRef.subRef(existingComponent.stylesheetPath())
+                // stylesheetPath comes from a manifest and may be
+                // unrepresentable (percent-encoded separator): refuse
+                // the copy with a toast instead of crashing.
+                val srcRef = runCatching {
+                    when {
+                        componentName.extensionId == "" -> {
+                            workspaceRef.subRef(existingComponent.stylesheetPath())
+                        }
+                        else -> {
+                            val externalExt = extensionIndex.extensions[componentName.extensionId]
+                                ?: return
+                            externalExt.sourceRef.subRef(existingComponent.stylesheetPath())
+                        }
                     }
-                    else -> {
-                        val externalExt = extensionIndex.extensions[componentName.extensionId] ?: return
-                        externalExt.sourceRef.subRef(existingComponent.stylesheetPath())
-                    }
+                }.getOrNull()
+                val dstRef = runCatching {
+                    workspaceRef.subRef(newComponent.stylesheetPath())
+                }.getOrNull()
+                if (srcRef == null || dstRef == null) {
+                    interactionController.showLongToast("Invalid stylesheet path")
+                    return
                 }
-                val dstRef = workspaceRef.subRef(newComponent.stylesheetPath())
                 // it may be that the src component is declared but has no stylesheet file
                 if (storage.exists(srcRef)) {
                     try {

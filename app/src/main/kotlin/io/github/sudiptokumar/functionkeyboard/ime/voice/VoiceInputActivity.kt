@@ -36,11 +36,15 @@ object VoiceText {
      */
     fun prepare(results: List<String?>?, charBeforeCursor: Char?): String? {
         val text = results?.firstOrNull { !it.isNullOrBlank() }?.trim() ?: return null
-        return if (charBeforeCursor != null && charBeforeCursor.isLetterOrDigit()) {
-            " $text"
-        } else {
-            text
-        }
+        // Space after a word character or closing punctuation, so
+        // dictating after "end." gives "end. Start", never "end.Start".
+        // No space after whitespace or opening punctuation.
+        val needsSpace = charBeforeCursor != null && (
+            charBeforeCursor.isLetterOrDigit() ||
+                charBeforeCursor in ".,!?;:%)]}" ||
+                charBeforeCursor.category == CharCategory.SURROGATE
+            )
+        return if (needsSpace) " $text" else text
     }
 }
 

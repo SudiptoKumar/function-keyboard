@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.io
 
+import android.util.Log
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.StringFormat
 import kotlinx.serialization.decodeFromString
@@ -24,7 +25,6 @@ import kotlinx.serialization.json.Json
 import okio.IOException
 import okio.Path.Companion.toPath
 import okio.buffer
-import okio.openZip
 import okio.sink
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -92,25 +92,29 @@ fun Storage.deleteAllWorkspaces() {
     deleteContents(WORKSPACES_BASE_REF)
 }
 
-fun Storage.unzip(srcRef: FlorisRef, dstRef: FlorisRef) {
+/**
+ * Unzips with containment and caps: every entry must resolve inside
+ * [dstRef] (zip-slip refused), entry count and total/file sizes are
+ * capped while streaming (zip bombs refused), for extension import and
+ * backup restore alike.
+ */
+fun Storage.unzip(
+    srcRef: FlorisRef,
+    dstRef: FlorisRef,
+    maxEntries: Int = MAX_UNZIP_ENTRIES,
+    maxTotalBytes: Long = MAX_UNZIP_TOTAL_BYTES,
+    maxFileBytes: Long = MAX_UNZIP_FILE_BYTES,
+) {
     val (srcFs, srcPath) = resolve(srcRef)
     val (dstFs, dstPath) = resolve(dstRef)
-    dstFs.createDirectories(dstPath)
-    val zipFs = srcFs.openZip(srcPath)
-    for (entry in zipFs.listRecursively(".".toPath())) {
-        val entryRel = entry.toString().removePrefix("/").toPath()
-        val meta = zipFs.metadata(entry)
-        if (meta.isDirectory) {
-            dstFs.createDirectories(dstPath / entryRel)
-        } else if (meta.isRegularFile) {
-            zipFs.source(entry).use { source ->
-                dstFs.sink(dstPath / entryRel).buffer().use { sink ->
-                    sink.writeAll(source)
-                }
-            }
-        } else {
-            throw IOException("invalid entry: '$entry'")
-        }
+    unzipPaths(
+        srcFs, srcPath, dstFs, dstPath, maxEntries, maxTotalBytes, maxFileBytes,
+    ) {
+        // Entry name is archive-controlled; log the skip, not the name.
+        Log.w(
+            "FunctionKeyboardStorage",
+            "skipping archive entry with percent-encoded separator in its name",
+        )
     }
 }
 

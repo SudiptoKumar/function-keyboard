@@ -841,27 +841,46 @@ class ImeController(
                 return
             }
             val context = FlorisApplication.getHack()
-            val selectedId = prefs.voice.language.get()
-            val model = VoiceCatalog.models.firstOrNull { it.id == selectedId }
-                ?.takeIf { VoiceModelStore.isInstalled(context, it) }
-                ?: VoiceCatalog.models.firstOrNull {
-                    VoiceModelStore.isInstalled(context, it)
-                }
-            if (model == null || !OfflineVoiceManager.hasMicPermission(context)) {
-                // Nothing to dictate with yet: take the user straight to
-                // the download section instead of failing silently.
+            if (!OfflineVoiceManager.hasMicPermission(context)) {
                 OfflineVoiceManager.showError(
-                    "Download a voice language in Settings > Voice input",
+                    "Microphone permission is off. Turn on Offline voice " +
+                        "in Settings > Voice input",
                 )
                 FlorisImeService.launchSettings()
                 return
             }
+            // Map a pre-1.5.0 selected language to its TinyASR pack.
+            // The selected pack is the only pack used: if it is not
+            // downloaded, prompt for it instead of silently dictating
+            // with some other installed language.
+            val selectedId = VoiceCatalog.migrateSelectedId(prefs.voice.language.get())
+                ?: prefs.voice.language.get()
+            val selected = VoiceCatalog.models.firstOrNull { it.id == selectedId }
+            val model = selected?.takeIf { VoiceModelStore.isInstalled(context, it) }
+            if (model == null) {
+                OfflineVoiceManager.showError(
+                    if (selected != null) {
+                        "${selected.englishName} voice is not downloaded yet. " +
+                            "Download it in Settings > Voice input"
+                    } else {
+                        "Download a voice language in Settings > Voice input"
+                    },
+                )
+                FlorisImeService.launchSettings()
+                return
+            }
+            val editorToken = state.editor.info.voiceEditorToken
             OfflineVoiceManager.start(
                 context = context,
                 model = model,
                 onFinal = { text ->
                     if (text.isNotBlank()) {
                         updateStateBlocking {
+                            // Commit only into the exact field dictation
+                            // started in, never a switched-to/password field.
+                            if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
+                                return@updateStateBlocking
+                            }
                             val charBefore = state.editor
                                 .getSurroundingText(1, 0).textBefore.lastOrNull()
                             val prepared = VoiceText.prepare(listOf(text), charBefore)

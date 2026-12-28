@@ -106,6 +106,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.extension.LocalExtensionContr
 import io.github.sudiptokumar.functionkeyboard.ime.io.AndroidStorage
 import io.github.sudiptokumar.functionkeyboard.ime.io.FlorisRef
 import io.github.sudiptokumar.functionkeyboard.ime.io.LocalStorageController
+import io.github.sudiptokumar.functionkeyboard.ime.io.StoragePaths
 import io.github.sudiptokumar.functionkeyboard.ime.io.createWorkspace
 import io.github.sudiptokumar.functionkeyboard.ime.io.queryFileName
 import io.github.sudiptokumar.functionkeyboard.ime.io.readJson
@@ -292,7 +293,15 @@ fun RestoreScreen(isSetup: Boolean) {
                 val clipboardItemsRef = clipboardFilesRef.subRef(BackupDefaults.CLIPBOARD_IMAGES_JSON_NAME)
                 if (storage.exists(clipboardItemsRef)) {
                     val clipboardItemsList = storage.readJson<List<ClipboardItem>>(clipboardItemsRef)
-                    for (item in clipboardItemsList.filter { it.type == ItemType.IMAGE }) {
+                    // Skip an item whose file id is unrepresentable
+                    // (percent-encoded separator) instead of failing
+                    // the whole restore on subRef's refusal.
+                    for (item in clipboardItemsList.filter {
+                        it.type == ItemType.IMAGE &&
+                            !StoragePaths.hasEncodedPathEscape(
+                                it.uri!!.path!!.split('/').last(),
+                            )
+                    }) {
                         ClipboardFileStorage.insertFileFromBackupIfNotExisting(
                             context,
                             clipboardFilesRef.subRef(
@@ -314,7 +323,15 @@ fun RestoreScreen(isSetup: Boolean) {
                 val clipboardItemsRef = clipboardFilesRef.subRef(BackupDefaults.CLIPBOARD_VIDEO_JSON_NAME)
                 if (storage.exists(clipboardItemsRef)) {
                     val clipboardItemsList = storage.readJson<List<ClipboardItem>>(clipboardItemsRef)
-                    for (item in clipboardItemsList.filter { it.type == ItemType.VIDEO }) {
+                    // Skip an item whose file id is unrepresentable
+                    // (percent-encoded separator) instead of failing
+                    // the whole restore on subRef's refusal.
+                    for (item in clipboardItemsList.filter {
+                        it.type == ItemType.VIDEO &&
+                            !StoragePaths.hasEncodedPathEscape(
+                                it.uri!!.path!!.split('/').last(),
+                            )
+                    }) {
                         ClipboardFileStorage.insertFileFromBackupIfNotExisting(
                             context,
                             clipboardFilesRef.subRef(

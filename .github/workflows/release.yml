@@ -38,6 +38,16 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Cache Rust (TinyASR native build)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lib/native/src/main/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('lib/native/src/main/rust/Cargo.lock', 'lib/native/src/main/rust/tinyasr/Cargo.toml') }}
+          restore-keys: rust-${{ runner.os }}-
+
       - name: Set up CMake and Ninja
         uses: lukka/get-cmake@v4.0.2
 
@@ -84,8 +94,6 @@ jobs:
             echo "::warning::Release signing secrets are not configured. Publishing a clearly named debug-signed APK instead, so the release is never empty. Add ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD secrets for signed releases."
           fi
 
-      - name: Fetch sherpa-onnx AAR (offline voice)
-        run: bash .github/scripts/fetch-sherpa.sh
 
       - name: Build signed release APK and AAB
         if: steps.signing.outputs.signed == 'true'
@@ -130,18 +138,13 @@ jobs:
 
           ${signing_note}
 
-          ### New in 1.4.2: Gboard twin key geometry
-          - Key width, height, row distance, side/bottom margins and corner radius measured against Gboard on the same phone and matched (keys were 17% too tall)
-          - Same design, colours, function row and suggestion strip; your custom keyboard resize ratio is preserved on upgrade
-
-          ### Also included from 1.4.1: 30 offline voice languages
-          - Settings > Voice input: search, Installed group first, then Available; Bangla and English first, then A-Z
-          - Streaming (words live): Bangla, English, Hindi, Urdu, Tamil, Telugu (experimental), Turkish (beta), Russian, Mandarin Chinese, Indonesian, French
-          - Phrase (text after you pause): Spanish, German, Portuguese, Vietnamese, Korean, Thai, Japanese, Marathi, Punjabi, Gujarati, Malayalam, Nepali, Assamese, Odia
-          - One shared 104 MB download with automatic language: Arabic, Persian, Sinhala, Malay, Filipino. Hindi/Urdu/Tamil/Telugu also share one download
-          - Download only what you choose (23.5-197.7 MB per language); progress, checksum verification, installed state, delete with shared-pack warning, storage used, Wi-Fi-only option
-          - Dictate on-device even in airplane mode, no Google app needed; Test voice in settings. Bangla/English models from 1.4.0 stay installed
-          - Honest limits: phrase languages show text after a pause, not live; large Indic models are 197.7 MB; quality varies by language and is labelled in the list
+          ### New in 1.5.0: TinyASR offline voice, 73 languages
+          - Offline voice now uses TinyASR (Telegram's open-source speech models): 38 downloadable packs covering 73 languages, every pack streaming with live words, punctuation and capitalization
+          - Bangla and English first in Settings > Voice input, then search or browse; multi-language packs detect the spoken language on your phone
+          - Each pack is about 30-40 MB; shared helper models (about 6.5 MB) download once with the first pack. Progress, cancel, resume, checksum verification, delete, storage used, Wi-Fi-only option
+          - Old voice models from 1.4.x are removed on upgrade and your selected language is mapped to its new pack where one exists - download it once, then dictate fully offline, even in airplane mode
+          - License: Function Keyboard is now GPL-3.0-or-later (TinyASR is GPL). FlorisBoard parts remain Apache-2.0 with attribution. Source: https://github.com/SudiptoKumar/function-keyboard
+          - Honest limits: this is a test candidate; voice quality varies by language and device and is labelled in the list where known
 
           ### Also included
           - Learn from typing switch and Forget learned words; terminal-aware mode for Termux/SSH/code
@@ -154,7 +157,7 @@ jobs:
           - Many languages with easy add (including Bangla Unijoy), emoji search, themes, incognito, backup/restore
 
           ### Privacy
-          Your typing never leaves your phone. No ads, no analytics, no account. Internet is used only to download a voice language you choose - tap Download, that model file comes from Hugging Face, nothing about you or your typing is ever sent. After download, voice works fully offline, even in airplane mode. Microphone permission is asked only when you turn on Offline voice; audio is never stored or sent.
+          Your typing is never sent anywhere. No ads, no analytics, no account. Internet is used only to download a voice language you choose - tap Download, that model file comes from Hugging Face, nothing about you or your typing is ever sent. After download, voice works fully offline, even in airplane mode. The only way your settings and personal dictionary move to another phone is Android's direct device-to-device transfer when you set up a new phone (phone-to-phone, never cloud backup), or a backup file you export yourself. Microphone permission is asked only when you turn on Offline voice; audio is never stored or sent.
 
           ### Install
           1. Download the APK below.
@@ -163,7 +166,7 @@ jobs:
           4. For offline voice: Settings > Voice input > Offline voice > Download a language > Test voice.
           Requires Android 8.0 or newer, 64-bit (arm64/x86_64). Installing over an older Function Keyboard keeps your settings.
 
-          Based on FlorisBoard (Apache-2.0); offline voice uses sherpa-onnx (Apache-2.0). See README attribution.
+          Based on FlorisBoard (Apache-2.0); offline voice uses TinyASR (GPL-3.0-or-later). See README and NOTICE attribution.
           Contact: GitHub issues - https://x.com/SudiptoKarn - https://sudiptokumar.vercel.app - https://buymeacoffee.com/sudiptokumar"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" dist/* --clobber

@@ -1,0 +1,14 @@
+{
+  "uniqueId": "florisboard",
+  "name": "FlorisBoard (keyboard engine, layouts, themes)",
+  "developers": [
+    {
+      "name": "The FlorisBoard Contributors",
+      "organisationUrl": "https://github.com/florisboard"
+    }
+  ],
+  "website": "https://github.com/florisboard/florisboard",
+  "licenses": [
+    "apache-2.0"
+  ]
+}

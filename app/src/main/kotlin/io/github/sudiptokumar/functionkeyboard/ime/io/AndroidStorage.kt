@@ -47,14 +47,14 @@ class AndroidStorage(
             }
             ref.isCache -> {
                 val base = context.cacheDir.toOkioPath()
-                val path = (base / ref.okioRelPath).normalized()
-                // TODO startsWith check
+                val path = StoragePaths.containedPath(base, ref.okioRelPath)
+                    ?: throw IOException("cache ref escapes cache storage")
                 systemFs to path
             }
             ref.isInternal -> {
                 val base = context.filesDir.toOkioPath()
-                val path = (base / ref.okioRelPath).normalized()
-                // TODO startsWith check
+                val path = StoragePaths.containedPath(base, ref.okioRelPath)
+                    ?: throw IOException("internal ref escapes internal storage")
                 systemFs to path
             }
             ref.scheme == "content" -> {

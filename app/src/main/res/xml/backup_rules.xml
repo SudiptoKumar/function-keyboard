@@ -1,12 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Legacy Auto Backup (cloud): nothing is backed up. Learned words,
+     macros and settings never leave the phone through cloud backup.
+     The in-app backup export still writes a file only where the user
+     chooses. -->
 <full-backup-content>
-    <include
-        domain="root"
-        path="jetpref_datastore"/>
-    <include
-        domain="file"
-        path="ime"/>
-    <include
-        domain="database"
-        path="floris_user_dictionary"/>
 </full-backup-content>

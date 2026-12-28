@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.io
 
+import android.util.Log
 import okio.FileMetadata
 import okio.FileSystem
 import okio.IOException
@@ -60,12 +61,34 @@ abstract class Storage {
 
     fun list(ref: FlorisRef): List<FlorisRef> {
         val (fs, path) = resolve(ref)
-        return fs.list(path).map { ref.subRef(it.name) }
+        return representableRefs(ref, fs.list(path).map { it.name })
     }
 
     fun listOrNull(ref: FlorisRef): List<FlorisRef>? {
         val (fs, path) = resolve(ref)
-        return fs.listOrNull(path)?.map { ref.subRef(it.name) }
+        return fs.listOrNull(path)?.let { entries ->
+            representableRefs(ref, entries.map { it.name })
+        }
+    }
+
+    /**
+     * Maps entry names to sub-refs, skipping any name that cannot be
+     * represented (percent-encoded separator/dot segment). One bad
+     * file or directory name must never crash or empty a whole
+     * listing; good entries are returned as before. The skipped
+     * entry stays on disk, it is only invisible through this API.
+     * Names are not logged (they may be the user's own file names).
+     */
+    private fun representableRefs(ref: FlorisRef, names: List<String>): List<FlorisRef> {
+        return StoragePaths.filterRepresentableEntryNames(names) {
+            Log.w(TAG, "skipping unrepresentable entry name in listing")
+        }.mapNotNull { name ->
+            runCatching { ref.subRef(name) }
+                .onFailure {
+                    Log.w(TAG, "skipping entry that cannot be a sub-ref")
+                }
+                .getOrNull()
+        }
     }
 
     fun metadataOrNull(ref: FlorisRef): FileMetadata? {
@@ -162,5 +185,9 @@ abstract class Storage {
         } else {
             throw IOException("atomic move requires same fs, but was different: srcFs=$srcFs, dstFs=$dstFs")
         }
+    }
+
+    private companion object {
+        const val TAG = "FunctionKeyboardStorage"
     }
 }

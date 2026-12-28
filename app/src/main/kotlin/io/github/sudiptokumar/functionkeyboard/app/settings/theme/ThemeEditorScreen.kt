@@ -172,24 +172,27 @@ fun ThemeEditorScreen(
     var stylesheetEditorFailure by remember { mutableStateOf<Throwable?>(null) }
     val stylesheetEditor = remember(stylesheetLoadingStrategy) {
         stylesheetEditorFailure = null
-        val stylesheetPath = stylesheetComponent.stylesheetPath()
-        val stylesheetRef = workspaceRef.subRef(stylesheetPath)
-        val stylesheetEditor = if (storage.exists(stylesheetRef)) {
-            try {
+        // stylesheetPath comes from the extension manifest and may be
+        // unrepresentable (percent-encoded separator): subRef refuses
+        // it, and that refusal must land in the failure dialog below,
+        // not crash opening the editor.
+        val stylesheetEditor = try {
+            val stylesheetRef = workspaceRef.subRef(stylesheetComponent.stylesheetPath())
+            if (storage.exists(stylesheetRef)) {
                 val stylesheetJsonText = storage.readText(stylesheetRef)
                 val config = when (stylesheetLoadingStrategy) {
                     StylesheetLoadingStrategy.TRY_LOAD_OR_PARSE_LENIENT -> LenientConfig
                     else -> PrettyPrintConfig
                 }
                 SnyggStylesheet.fromJson(stylesheetJsonText, config).getOrThrow().edit(CustomRuleComparator)
-            } catch (error: Throwable) {
-                stylesheetEditorFailure = when (stylesheetLoadingStrategy) {
-                    StylesheetLoadingStrategy.TRY_LOAD_OR_ASK_ON_CONFLICT -> error
-                    else -> null
-                }
+            } else {
                 SnyggStylesheetEditor(SnyggStylesheet.SCHEMA_V2, comparator = CustomRuleComparator)
             }
-        } else {
+        } catch (error: Throwable) {
+            stylesheetEditorFailure = when (stylesheetLoadingStrategy) {
+                StylesheetLoadingStrategy.TRY_LOAD_OR_ASK_ON_CONFLICT -> error
+                else -> null
+            }
             SnyggStylesheetEditor(SnyggStylesheet.SCHEMA_V2, comparator = CustomRuleComparator)
         }
         stylesheetEditor.rules.putIfAbsent(SnyggAnnotationRule.Defines, SnyggSinglePropertySetEditor())
@@ -228,8 +231,14 @@ fun ThemeEditorScreen(
 
     fun handleBackPress() {
         // TODO proper error handling
-        val stylesheetText = stylesheetEditor.build().toJson().getOrThrow()
-        storage.writeText(workspaceRef.subRef(stylesheetComponent.stylesheetPath()), stylesheetText)
+        // An unrepresentable stylesheetPath (percent-encoded
+        // separator in the manifest) is refused by subRef; leaving
+        // the editor must not crash on it. The load path above has
+        // already shown the failure dialog for such a component.
+        runCatching {
+            val stylesheetText = stylesheetEditor.build().toJson().getOrThrow()
+            storage.writeText(workspaceRef.subRef(stylesheetComponent.stylesheetPath()), stylesheetText)
+        }
         onUpdate(stylesheetComponent)
     }
 

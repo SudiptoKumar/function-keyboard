@@ -7,11 +7,11 @@
 **Esc, Tab, Ctrl, Alt and F1–F12 — a full function row for every text field.**
 
 [![Latest release](https://img.shields.io/github/v/release/SudiptoKumar/function-keyboard?label=release&color=blue)](https://github.com/SudiptoKumar/function-keyboard/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-green.svg)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green.svg)](LICENSE)
 [![Android](https://img.shields.io/badge/Android-8.0%2B-brightgreen.svg)](#requirements)
 [![Typing never sent](https://img.shields.io/badge/typing-never%20sent%20%7C%20no%20ads-orange.svg)](#privacy)
 
-### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.2)
+### [Download the latest APK](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.5.0)
 
 Free and open source · No ads · No account · Typing never sent
 
@@ -42,11 +42,14 @@ of a word. Function Keyboard adds a scrollable function row above a full
 daily-typing keyboard, so the same keyboard works for chat, code editors,
 SSH sessions and terminals.
 
-> **Your typing never leaves your phone.** No ads, no analytics, no
+> **Your typing is never sent anywhere.** No ads, no analytics, no
 > account. Internet is used only to download a voice language you choose —
 > tap Download, that model file comes from Hugging Face, nothing about you
 > or your typing is ever sent. After download, voice works fully offline,
-> even in airplane mode.
+> even in airplane mode. The only way your settings and personal
+> dictionary move to another phone is Android's direct device-to-device
+> transfer when you set up a new phone (phone-to-phone, never cloud
+> backup), or a backup file you export yourself.
 
 Suggestions, autocorrection and word learning all happen on your device.
 
@@ -116,30 +119,29 @@ Suggestions, autocorrection and word learning all happen on your device.
   clear-system-clipboard action
 - ✔ Emoji panel with search
 - ✔ Voice typing your way: **System voice** (default, your phone's voice
-  service) or **Offline voice** — download a voice language in
+  service) or **Offline voice** — download a voice pack in
   **Settings → Voice input** and dictate on-device, even in airplane
-  mode, no Google app needed. 30 offline voice languages (below);
-  Bangla is best for short messages in clear, standard Bangla
+  mode, no Google app needed. 38 TinyASR packs covering 73 languages
+  (below), all streaming with punctuation
 
-#### Offline voice languages
+#### Offline voice languages (TinyASR)
 
-Download only the languages you choose. **Streaming** languages show
-words live while you speak; **Phrase** languages show the text after
-you pause. Sizes are the one-time download; shared packs are one
-download covering several languages.
+Download only the packs you choose (about 30–40 MB each; shared helper
+models about 6.5 MB download once with the first pack). Every pack
+streams words live while you speak, with punctuation and
+capitalization. Bangla and English are listed first; multi-language
+packs detect the spoken language on your phone.
 
-- Streaming: Bangla (28.4 MB), English (45.2 MB), Hindi (28.5 MB),
-  Urdu (28.5 MB), Tamil (28.5 MB), Telugu (28.5 MB, experimental) —
-  Hindi/Urdu/Tamil/Telugu share one download
-- Streaming: Turkish (23.5 MB, beta), Russian (28.6 MB),
-  Mandarin Chinese (31.0 MB), Indonesian (72.5 MB), French (129.8 MB)
-- Phrase: Spanish (131.7 MB), German (136.5 MB), Portuguese
-  (160.6 MB, shared pack), Vietnamese (77.1 MB), Korean (84.7 MB),
-  Thai (160.9 MB), Japanese (177.2 MB)
-- Phrase: Marathi, Punjabi, Gujarati, Malayalam, Nepali, Assamese and
-  Odia (197.7 MB each, large downloads)
-- Phrase, one shared 104.2 MB download with automatic language:
-  Arabic, Persian, Sinhala, Malay and Filipino
+- Bangla (35.8 MB) and English + Spanish + Italian + Portuguese
+  (32.2 MB) first
+- Also: Arabic, Hindi + Marathi + Urdu, Tamil + Telugu + Kannada +
+  Malayalam, Gujarati + Bangla + Punjabi + Sinhala + Odia + Assamese,
+  French + German, Russian/Ukrainian, Mandarin Chinese, Cantonese,
+  Japanese, Korean, Turkish + Azerbaijani, Indonesian + Malay,
+  Vietnamese, Thai + Lao, Persian, Hebrew, Greek, and more — 38 packs,
+  73 languages in total, searchable in the app
+- Quality varies by language; known author word-error rates are shown
+  in the app list (for example Bangla 14.4 FLEURS / 9.9 Common Voice)
 - ✔ Quick-action bar: clipboard, emoji, select all, copy, paste, cut,
   settings, switch language, one-handed, floating, undo, redo, incognito
   and more, in your own order
@@ -161,10 +163,10 @@ download covering several languages.
 
 ## Tech stack
 
-- **Platform** — Android 8.0+
+- **Platform** — Android 8.0+ (64-bit arm64/x86_64)
 - **Language** — Kotlin
 - **Privacy** — Typing/audio never sent, no ads, no analytics; internet only for voice model downloads you tap
-- **Distribution** — GitHub Releases APK, Apache-2.0
+- **Distribution** — GitHub Releases APK/AAB, GPL-3.0-or-later
 
 
 ## Project structure
@@ -182,11 +184,14 @@ docs/   Icon and screenshots
 
 ## Privacy
 
-**Your typing never leaves your phone.** No ads, no analytics, no
+**Your typing is never sent anywhere.** No ads, no analytics, no
 account. Internet is used only to download a voice language you choose —
 tap Download, that model file comes from Hugging Face, nothing about you
 or your typing is ever sent. After download, voice works fully offline,
-even in airplane mode.
+even in airplane mode. The only way your settings and personal
+dictionary move to another phone is Android's direct device-to-device
+transfer when you set up a new phone (phone-to-phone, never cloud
+backup), or a backup file you export yourself.
 
 Permissions, complete list:
 
@@ -205,7 +210,7 @@ portfolio, Buy Me a Coffee) only open when you tap them, in your browser.
 ## Install
 
 1. Download the APK from the
-   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.4.2).
+   [latest release](https://github.com/SudiptoKumar/function-keyboard/releases/tag/v1.5.0).
 2. Open the APK and allow installation from your browser/files app if
    Android asks.
 3. Open Function Keyboard and follow the setup: enable the keyboard, then
@@ -214,7 +219,7 @@ portfolio, Buy Me a Coffee) only open when you tap them, in your browser.
 
 ## Requirements
 
-- Android 8.0 or newer (API 26+)
+- Android 8.0 or newer (API 26+), 64-bit device (arm64 or x86_64)
 - Package: `io.github.sudiptokumar.functionkeyboard`
 
 ## FAQ
@@ -254,12 +259,11 @@ releases. Play Store release is on the roadmap.
 ```bash
 git clone https://github.com/SudiptoKumar/function-keyboard.git
 cd function-keyboard
-bash .github/scripts/fetch-sherpa.sh   # pinned offline-voice runtime AAR
-./gradlew assembleDebug        # debug APK
+./gradlew assembleDebug        # debug APK (needs Rust toolchain for TinyASR)
 ./gradlew testDebugUnitTest    # unit tests, incl. the autocorrect typo suite
 ```
 
-Requires JDK 17 and the Android SDK (compile SDK 37). Issues and pull
+Requires JDK 17, the Android SDK (compile SDK 37) and a Rust toolchain (rustup) for the vendored TinyASR native library. Issues and pull
 requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Credits
@@ -274,10 +278,12 @@ are kept throughout the source. Function Keyboard is not affiliated with
 or endorsed by the FlorisBoard project; please report Function Keyboard
 issues in this repository, not upstream.
 
-Offline voice uses [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-(Apache-2.0) with ONNX Runtime (MIT). Voice models are Apache-2.0, MIT
-or CC-BY-4.0 (the license is shown in the app catalog) and download
-from Hugging Face only when you tap Download.
+Offline voice uses [TinyASR](https://github.com/dkaraush/tinyasr)
+(GPL-3.0-or-later, vendored pinned source) with model packs from
+[TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)
+(GPL-3.0-or-later) and Silero VAD, downloaded from Hugging Face only
+when you tap Download. See [NOTICE.md](NOTICE.md) for full credits.
+Function Keyboard is not affiliated with or endorsed by Telegram.
 
 Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
 
@@ -288,4 +294,4 @@ Made by [Sudipto Kumar (Karn)](https://sudiptokumar.vercel.app):
 
 ## License
 
-Apache License 2.0 — see [LICENSE](LICENSE).
+GNU General Public License v3.0 or later (GPL-3.0-or-later) — see [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md). FlorisBoard parts remain Apache-2.0 with attribution.

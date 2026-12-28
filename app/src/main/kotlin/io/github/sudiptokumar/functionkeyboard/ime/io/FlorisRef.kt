@@ -268,9 +268,27 @@ value class FlorisRef private constructor(val uri: Uri) : SourceFileRef {
      * @return The newly constructed reference.
      */
     fun subRef(relPathStr: String): FlorisRef {
+        // Percent-encoded separators/dots ("%2f", "%5c", "%2e%2e",
+        // double-encoded too) pass literal segment checks, then
+        // uri.path decodes them into a traversal. Refuse them here so
+        // no caller (import display name, theme stylesheet path, ...)
+        // can escape the parent ref through encoding.
+        require(!StoragePaths.hasEncodedPathEscape(relPathStr)) {
+            "subRef path must not contain percent-encoded separators"
+        }
         val relPath = relPathStr.toPath(normalize = true)
         require(relPath.isRelative)
+        // A sub-ref must stay inside its parent: "../../x" from an
+        // attacker-controlled file name can never escape the workspace.
+        require(relPath.segments.none { it == ".." }) {
+            "subRef path must not contain .. segments"
+        }
         val newAbsPath = (okioAbsPath / relPath).normalized()
+        require(
+            newAbsPath.segments.size >= okioAbsPath.segments.size &&
+                newAbsPath.segments.subList(0, okioAbsPath.segments.size) ==
+                okioAbsPath.segments,
+        ) { "subRef path escapes its parent" }
         return from(uri.buildUpon().run {
             encodedPath(newAbsPath.toString())
             build()

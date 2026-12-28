@@ -24,7 +24,7 @@ import androidx.compose.runtime.collectAsState
 import dev.patrickgold.jetpref.datastore.model.PreferenceData
 import kotlinx.coroutines.flow.map
 
-@SuppressLint("StateFlowValueCalledInComposition")
+@SuppressLint("StateFlowValueCalledInComposition", "FlowOperatorInvokedInComposition")
 @Composable
 inline fun <V : Any, R : Any> PreferenceData<V>.observeAsTransformingState(
     crossinline transform: @DisallowComposableCalls (V) -> R,

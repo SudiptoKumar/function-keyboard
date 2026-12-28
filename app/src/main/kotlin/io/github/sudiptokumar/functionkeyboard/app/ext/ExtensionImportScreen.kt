@@ -64,6 +64,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.io.AndroidStorage
 import io.github.sudiptokumar.functionkeyboard.ime.io.FlorisRef
 import io.github.sudiptokumar.functionkeyboard.ime.io.LocalStorageController
 import io.github.sudiptokumar.functionkeyboard.ime.io.createWorkspace
+import io.github.sudiptokumar.functionkeyboard.ime.io.StoragePaths
 import io.github.sudiptokumar.functionkeyboard.ime.io.queryFileName
 import io.github.sudiptokumar.functionkeyboard.ime.io.readFromUri
 import io.github.sudiptokumar.functionkeyboard.ime.io.readJson
@@ -185,7 +186,10 @@ fun ExtensionImportScreen(
             return@launch
         }
         importFiles[id] = ImportFile.Processing(uri, null, workspaceRef)
-        val fileName = (storage as AndroidStorage).queryFileName(uri)?.trim()
+        // DISPLAY_NAME is attacker-controlled: basename only, never a path.
+        val fileName = StoragePaths.sanitizeFileName(
+            (storage as AndroidStorage).queryFileName(uri),
+        )
         if (fileName.isNullOrEmpty()) {
             importFiles[id] = ImportFile.Failure(
                 uri = uri,

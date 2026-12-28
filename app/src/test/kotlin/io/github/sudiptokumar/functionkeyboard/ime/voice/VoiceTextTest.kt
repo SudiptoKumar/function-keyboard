@@ -28,11 +28,13 @@ class VoiceTextTest : FunSpec({
         VoiceText.prepare(emptyList(), null) shouldBe null
     }
 
-    test("leading space only after letter or digit") {
+    test("leading space after word char or closing punctuation") {
         VoiceText.prepare(listOf("world"), 'o') shouldBe " world"
         VoiceText.prepare(listOf("world"), '5') shouldBe " world"
         VoiceText.prepare(listOf("world"), ' ') shouldBe "world"
-        VoiceText.prepare(listOf("world"), '.') shouldBe "world"
+        VoiceText.prepare(listOf("Start"), '.') shouldBe " Start"
+        VoiceText.prepare(listOf("Hello"), ')') shouldBe " Hello"
+        VoiceText.prepare(listOf("world"), '(') shouldBe "world"
         VoiceText.prepare(listOf("world"), null) shouldBe "world"
     }
 })
