@@ -41,6 +41,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.nlp.NlpManager
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.GlideTypingManager
 import io.github.sudiptokumar.functionkeyboard.ime.theme.SystemThemeMode
 import io.github.sudiptokumar.functionkeyboard.ime.theme.ThemeController
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.lib.crashutility.CrashUtility
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.Flog
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -66,10 +67,18 @@ private var FlorisApplicationReference = WeakReference<FlorisApplication?>(null)
 @Suppress("unused")
 class FlorisApplication : Application() {
     companion object {
+        /** False when the native library cannot load (wrong ABI etc.):
+         *  the keyboard still runs; only offline voice is unavailable. */
+        @Volatile var nativeLibraryLoaded: Boolean = false
+            private set
+
         init {
             try {
                 System.loadLibrary("fl_native")
-            } catch (_: Exception) {
+                nativeLibraryLoaded = true
+            } catch (_: Throwable) {
+                // UnsatisfiedLinkError is an Error, not an Exception.
+                nativeLibraryLoaded = false
             }
         }
 
@@ -94,6 +103,12 @@ class FlorisApplication : Application() {
         super.onCreate()
         FlorisApplicationReference = WeakReference(this)
 
+        // v1.5.0 migration: delete pre-TinyASR voice model files.
+        // Settings and clipboard are untouched.
+        scope.launch {
+            runCatching { VoiceModelStore.cleanupLegacyModels(this@FlorisApplication) }
+        }
+
         try {
             Flog.install(
                 context = this,
@@ -114,7 +129,9 @@ class FlorisApplication : Application() {
             )
 
             FlorisEmojiCompat.init(this)
-            flogError { "dummy result: ${dummyAdd(3,4)}" }
+            if (nativeLibraryLoaded) {
+                flogError { "dummy result: ${dummyAdd(3,4)}" }
+            }
 
             if (!UserManagerCompat.isUserUnlocked(this)) {
                 cacheDir?.deleteContentsRecursively()
@@ -123,7 +140,7 @@ class FlorisApplication : Application() {
             }
 
             init()
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             CrashUtility.stageException(e)
             return
         }
@@ -141,12 +158,12 @@ class FlorisApplication : Application() {
                 context = this@FlorisApplication,
                 datastoreName = FlorisPreferenceModel.NAME,
             )
-            Log.i("PREFS", resultAppPrefs.toString())
+            // No prefs dump in logcat: macros/personal values stay private.
             val resultNoBackupPrefs = NoBackupPreferenceStore.initAndroid(
                 context = this@FlorisApplication,
                 datastoreName = NoBackupPreferenceModel.NAME,
             )
-            Log.i("PREFS", resultNoBackupPrefs.toString())
+            @Suppress("UNUSED_EXPRESSION") resultNoBackupPrefs
             preferenceStoreLoaded.value = true
         }
         clipboardManager.value.initializeForContext(this)

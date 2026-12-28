@@ -145,7 +145,7 @@ fun AboutScreen() {
                     shapes = ListItemDefaults.segmentedShapes(4, count),
                     icon = Icons.Outlined.Description,
                     title = stringRes(R.string.about__project_license__title),
-                    summary = stringRes(R.string.about__project_license__summary, "license_name" to "Apache 2.0"),
+                    summary = stringRes(R.string.about__project_license__summary, "license_name" to "GPL-3.0-or-later"),
                 )
                 Preference(
                     onClick = { navController.navigate(Routes.Settings.ThirdPartyLicenses) },

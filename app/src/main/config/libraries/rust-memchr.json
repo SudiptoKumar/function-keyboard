@@ -1,0 +1,14 @@
+{
+  "uniqueId": "rust-memchr",
+  "name": "memchr (Rust crate)",
+  "developers": [
+    {
+      "name": "Andrew Gallant"
+    }
+  ],
+  "website": "https://github.com/BurntSushi/memchr",
+  "licenses": [
+    "mit"
+  ],
+  "artifactVersion": "2.8.0"
+}

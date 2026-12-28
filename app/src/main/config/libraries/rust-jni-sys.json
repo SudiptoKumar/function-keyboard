@@ -1,0 +1,15 @@
+{
+  "uniqueId": "rust-jni-sys",
+  "name": "jni-sys (Rust crate)",
+  "developers": [
+    {
+      "name": "jni-rs contributors"
+    }
+  ],
+  "website": "https://github.com/jni-rs/jni-rs",
+  "licenses": [
+    "mit",
+    "apache-2.0"
+  ],
+  "artifactVersion": "0.3.0"
+}

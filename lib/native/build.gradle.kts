@@ -45,7 +45,10 @@ configure<LibraryExtension> {
         }
 
         ndk {
-            //abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+            // 64-bit only, matching the app ABI splits. TinyASR kernels
+            // use NEON/aarch64 instructions and do not build for
+            // armeabi-v7a; Play requires 64-bit native code.
+            abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
 

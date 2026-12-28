@@ -1,0 +1,13 @@
+{
+  "uniqueId": "silero-vad",
+  "name": "Silero VAD model",
+  "developers": [
+    {
+      "name": "Silero Team"
+    }
+  ],
+  "website": "https://github.com/snakers4/silero-vad",
+  "licenses": [
+    "mit"
+  ]
+}

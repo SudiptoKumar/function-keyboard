@@ -49,8 +49,8 @@
         android:theme="@style/FlorisAppTheme"
         tools:targetApi="tiramisu">
 
-        <!-- Allow app to be profiled for benchmarking and baseline profile generation -->
-        <profileable android:shell="true"/>
+        <!-- No <profileable> in release: shell must not profile a keyboard
+             holding typed text. Debug builds add it (src/debug). -->
 
         <!-- IME service -->
         <service

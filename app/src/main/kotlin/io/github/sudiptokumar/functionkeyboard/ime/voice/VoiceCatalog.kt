@@ -1,17 +1,15 @@
 /*
  * Copyright (C) 2026 The Function Keyboard Contributors
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
  */
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
@@ -20,69 +18,41 @@ import android.content.Context
 import java.io.File
 import java.util.Locale
 
-/** One downloadable file of a voice language model, pinned by SHA-256. */
+/** One downloadable model file, pinned by size and SHA-256. */
 data class VoiceModelFile(
     val name: String,
     val url: String,
     val sizeBytes: Long,
     val sha256: String,
-)
-
-/** How a voice model is decoded by sherpa-onnx. */
-enum class VoiceModelKind {
-    /** Live partials while speaking (OnlineRecognizer transducer). */
-    ONLINE_TRANSDUCER,
-    /** Phrase mode: record, then decode (OfflineRecognizer transducer). */
-    OFFLINE_TRANSDUCER,
-    /** Phrase mode, single-model NeMo CTC. */
-    OFFLINE_NEMO_CTC,
-    /** Phrase mode, Dolphin CTC, automatic language. */
-    OFFLINE_DOLPHIN,
-    /** Phrase mode, Whisper encoder/decoder. */
-    OFFLINE_WHISPER,
+) {
+    /** Name after safe decompression (models are data, never code). */
+    val installedName: String get() = name.removeSuffix(".gz")
+    val markerName: String get() = "$name.sha256"
 }
 
 /**
- * A downloadable offline voice language. Models are never bundled in the
- * APK; the user downloads only the languages they choose, and every file
- * is verified against its pinned SHA-256 before use.
- *
- * Languages that share one download share a [packId] storage folder:
- * Hindi/Urdu/Tamil/Telugu share the Indic-Lekhan encoder/decoder/tokens
- * (one small joiner per language), Arabic/Persian/Sinhala/Malay/Filipino
- * share the Dolphin pack, and Portuguese uses the shared Whisper pack.
- * Bangla ("bn") and English ("en") keep their v1.4.0 ids and folders, so
- * models downloaded in v1.4.0 stay installed.
+ * One downloadable TinyASR voice pack (TelegramMessenger/TinyASR on
+ * Hugging Face, GPL-3.0-or-later). A pack covers one or more languages;
+ * multi-language packs pick the spoken language on-device with tinylid.
+ * Models are never bundled in the APK; the user downloads only the packs
+ * they choose, and every file is verified against its pinned SHA-256.
  */
 data class VoiceLanguageModel(
     val id: String,
-    val languageCode: String,
+    val languageCodes: List<String>,
     val englishName: String,
     val nativeName: String,
-    /** Short honest quality label shown under the language name. */
     val qualityLabel: String,
-    val kind: VoiceModelKind,
-    /** Storage folder under voice-models; shared packs share one folder. */
     val packId: String,
-    val license: String,
-    val files: List<VoiceModelFile>,
-    /** File names inside the pack folder, for the recognizer config. */
-    val encoder: String = "",
-    val decoder: String = "",
-    val joiner: String = "",
-    /** Single-model file (NeMo CTC / Dolphin). */
-    val model: String = "",
-    val tokens: String = "tokens.txt",
-    val modelType: String = "",
+    val file: VoiceModelFile,
 ) {
-    val totalBytes: Long get() = files.sumOf { it.sizeBytes }
-    val totalMb: Long get() = (totalBytes + 999_999) / 1_000_000
+    val languageCode: String get() = languageCodes.first()
+    val files: List<VoiceModelFile> get() = listOf(file)
+    val totalBytes: Long get() = file.sizeBytes
     val sizeLabel: String
         get() = String.format(Locale.US, "%.1f MB", totalBytes / 1_000_000.0)
-    val isStreaming: Boolean get() = kind == VoiceModelKind.ONLINE_TRANSDUCER
-    /** "Streaming" = words appear live; "Phrase" = text after you pause. */
-    val modeLabel: String get() = if (isStreaming) "Streaming" else "Phrase"
-    val isSharedPack: Boolean get() = packId != id
+    val modeLabel: String get() = "Streaming"
+    val isMultiLanguage: Boolean get() = languageCodes.size > 1
 }
 
 /** Where downloaded voice models live (app-private storage). */
@@ -90,17 +60,33 @@ object VoiceModelStore {
     fun rootDir(context: Context): File = File(context.filesDir, "voice-models")
 
     fun modelDir(context: Context, model: VoiceLanguageModel): File =
-        File(rootDir(context), model.packId)
+        File(File(rootDir(context), "tinyasr"), model.packId)
 
-    fun isInstalled(context: Context, model: VoiceLanguageModel): Boolean {
-        val dir = modelDir(context, model)
-        return model.files.all { file ->
-            val f = File(dir, file.name)
-            f.isFile && f.length() == file.sizeBytes
-        }
+    fun helpersDir(context: Context): File = File(rootDir(context), "tinyasr-helpers")
+
+    fun isFileInstalled(dir: File, file: VoiceModelFile): Boolean {
+        val installed = File(dir, file.installedName)
+        val marker = File(dir, file.markerName)
+        if (!installed.isFile || installed.length() <= 0 || !marker.isFile) return false
+        val lines = runCatching { marker.readLines() }.getOrNull() ?: return false
+        if (!lines.firstOrNull()?.trim().equals(file.sha256, ignoreCase = true)) return false
+        // New installs record the decompressed length in the marker, so a
+        // later-truncated model no longer reports as installed. Markers
+        // from older installs (hash only) are still accepted.
+        val recordedLength = lines.getOrNull(1)?.trim()?.toLongOrNull()
+        return recordedLength == null || recordedLength == installed.length()
     }
 
-    /** Deletes the whole pack folder (all languages sharing it). */
+    fun isPackInstalled(context: Context, model: VoiceLanguageModel): Boolean =
+        isFileInstalled(modelDir(context, model), model.file)
+
+    fun helpersInstalled(context: Context): Boolean =
+        VoiceCatalog.helperFiles.all { isFileInstalled(helpersDir(context), it) }
+
+    /** A pack is usable only with the shared helper models present. */
+    fun isInstalled(context: Context, model: VoiceLanguageModel): Boolean =
+        isPackInstalled(context, model) && helpersInstalled(context)
+
     fun delete(context: Context, model: VoiceLanguageModel) {
         modelDir(context, model).deleteRecursively()
     }
@@ -110,1079 +96,630 @@ object VoiceModelStore {
         if (!root.exists()) return 0L
         return root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
     }
+
+    /**
+     * v1.4.2 migration: remove every pre-TinyASR model folder/file under
+     * the voice-models root (old sherpa-onnx packs), keeping only the
+     * TinyASR folders. Settings and clipboard live elsewhere and are
+     * untouched. Returns how many top-level entries were removed.
+     */
+    @Synchronized
+    fun cleanupLegacyModels(root: File): Int {
+        if (!root.isDirectory) return 0
+        // One-time migration only: after it has run, unknown folders
+        // under the voice root are left alone forever.
+        val marker = File(root, MIGRATION_MARKER)
+        if (marker.isFile) return 0
+        var removed = 0
+        root.listFiles()?.forEach { entry ->
+            if (entry.name != "tinyasr" && entry.name != "tinyasr-helpers" &&
+                entry.name != MIGRATION_MARKER
+            ) {
+                if (entry.deleteRecursively()) removed++
+            }
+        }
+        runCatching { marker.writeText("tinyasr") }
+        return removed
+    }
+
+    private const val MIGRATION_MARKER = ".tinyasr-migration-done"
+
+    fun cleanupLegacyModels(context: Context): Int = cleanupLegacyModels(rootDir(context))
 }
 
 /**
- * Downloadable voice languages. Every URL is pinned to a fixed revision
- * and every file to a SHA-256 verified live on 2026-12-20/21 (research
- * notes voice-catalog-verified.md, voice-lang-indic.md,
- * voice-lang-europe.md, voice-lang-asia-multi.md). Only models with a
- * verified free license (Apache-2.0 / MIT / CC-BY-4.0) are listed;
- * sherpa-onnx runtime is Apache-2.0, ONNX Runtime MIT.
- *
- * Italian/Dutch/Polish NeMo CTC exports were spike-tested and dropped:
- * their int8 graphs use ConvInteger with int8 weights, which the
- * sherpa-onnx ONNX Runtime cannot execute (decode spike 2026-12-21).
- * The same applies to the 140 MB all-int8 IndicConformer exports, so
- * Marathi/Punjabi/Gujarati/Malayalam use the larger MatMul-int8
- * IndicConformer exports, which decode in the spike. Kannada was
- * dropped for quality (59.5% WER).
+ * All 38 TinyASR packs plus the 3 shared helper models (Silero VAD,
+ * tinylid language ID, tinypar paragraph model), pinned to
+ * TelegramMessenger/TinyASR revision
+ * 7a22af6ecb5b28aab96afb92be6b528b079a4d7d. Sizes and SHA-256 values
+ * are the Hugging Face LFS object ids at that revision, fetched live
+ * from the HF tree API on 2026-12-28. Helpers (about 6.5 MB total)
+ * download once, with the first pack.
  */
 object VoiceCatalog {
+    const val HF_REVISION = "7a22af6ecb5b28aab96afb92be6b528b079a4d7d"
+
+    val helperFiles: List<VoiceModelFile> = listOf(
+        VoiceModelFile(
+            name = "silero_vad.onnx.gz",
+            url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/silero_vad.onnx.gz",
+            sizeBytes = 1_936_861,
+            sha256 = "4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13",
+        ),
+        VoiceModelFile(
+            name = "tinylid.bin.gz",
+            url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tinylid.bin.gz",
+            sizeBytes = 3_877_996,
+            sha256 = "40237963d6012b31ac8a62a3efe887f0a1a1a07ed6dd99bf0b3e48b739029876",
+        ),
+        VoiceModelFile(
+            name = "tinypar.tpar.gz",
+            url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tinypar.tpar.gz",
+            sizeBytes = 714_826,
+            sha256 = "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50",
+        ),
+    )
+
     val models: List<VoiceLanguageModel> = listOf(
         VoiceLanguageModel(
-            id = "bn",
-            languageCode = "bn",
-            englishName = "Bangla",
-            nativeName = "বাংলা",
-            qualityLabel = "Good for short messages, clear standard Bangla",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "bn",
-            license = "Apache-2.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.onnx",
-            joiner = "joiner.onnx",
-            tokens = "tokens.txt",
-            modelType = "zipformer2",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/mobilebytesensei/betterflow-bengali-streaming-transducer/resolve/26dc81d47304b17e87f896c27ed1aa659a65273a/encoder.int8.onnx",
-                    sizeBytes = 25_254_760,
-                    sha256 = "b1de4b93160bdf589bee7da2b085ffdf220da49a40f0af49d73598bbd1fc0247",
-                ),
-                VoiceModelFile(
-                    name = "decoder.onnx",
-                    url = "https://huggingface.co/mobilebytesensei/betterflow-bengali-streaming-transducer/resolve/26dc81d47304b17e87f896c27ed1aa659a65273a/decoder.onnx",
-                    sizeBytes = 2_093_080,
-                    sha256 = "fc03e8ca154593b95748198a56de115d4e6048d97c41692f93dfefb05f3693b4",
-                ),
-                VoiceModelFile(
-                    name = "joiner.onnx",
-                    url = "https://huggingface.co/mobilebytesensei/betterflow-bengali-streaming-transducer/resolve/26dc81d47304b17e87f896c27ed1aa659a65273a/joiner.onnx",
-                    sizeBytes = 1_026_462,
-                    sha256 = "1df7319f4f9c36d7130cacaf629e1d52e904070e7a14bca9d4f209edeb162da6",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/mobilebytesensei/betterflow-bengali-streaming-transducer/resolve/26dc81d47304b17e87f896c27ed1aa659a65273a/tokens.txt",
-                    sizeBytes = 6_252,
-                    sha256 = "6f3a4d64d7da07e7dd7f3fd679e07607be3ec149d1b807726dbb8bbcc80a9fe1",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "en",
-            languageCode = "en",
-            englishName = "English",
-            nativeName = "English",
-            qualityLabel = "Fast, clear English",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "en",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-99-avg-1.int8.onnx",
-            decoder = "decoder-epoch-99-avg-1.onnx",
-            joiner = "joiner-epoch-99-avg-1.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/encoder-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 42_845_182,
-                    sha256 = "3810755ce7c3ab26b42a8bcf39d191308fa27fb0f53358823ba46141d03b7eb3",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-99-avg-1.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/decoder-epoch-99-avg-1.onnx",
-                    sizeBytes = 2_092_272,
-                    sha256 = "45a7f940ecfb53d89fa270ad11b88b961e53a317203eb24b1c8e95ed208b0f30",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/joiner-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 259_572,
-                    sha256 = "e085d73b593cf9b0707f370dbd656d58327d3fe36d80d849202ef81df02cb01e",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17/resolve/d42f2d9f7ca24806fb667456a18a9f1b60f70d16/tokens.txt",
-                    sizeBytes = 5_048,
-                    sha256 = "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb",
-                ),
+            id = "am",
+            languageCodes = listOf("am"),
+            englishName = "Amharic",
+            nativeName = "አማርኛ",
+            qualityLabel = "Streaming with punctuation",
+            packId = "am",
+            file = VoiceModelFile(
+                name = "am.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/am.tzf.gz",
+                sizeBytes = 36_730_123,
+                sha256 = "51a75b6df8bdc1b1d220015c5a9849499dfe63b8e1c59b7e9d4fa5777f6bb827",
             ),
         ),
         VoiceLanguageModel(
             id = "ar",
-            languageCode = "ar",
+            languageCodes = listOf("ar"),
             englishName = "Arabic",
             nativeName = "العربية",
-            qualityLabel = "Shared pack — one download covers these; auto language",
-            kind = VoiceModelKind.OFFLINE_DOLPHIN,
-            packId = "dolphin-base",
-            license = "Apache-2.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/model.int8.onnx",
-                    sizeBytes = 103_729_802,
-                    sha256 = "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/tokens.txt",
-                    sizeBytes = 504_662,
-                    sha256 = "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
-                ),
+            qualityLabel = "Streaming with punctuation. Author WER about 5.0",
+            packId = "ar",
+            file = VoiceModelFile(
+                name = "ar.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ar.tzf.gz",
+                sizeBytes = 31_288_180,
+                sha256 = "ab77dcb6a17fd2b4b0d0ecf1534f6b1147ab28dbabcd6e5a4c4340bdd5eeb4e3",
             ),
         ),
         VoiceLanguageModel(
-            id = "as",
-            languageCode = "as",
-            englishName = "Assamese",
-            nativeName = "অসমীয়া",
-            qualityLabel = "Large download",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "as",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/as/model.int8.onnx",
-                    sizeBytes = 197_595_509,
-                    sha256 = "b8c027e8ab6c9f64417a879b85c61254aefc3557b1875bf793fb5a33abb20426",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
+            id = "be",
+            languageCodes = listOf("be"),
+            englishName = "Belarusian",
+            nativeName = "Беларуская",
+            qualityLabel = "Streaming with punctuation",
+            packId = "be",
+            file = VoiceModelFile(
+                name = "be.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/be.tzf.gz",
+                sizeBytes = 36_771_925,
+                sha256 = "550c75a2e67f7d9a8f9a294a30d174ea3d4e6823035ce7905581f034c406f744",
             ),
         ),
         VoiceLanguageModel(
-            id = "fil",
-            languageCode = "fil",
-            englishName = "Filipino",
-            nativeName = "Filipino",
-            qualityLabel = "Shared pack — one download covers these; auto language",
-            kind = VoiceModelKind.OFFLINE_DOLPHIN,
-            packId = "dolphin-base",
-            license = "Apache-2.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/model.int8.onnx",
-                    sizeBytes = 103_729_802,
-                    sha256 = "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/tokens.txt",
-                    sizeBytes = 504_662,
-                    sha256 = "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
-                ),
+            id = "bg-sr-hr-bs-sl-mk",
+            languageCodes = listOf("bg", "sr", "hr", "bs", "sl", "mk"),
+            englishName = "Bulgarian + Serbian + Croatian + Bosnian + Slovenian + Macedonian",
+            nativeName = "Български · Српски · Hrvatski · Bosanski · Slovenščina · Македонски",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "bg-sr-hr-bs-sl-mk",
+            file = VoiceModelFile(
+                name = "bg-sr-hr-bs-sl-mk.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/bg-sr-hr-bs-sl-mk.tzf.gz",
+                sizeBytes = 36_792_910,
+                sha256 = "5a0818f88129b4ca15a6e5684901329a056661d9b8b8025d69ac8bb242d9d189",
             ),
         ),
         VoiceLanguageModel(
-            id = "fr",
-            languageCode = "fr",
-            englishName = "French",
-            nativeName = "Français",
-            qualityLabel = "Quality model",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "fr",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-29-avg-9-with-averaged-model.int8.onnx",
-            decoder = "decoder-epoch-29-avg-9-with-averaged-model.onnx",
-            joiner = "joiner-epoch-29-avg-9-with-averaged-model.onnx",
-            tokens = "tokens.txt",
-            modelType = "zipformer2",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-29-avg-9-with-averaged-model.int8.onnx",
-                    url = "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/3db9565d9633758d6b87b9a7b3dc09ebfb6b2c73/encoder-epoch-29-avg-9-with-averaged-model.int8.onnx",
-                    sizeBytes = 126_655_903,
-                    sha256 = "47a94a7fdc8dff63d708be4ea0535747640224467f91e238311f1ddbdd09327e",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-29-avg-9-with-averaged-model.onnx",
-                    url = "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/3db9565d9633758d6b87b9a7b3dc09ebfb6b2c73/decoder-epoch-29-avg-9-with-averaged-model.onnx",
-                    sizeBytes = 2_092_272,
-                    sha256 = "3ef2840b684440e26382af87b2174d25732a9f113f1965cd8abba7ffc5d033fb",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-29-avg-9-with-averaged-model.onnx",
-                    url = "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/3db9565d9633758d6b87b9a7b3dc09ebfb6b2c73/joiner-epoch-29-avg-9-with-averaged-model.onnx",
-                    sizeBytes = 1_026_462,
-                    sha256 = "7c40deab303e1d5fe92c87a691e72819a8c385a58ad5c6f5ee6f6315a973d167",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/shaojieli/sherpa-onnx-streaming-zipformer-fr-2023-04-14/resolve/3db9565d9633758d6b87b9a7b3dc09ebfb6b2c73/tokens.txt",
-                    sizeBytes = 4_819,
-                    sha256 = "37fb3f2a7bcb85e5fff3f1f66be04e6fbb05077a22f56d177fe85704e945fb31",
-                ),
+            id = "bn",
+            languageCodes = listOf("bn"),
+            englishName = "Bangla",
+            nativeName = "বাংলা",
+            qualityLabel = "Streaming with punctuation. Author WER 14.4 FLEURS / 9.9 Common Voice",
+            packId = "bn",
+            file = VoiceModelFile(
+                name = "bn.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/bn.tzf.gz",
+                sizeBytes = 35_834_382,
+                sha256 = "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791",
             ),
         ),
         VoiceLanguageModel(
-            id = "de",
-            languageCode = "de",
-            englishName = "German",
-            nativeName = "Deutsch",
-            qualityLabel = "Quality, with punctuation",
-            kind = VoiceModelKind.OFFLINE_TRANSDUCER,
-            packId = "de",
-            license = "CC-BY-4.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "nemo_transducer",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-stt_de_fastconformer_hybrid_large_pc-int8/resolve/df32693bc4328136c455af24035a5ee1ec708df0/encoder.int8.onnx",
-                    sizeBytes = 131_114_014,
-                    sha256 = "10fbb959c36c461afb02ea87c109119eb001f30e91a130663bd6d5bbcba74ba9",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-stt_de_fastconformer_hybrid_large_pc-int8/resolve/df32693bc4328136c455af24035a5ee1ec708df0/decoder.int8.onnx",
-                    sizeBytes = 3_955_863,
-                    sha256 = "4633a4b0a3f21f7ace4df02e772f5b5e63d45f84a71ee1e2660998fc4beb46ad",
-                ),
-                VoiceModelFile(
-                    name = "joiner.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-stt_de_fastconformer_hybrid_large_pc-int8/resolve/df32693bc4328136c455af24035a5ee1ec708df0/joiner.int8.onnx",
-                    sizeBytes = 1_408_183,
-                    sha256 = "80f493f2885f6ccbd9cf9c20f4b6c616c2eb6dae48df6a5d4a0653354f7fe66b",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-stt_de_fastconformer_hybrid_large_pc-int8/resolve/df32693bc4328136c455af24035a5ee1ec708df0/tokens.txt",
-                    sizeBytes = 10_686,
-                    sha256 = "abb1136142604d6d1766ad5060bd4f4b1048d7a096cd094b2d40eec3e666be9f",
-                ),
+            id = "el",
+            languageCodes = listOf("el"),
+            englishName = "Greek",
+            nativeName = "Ελληνικά",
+            qualityLabel = "Streaming with punctuation",
+            packId = "el",
+            file = VoiceModelFile(
+                name = "el.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/el.tzf.gz",
+                sizeBytes = 35_845_004,
+                sha256 = "d3f8672c1908d2bcc34c92ee33b32ea89deea0c0e94559b923d5b4a7f3cc2361",
             ),
         ),
         VoiceLanguageModel(
-            id = "gu",
-            languageCode = "gu",
-            englishName = "Gujarati",
-            nativeName = "ગુજરાતી",
-            qualityLabel = "Large download",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "gu",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/gu/model.int8.onnx",
-                    sizeBytes = 197_595_461,
-                    sha256 = "822ed7f0b809bbd479275bf91c913d05564b88c0d082bbcba2f37999b88cb598",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
+            id = "en-es-it-pt",
+            languageCodes = listOf("en", "es", "it", "pt"),
+            englishName = "English + Spanish + Italian + Portuguese",
+            nativeName = "English · Español · Italiano · Português",
+            qualityLabel = "Streaming with punctuation. English author WER 7.8 FLEURS / 13.5 Common Voice",
+            packId = "en-es-it-pt",
+            file = VoiceModelFile(
+                name = "en-es-it-pt.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-es-it-pt.tzf.gz",
+                sizeBytes = 32_201_841,
+                sha256 = "7f2dcfcf16abd076769291aff538afa48ae08697c1ec69b90c7b9896f28b2e20",
             ),
         ),
         VoiceLanguageModel(
-            id = "hi",
-            languageCode = "hi",
-            englishName = "Hindi",
-            nativeName = "हिन्दी",
-            qualityLabel = "Clear standard Hindi",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "indic-lekhan",
-            license = "CC-BY-4.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner-hi.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/encoder.int8.onnx",
-                    sizeBytes = 26_600_262,
-                    sha256 = "ff41c9251933ae3623b014ce42b502b9ade32d7646330286bdf3992d6aee85b9",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/decoder.int8.onnx",
-                    sizeBytes = 1_052_689,
-                    sha256 = "ffd6830adb9da04c91dfea514a8a5b546ee55dd3b0d61e82cb61ed1966db4100",
-                ),
-                VoiceModelFile(
-                    name = "joiner-hi.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/joiner-hi.int8.onnx",
-                    sizeBytes = 781_479,
-                    sha256 = "c78586bd1b181b739c68dde3ce1b966176bd56044ab9401a6ebd70eee167d0ed",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/tokens.txt",
-                    sizeBytes = 20_578,
-                    sha256 = "7b954984d94ed30f54a41e1f24e397f97c81d77bf0436f1102b05fe2d5605c67",
-                ),
+            id = "en-fa",
+            languageCodes = listOf("en", "fa"),
+            englishName = "English + Persian",
+            nativeName = "English · فارسی",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "en-fa",
+            file = VoiceModelFile(
+                name = "en-fa.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-fa.tzf.gz",
+                sizeBytes = 30_111_631,
+                sha256 = "026ec5da9f9eede7619f2c18e1fe2766a389dd6368f998572d2edc7cb9e36411",
             ),
         ),
         VoiceLanguageModel(
-            id = "id",
-            languageCode = "id",
-            englishName = "Indonesian",
-            nativeName = "Bahasa Indonesia",
-            qualityLabel = "Clear Indonesian",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "id",
-            license = "MIT",
-            encoder = "encoder-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-            decoder = "decoder-iter-100000-avg-15-chunk-32-left-256.onnx",
-            joiner = "joiner-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "zipformer2",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-                    url = "https://huggingface.co/spacewave/sherpa-onnx-streaming-zipformer2-id/resolve/4e5a13cbe3e9cd4e3775447d86178ef51759096f/encoder-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-                    sizeBytes = 70_103_186,
-                    sha256 = "3a6f85f5d199ad0d495562988af017a75d4ae81b51126db240d959b065d6eaad",
-                ),
-                VoiceModelFile(
-                    name = "decoder-iter-100000-avg-15-chunk-32-left-256.onnx",
-                    url = "https://huggingface.co/spacewave/sherpa-onnx-streaming-zipformer2-id/resolve/4e5a13cbe3e9cd4e3775447d86178ef51759096f/decoder-iter-100000-avg-15-chunk-32-left-256.onnx",
-                    sizeBytes = 2_093_080,
-                    sha256 = "e4b0c49fdd0a2da91ba99a2d2bbf4e392149c19e6abb4d4bc144c5d5f7d7a3e8",
-                ),
-                VoiceModelFile(
-                    name = "joiner-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-                    url = "https://huggingface.co/spacewave/sherpa-onnx-streaming-zipformer2-id/resolve/4e5a13cbe3e9cd4e3775447d86178ef51759096f/joiner-iter-100000-avg-15-chunk-32-left-256.int8.onnx",
-                    sizeBytes = 259_417,
-                    sha256 = "4b89d96292460a92dedcb39e0b17904f10dbad335a8ab11015e567b4864102e0",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/spacewave/sherpa-onnx-streaming-zipformer2-id/resolve/4e5a13cbe3e9cd4e3775447d86178ef51759096f/tokens.txt",
-                    sizeBytes = 5_403,
-                    sha256 = "f0b6f5bf602d96f60d79bb17192c51eeffb6189250f132b1dfdf72b130d66968",
-                ),
+            id = "en-km",
+            languageCodes = listOf("en", "km"),
+            englishName = "English + Khmer",
+            nativeName = "English · ខ្មែរ",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "en-km",
+            file = VoiceModelFile(
+                name = "en-km.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-km.tzf.gz",
+                sizeBytes = 30_127_841,
+                sha256 = "3c967ecf85208ef859f8610084df306b844f01a82f072aeda1413f960774d590",
             ),
         ),
         VoiceLanguageModel(
-            id = "ja",
-            languageCode = "ja",
-            englishName = "Japanese",
-            nativeName = "日本語",
-            qualityLabel = "Clear Japanese",
-            kind = VoiceModelKind.OFFLINE_TRANSDUCER,
-            packId = "ja",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-99-avg-1.int8.onnx",
-            decoder = "decoder-epoch-99-avg-1.onnx",
-            joiner = "joiner-epoch-99-avg-1.onnx",
-            tokens = "tokens.txt",
-            modelType = "transducer",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/DeL-TaiseiOzaki/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/resolve/13b45961a89ff3633ea9028d7701054268921d50/encoder-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 154_670_139,
-                    sha256 = "2c7bd08a8a99f9ddd0d9e458456577b1f6279214e51426f114f9eced44c54e1d",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-99-avg-1.onnx",
-                    url = "https://huggingface.co/DeL-TaiseiOzaki/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/resolve/13b45961a89ff3633ea9028d7701054268921d50/decoder-epoch-99-avg-1.onnx",
-                    sizeBytes = 11_767_836,
-                    sha256 = "58b18211ae06265466bfa17172dab574df94f76c8bcb61a3640c28ba860e4124",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-99-avg-1.onnx",
-                    url = "https://huggingface.co/DeL-TaiseiOzaki/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/resolve/13b45961a89ff3633ea9028d7701054268921d50/joiner-epoch-99-avg-1.onnx",
-                    sizeBytes = 10_720_115,
-                    sha256 = "d38a81d1191c9ed6de6a1719503692e07e3e973e2364adde0abae5eaaded1174",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/DeL-TaiseiOzaki/sherpa-onnx-zipformer-ja-reazonspeech-2024-08-01/resolve/13b45961a89ff3633ea9028d7701054268921d50/tokens.txt",
-                    sizeBytes = 45_754,
-                    sha256 = "2c3ac659818a48a0c04010e0593bbc4d7c8a24a054340b01131499c05fd52def",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "ko",
-            languageCode = "ko",
-            englishName = "Korean",
-            nativeName = "한국어",
-            qualityLabel = "Clear Korean",
-            kind = VoiceModelKind.OFFLINE_TRANSDUCER,
-            packId = "ko",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-99-avg-1.int8.onnx",
-            decoder = "decoder-epoch-99-avg-1.onnx",
-            joiner = "joiner-epoch-99-avg-1.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "transducer",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4/encoder-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 70_784_728,
-                    sha256 = "8b196d723421a0513c98ec25da2c43420c029e817f5e4a90b29ff80291c0af2b",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-99-avg-1.onnx",
-                    url = "https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4/decoder-epoch-99-avg-1.onnx",
-                    sizeBytes = 11_309_084,
-                    sha256 = "b486221625f4680659c21eaf0505c50e64a897583af4f9ca6f87dea762a33885",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4/joiner-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 2_581_421,
-                    sha256 = "eb654db1ea2cc9d63474855f65958b6059084692a9f2eb4f3812aceb1e416a20",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/k2-fsa/sherpa-onnx-zipformer-korean-2024-06-24/resolve/4eecf29bd7799383116985ee57ec79239dbab8b4/tokens.txt",
-                    sizeBytes = 60_246,
-                    sha256 = "016bdf0965029263b7ad01b742366ee542ef0bef38261510e8176ff6f2e9e668",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "ms",
-            languageCode = "ms",
-            englishName = "Malay",
-            nativeName = "Bahasa Melayu",
-            qualityLabel = "Shared pack — one download covers these; auto language",
-            kind = VoiceModelKind.OFFLINE_DOLPHIN,
-            packId = "dolphin-base",
-            license = "Apache-2.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/model.int8.onnx",
-                    sizeBytes = 103_729_802,
-                    sha256 = "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/tokens.txt",
-                    sizeBytes = 504_662,
-                    sha256 = "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "ml",
-            languageCode = "ml",
-            englishName = "Malayalam",
-            nativeName = "മലയാളം",
-            qualityLabel = "Large, weaker — clear speech helps",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "ml",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/ml/model.int8.onnx",
-                    sizeBytes = 197_595_555,
-                    sha256 = "dcbdfa9f773db910508b40b703cb76c5974e8d4c6f123ea81265b40853c3f0c2",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "zh",
-            languageCode = "zh",
-            englishName = "Mandarin Chinese",
-            nativeName = "中文",
-            qualityLabel = "Light model, basic quality",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "zh",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-99-avg-1.int8.onnx",
-            decoder = "decoder-epoch-99-avg-1.onnx",
-            joiner = "joiner-epoch-99-avg-1.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/204ad334e2e683fd295359930cc16fc0432a23ac/encoder-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 21_621_684,
-                    sha256 = "1c556ea57cec304e55ec4b72e52c1cc098bb01476ed7d90f3de939fe126487b1",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-99-avg-1.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/204ad334e2e683fd295359930cc16fc0432a23ac/decoder-epoch-99-avg-1.onnx",
-                    sizeBytes = 7_509_745,
-                    sha256 = "5ee0f03a2768ff1d5c83ef3a493243c7935d316cd41280037b14783a3467cc78",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-99-avg-1.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/204ad334e2e683fd295359930cc16fc0432a23ac/joiner-epoch-99-avg-1.int8.onnx",
-                    sizeBytes = 1_795_562,
-                    sha256 = "a7cf9d82757bdcf786059454495a9ca95e4bd7347f72473fc08d794475c36169",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-zh-14M-2023-02-23/resolve/204ad334e2e683fd295359930cc16fc0432a23ac/tokens.txt",
-                    sizeBytes = 48_697,
-                    sha256 = "8b294db9045d6e5f94647f4c1eec1af4da143a75053c399611444b378ff966ac",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "mr",
-            languageCode = "mr",
-            englishName = "Marathi",
-            nativeName = "मराठी",
-            qualityLabel = "Large, weaker — clear speech helps",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "mr",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/mr/model.int8.onnx",
-                    sizeBytes = 197_595_593,
-                    sha256 = "1ea81e55c4b9b12624c9d02a5b9c1b6f7c871c78a55ff52d333f81cb5136eaf2",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "ne",
-            languageCode = "ne",
-            englishName = "Nepali",
-            nativeName = "नेपाली",
-            qualityLabel = "Large download",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "ne",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/ne/model.int8.onnx",
-                    sizeBytes = 197_585_135,
-                    sha256 = "fbbc564e369046fd788d4150192a7e47c4e675346ec3f1b78002937fb3ccfb56",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
-            ),
-        ),
-        VoiceLanguageModel(
-            id = "or",
-            languageCode = "or",
-            englishName = "Odia",
-            nativeName = "ଓଡ଼ିଆ",
-            qualityLabel = "Large download",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "or",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/or/model.int8.onnx",
-                    sizeBytes = 197_584_928,
-                    sha256 = "31730e06bd186bca5c3214003c2a0b5eeb3234d079b5b81aa72547adbe1c9be7",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
+            id = "en-ru-uk",
+            languageCodes = listOf("en", "ru", "uk"),
+            englishName = "English + Russian + Ukrainian",
+            nativeName = "English · Русский · Українська",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "en-ru-uk",
+            file = VoiceModelFile(
+                name = "en-ru-uk.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/en-ru-uk.tzf.gz",
+                sizeBytes = 33_400_935,
+                sha256 = "5215d4e6c90b9c119f1267862d83833ba5b6ea9c28c5df4ebefe4265e26f2f53",
             ),
         ),
         VoiceLanguageModel(
             id = "fa",
-            languageCode = "fa",
+            languageCodes = listOf("fa"),
             englishName = "Persian",
             nativeName = "فارسی",
-            qualityLabel = "Shared pack — one download covers these; auto language",
-            kind = VoiceModelKind.OFFLINE_DOLPHIN,
-            packId = "dolphin-base",
-            license = "Apache-2.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/model.int8.onnx",
-                    sizeBytes = 103_729_802,
-                    sha256 = "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/tokens.txt",
-                    sizeBytes = 504_662,
-                    sha256 = "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
-                ),
+            qualityLabel = "Streaming with punctuation",
+            packId = "fa",
+            file = VoiceModelFile(
+                name = "fa.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/fa.tzf.gz",
+                sizeBytes = 35_815_690,
+                sha256 = "88dce8f9af55e337f325834222808017fe5764a35e5a8ac52375b4779808e71f",
             ),
         ),
         VoiceLanguageModel(
-            id = "pt",
-            languageCode = "pt",
-            englishName = "Portuguese",
-            nativeName = "Português",
-            qualityLabel = "Shared pack, with punctuation",
-            kind = VoiceModelKind.OFFLINE_WHISPER,
-            packId = "whisper-base",
-            license = "Apache-2.0",
-            encoder = "base-encoder.int8.onnx",
-            decoder = "base-decoder.int8.onnx",
-            tokens = "base-tokens.txt",
-            modelType = "whisper",
-            files = listOf(
-                VoiceModelFile(
-                    name = "base-encoder.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-encoder.int8.onnx",
-                    sizeBytes = 29_120_534,
-                    sha256 = "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11",
-                ),
-                VoiceModelFile(
-                    name = "base-decoder.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-decoder.int8.onnx",
-                    sizeBytes = 130_672_026,
-                    sha256 = "9759d217388a01b3a4c7c15533201067b48ae819c4daafc8624e64b9409dc02d",
-                ),
-                VoiceModelFile(
-                    name = "base-tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-whisper-base/resolve/bb53ee204431c90d314c1cc08d28d23e5b7927cc/base-tokens.txt",
-                    sizeBytes = 816_730,
-                    sha256 = "b34b360dbb493e781e479794586d661700670d65564001f23024971d1f2fa126",
-                ),
+            id = "fr-de",
+            languageCodes = listOf("fr", "de"),
+            englishName = "French + German",
+            nativeName = "Français · Deutsch",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "fr-de",
+            file = VoiceModelFile(
+                name = "fr-de.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/fr-de.tzf.gz",
+                sizeBytes = 32_274_593,
+                sha256 = "bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226",
             ),
         ),
         VoiceLanguageModel(
-            id = "pa",
-            languageCode = "pa",
-            englishName = "Punjabi",
-            nativeName = "ਪੰਜਾਬੀ",
-            qualityLabel = "Large download",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "pa",
-            license = "MIT",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/pa/model.int8.onnx",
-                    sizeBytes = 197_595_548,
-                    sha256 = "ccd02e5ae7e71b6719de517c2819ce570247c1d9e79b3348e76cfd5eb3e5dbbc",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/parismitaglobalsolutions/indicconformer-sherpa-onnx/resolve/9721eb71eea141fae0982cfcdb9dd2e3d4953c4a/tokens.txt",
-                    sizeBytes = 67_605,
-                    sha256 = "ee60967630213f31951817ac8b402b92ec18cce80718a24a49b388e56672dfb2",
-                ),
+            id = "gu-bn-pa-si-or-as",
+            languageCodes = listOf("gu", "bn", "pa", "si", "or", "as"),
+            englishName = "Gujarati + Bangla + Punjabi + Sinhala + Odia + Assamese",
+            nativeName = "ગુજરાતી · বাংলা · ਪੰਜਾਬੀ · සිංහල · ଓଡ଼ିଆ · অসমীয়া",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "gu-bn-pa-si-or-as",
+            file = VoiceModelFile(
+                name = "gu-bn-pa-si-or-as.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/gu-bn-pa-si-or-as.tzf.gz",
+                sizeBytes = 38_290_793,
+                sha256 = "5199fb8981ed019731d7baa1b078043607814b9c10ee76f0ef741a4583d9c83d",
             ),
         ),
         VoiceLanguageModel(
-            id = "ru",
-            languageCode = "ru",
-            englishName = "Russian",
-            nativeName = "Русский",
-            qualityLabel = "Clear Russian",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "ru",
-            license = "Apache-2.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.onnx",
-            joiner = "joiner.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "zipformer2",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/31fa603e4f31279c6e1f7600fed13dc4312663ab/encoder.int8.onnx",
-                    sizeBytes = 26_214_060,
-                    sha256 = "e0db705e94ec35d803b1df4f40cda23d064e1142977c80ab288430b109777a9d",
-                ),
-                VoiceModelFile(
-                    name = "decoder.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/31fa603e4f31279c6e1f7600fed13dc4312663ab/decoder.onnx",
-                    sizeBytes = 2_093_080,
-                    sha256 = "89b3088a9e20e1ef7f2e85ce1a3478afe6a9c4ac57369cabcc4beb8e95328ea0",
-                ),
-                VoiceModelFile(
-                    name = "joiner.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/31fa603e4f31279c6e1f7600fed13dc4312663ab/joiner.int8.onnx",
-                    sizeBytes = 259_417,
-                    sha256 = "b55784b071ab7512eab4c7c44e4f5478284ef33c83562cc6a249b972515a31e5",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ru-vosk-int8-2025-08-16/resolve/31fa603e4f31279c6e1f7600fed13dc4312663ab/tokens.txt",
-                    sizeBytes = 6_388,
-                    sha256 = "93bbbc0bae6b78c0bbb743d4aa9fded3bb5ff3aac5f0200e3a769a5a05e0fdf6",
-                ),
+            id = "he",
+            languageCodes = listOf("he"),
+            englishName = "Hebrew",
+            nativeName = "עברית",
+            qualityLabel = "Streaming with punctuation",
+            packId = "he",
+            file = VoiceModelFile(
+                name = "he.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/he.tzf.gz",
+                sizeBytes = 37_799_563,
+                sha256 = "dcda824d137c690816796803af6dfccaab82beb3a1d9387e446803b12aa2d365",
             ),
         ),
         VoiceLanguageModel(
-            id = "si",
-            languageCode = "si",
-            englishName = "Sinhala",
-            nativeName = "සිංහල",
-            qualityLabel = "Shared pack — one download covers these; auto language",
-            kind = VoiceModelKind.OFFLINE_DOLPHIN,
-            packId = "dolphin-base",
-            license = "Apache-2.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/model.int8.onnx",
-                    sizeBytes = 103_729_802,
-                    sha256 = "a3aa46c97f3f60f135ff949793cb05fabe7a0b3c484dc2e3cc699d354ee11b76",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-dolphin-base-ctc-multi-lang-int8-2025-04-02/resolve/1f3a53d0ecf658f8b0974e2cfde368eee40732fa/tokens.txt",
-                    sizeBytes = 504_662,
-                    sha256 = "c3788261a51df1899ea4b210b552cd42139204de72c0ad60f6cebb199078872e",
-                ),
+            id = "hi-mr-ur",
+            languageCodes = listOf("hi", "mr", "ur"),
+            englishName = "Hindi + Marathi + Urdu",
+            nativeName = "हिन्दी · मराठी · اردو",
+            qualityLabel = "Streaming with punctuation. Hindi author WER about 10.4, Urdu about 13.1",
+            packId = "hi-mr-ur",
+            file = VoiceModelFile(
+                name = "hi-mr-ur.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/hi-mr-ur.tzf.gz",
+                sizeBytes = 31_845_582,
+                sha256 = "e3e961db0dfb0fc7508b70015280a1e7aae97d5a458840ca08b7d475e59a94ed",
             ),
         ),
         VoiceLanguageModel(
-            id = "es",
-            languageCode = "es",
-            englishName = "Spanish",
-            nativeName = "Español",
-            qualityLabel = "Quality, with punctuation",
-            kind = VoiceModelKind.OFFLINE_NEMO_CTC,
-            packId = "es",
-            license = "CC-BY-4.0",
-            model = "model.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "model.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-fast-conformer-ctc-es-1424-int8/resolve/05a9908f7571fd39c774445806dfb8189bcdb43d/model.int8.onnx",
-                    sizeBytes = 131_652_445,
-                    sha256 = "9539b206ba7cb46231e24eb1f1d7269370bfd45209c549d70e2bfd0e9f3b021a",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-fast-conformer-ctc-es-1424-int8/resolve/05a9908f7571fd39c774445806dfb8189bcdb43d/tokens.txt",
-                    sizeBytes = 10_871,
-                    sha256 = "6191b4853e3654f053c42f6fd184ca53b402987aefdd6ff6baa68034d803ee85",
-                ),
+            id = "hu-fi-et",
+            languageCodes = listOf("hu", "fi", "et"),
+            englishName = "Hungarian + Finnish + Estonian",
+            nativeName = "Magyar · Suomi · Eesti",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "hu-fi-et",
+            file = VoiceModelFile(
+                name = "hu-fi-et.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/hu-fi-et.tzf.gz",
+                sizeBytes = 37_774_766,
+                sha256 = "1a9748a89206e1dd0d34111d36e9c26e6ce81118da9258287601adcaaebca353",
             ),
         ),
         VoiceLanguageModel(
-            id = "ta",
-            languageCode = "ta",
-            englishName = "Tamil",
-            nativeName = "தமிழ்",
-            qualityLabel = "Weaker — clear speech helps",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "indic-lekhan",
-            license = "CC-BY-4.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner-ta.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/encoder.int8.onnx",
-                    sizeBytes = 26_600_262,
-                    sha256 = "ff41c9251933ae3623b014ce42b502b9ade32d7646330286bdf3992d6aee85b9",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/decoder.int8.onnx",
-                    sizeBytes = 1_052_689,
-                    sha256 = "ffd6830adb9da04c91dfea514a8a5b546ee55dd3b0d61e82cb61ed1966db4100",
-                ),
-                VoiceModelFile(
-                    name = "joiner-ta.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/joiner-ta.int8.onnx",
-                    sizeBytes = 781_479,
-                    sha256 = "0fe28d93c5496454aa84a787d0fca8360c543fb969cc24e2448a3c8dbb294275",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/tokens.txt",
-                    sizeBytes = 20_578,
-                    sha256 = "7b954984d94ed30f54a41e1f24e397f97c81d77bf0436f1102b05fe2d5605c67",
-                ),
+            id = "id-ms",
+            languageCodes = listOf("id", "ms"),
+            englishName = "Indonesian + Malay",
+            nativeName = "Bahasa Indonesia · Bahasa Melayu",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "id-ms",
+            file = VoiceModelFile(
+                name = "id-ms.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/id-ms.tzf.gz",
+                sizeBytes = 31_307_736,
+                sha256 = "5f4dc3a9a59b4ffbac3dfcef3cbd487c1859cb3967f38c1400e7a85230ae7eac",
             ),
         ),
         VoiceLanguageModel(
-            id = "te",
-            languageCode = "te",
-            englishName = "Telugu",
-            nativeName = "తెలుగు",
-            qualityLabel = "Experimental — clear speech helps",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "indic-lekhan",
-            license = "CC-BY-4.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner-te.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/encoder.int8.onnx",
-                    sizeBytes = 26_600_262,
-                    sha256 = "ff41c9251933ae3623b014ce42b502b9ade32d7646330286bdf3992d6aee85b9",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/decoder.int8.onnx",
-                    sizeBytes = 1_052_689,
-                    sha256 = "ffd6830adb9da04c91dfea514a8a5b546ee55dd3b0d61e82cb61ed1966db4100",
-                ),
-                VoiceModelFile(
-                    name = "joiner-te.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/joiner-te.int8.onnx",
-                    sizeBytes = 781_479,
-                    sha256 = "f3f01e9c31259f10fbbe3a0750bef7ba528fc3a04610c7ae2513fec0aa5debde",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/tokens.txt",
-                    sizeBytes = 20_578,
-                    sha256 = "7b954984d94ed30f54a41e1f24e397f97c81d77bf0436f1102b05fe2d5605c67",
-                ),
+            id = "ja",
+            languageCodes = listOf("ja"),
+            englishName = "Japanese",
+            nativeName = "日本語",
+            qualityLabel = "Streaming with punctuation",
+            packId = "ja",
+            file = VoiceModelFile(
+                name = "ja.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ja.tzf.gz",
+                sizeBytes = 38_764_152,
+                sha256 = "a45ae9ceefd835f445129186d305162ee40a2c7603b2c8bd762e4a51cbb303d7",
             ),
         ),
         VoiceLanguageModel(
-            id = "th",
-            languageCode = "th",
-            englishName = "Thai",
-            nativeName = "ไทย",
-            qualityLabel = "Clear Thai",
-            kind = VoiceModelKind.OFFLINE_TRANSDUCER,
-            packId = "th",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-12-avg-5.int8.onnx",
-            decoder = "decoder-epoch-12-avg-5.onnx",
-            joiner = "joiner-epoch-12-avg-5.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "transducer",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-12-avg-5.int8.onnx",
-                    url = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/exp/encoder-epoch-12-avg-5.int8.onnx",
-                    sizeBytes = 154_671_320,
-                    sha256 = "9ceb14519103b854bafb41b952ac0aaedc037825c9d5aa991a8849f93d8cfc7d",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-12-avg-5.onnx",
-                    url = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/exp/decoder-epoch-12-avg-5.onnx",
-                    sizeBytes = 5_165_084,
-                    sha256 = "21ebb9302e1c72b352a4d14a4ae2cf0364dc741d1007dded5110e720b6e17ef4",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-12-avg-5.int8.onnx",
-                    url = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/exp/joiner-epoch-12-avg-5.int8.onnx",
-                    sizeBytes = 1_033_417,
-                    sha256 = "6ee983924b39ed7d5a57a57963daeaaeafcfc2095f0eae5bb0446fbba34842cf",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/yfyeung/icefall-asr-gigaspeech2-th-zipformer-2024-06-20/resolve/e33c75c3e75fd0830acec75bc41f4e5d711bbec9/data/lang_bpe_2000/tokens.txt",
-                    sizeBytes = 39_142,
-                    sha256 = "dd5fc99e7251a7dff28d459d812607c6dd4a3acfd248bdd8d869a5c251fc44f5",
-                ),
+            id = "ka-hy",
+            languageCodes = listOf("ka", "hy"),
+            englishName = "Georgian + Armenian",
+            nativeName = "ქართული · Հայերեն",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "ka-hy",
+            file = VoiceModelFile(
+                name = "ka-hy.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ka-hy.tzf.gz",
+                sizeBytes = 36_813_389,
+                sha256 = "28977ea8f4dae34968e1bc8f717dc8c34773fdbad97e5991c4fa369e22e5d73b",
             ),
         ),
         VoiceLanguageModel(
-            id = "tr",
-            languageCode = "tr",
-            englishName = "Turkish",
-            nativeName = "Türkçe",
-            qualityLabel = "Beta — clear Turkish",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "tr",
-            license = "Apache-2.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "zipformer2",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/oayk/zipformer-asr-turkish-v1/resolve/adc8d7e604ee6aabd96ee3d67d7f41332547f478/streaming-640ms/encoder.int8.onnx",
-                    sizeBytes = 23_081_809,
-                    sha256 = "a6f846d2907f208c662997dac66d94e0a896047d11cd0f4e2305d9163214042c",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/oayk/zipformer-asr-turkish-v1/resolve/adc8d7e604ee6aabd96ee3d67d7f41332547f478/streaming-640ms/decoder.int8.onnx",
-                    sizeBytes = 278_030,
-                    sha256 = "f856a1dc35983cb9090d7f1db9b39c1d38e8ff0b5838f37f6d1f05975c8f8e1d",
-                ),
-                VoiceModelFile(
-                    name = "joiner.int8.onnx",
-                    url = "https://huggingface.co/oayk/zipformer-asr-turkish-v1/resolve/adc8d7e604ee6aabd96ee3d67d7f41332547f478/streaming-640ms/joiner.int8.onnx",
-                    sizeBytes = 163_417,
-                    sha256 = "560df254116a1c614c427626774ef66d6bb3fbda3eaa0d3d602ce3eae3a04980",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/oayk/zipformer-asr-turkish-v1/resolve/adc8d7e604ee6aabd96ee3d67d7f41332547f478/streaming-640ms/tokens.txt",
-                    sizeBytes = 5_739,
-                    sha256 = "d76b4d3fed0e7a6cd9f3d1f294a86dd8e1eb0fdc92454577d3d8b9ca30a01557",
-                ),
+            id = "kk-ky",
+            languageCodes = listOf("kk", "ky"),
+            englishName = "Kazakh + Kyrgyz",
+            nativeName = "Қазақша · Кыргызча",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "kk-ky",
+            file = VoiceModelFile(
+                name = "kk-ky.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/kk-ky.tzf.gz",
+                sizeBytes = 37_766_858,
+                sha256 = "9af0bc3bb49824d7c5e02a9f81118b19d5d8984af75479a8ab18e8e0ccc7bd12",
             ),
         ),
         VoiceLanguageModel(
-            id = "ur",
-            languageCode = "ur",
-            englishName = "Urdu",
-            nativeName = "اردو",
-            qualityLabel = "Clear standard Urdu",
-            kind = VoiceModelKind.ONLINE_TRANSDUCER,
-            packId = "indic-lekhan",
-            license = "CC-BY-4.0",
-            encoder = "encoder.int8.onnx",
-            decoder = "decoder.int8.onnx",
-            joiner = "joiner-ur.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/encoder.int8.onnx",
-                    sizeBytes = 26_600_262,
-                    sha256 = "ff41c9251933ae3623b014ce42b502b9ade32d7646330286bdf3992d6aee85b9",
-                ),
-                VoiceModelFile(
-                    name = "decoder.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/decoder.int8.onnx",
-                    sizeBytes = 1_052_689,
-                    sha256 = "ffd6830adb9da04c91dfea514a8a5b546ee55dd3b0d61e82cb61ed1966db4100",
-                ),
-                VoiceModelFile(
-                    name = "joiner-ur.int8.onnx",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/joiner-ur.int8.onnx",
-                    sizeBytes = 781_479,
-                    sha256 = "efa060b0ab8e8bdef184584445931b39d6f8a22b20d3796950a18dd655da9711",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/Henil1/indic-lekhan/resolve/d13a34654cf84f5db266d3e36737f9f22e1183f4/640ms/tokens.txt",
-                    sizeBytes = 20_578,
-                    sha256 = "7b954984d94ed30f54a41e1f24e397f97c81d77bf0436f1102b05fe2d5605c67",
-                ),
+            id = "ko",
+            languageCodes = listOf("ko"),
+            englishName = "Korean",
+            nativeName = "한국어",
+            qualityLabel = "Streaming with punctuation",
+            packId = "ko",
+            file = VoiceModelFile(
+                name = "ko.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ko.tzf.gz",
+                sizeBytes = 37_771_646,
+                sha256 = "90628502ceb88b0d06f7d47a0d01f2a2c5be7ff5df940050c8a58837396a24f0",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "ku",
+            languageCodes = listOf("ku"),
+            englishName = "Kurdish",
+            nativeName = "Kurdî / کوردی",
+            qualityLabel = "Streaming with punctuation",
+            packId = "ku",
+            file = VoiceModelFile(
+                name = "ku.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ku.tzf.gz",
+                sizeBytes = 36_787_158,
+                sha256 = "142e1985f19571e75761fecd7d40d27d67f6c21090e4245cdebbb28205b08ae8",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "lt-lv",
+            languageCodes = listOf("lt", "lv"),
+            englishName = "Lithuanian + Latvian",
+            nativeName = "Lietuvių · Latviešu",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "lt-lv",
+            file = VoiceModelFile(
+                name = "lt-lv.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/lt-lv.tzf.gz",
+                sizeBytes = 36_807_639,
+                sha256 = "908d833e27a77289c20ff114b9567e45836d33eb7b79af037df649906b7d6991",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "mn",
+            languageCodes = listOf("mn"),
+            englishName = "Mongolian",
+            nativeName = "Монгол",
+            qualityLabel = "Streaming with punctuation",
+            packId = "mn",
+            file = VoiceModelFile(
+                name = "mn.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/mn.tzf.gz",
+                sizeBytes = 36_715_471,
+                sha256 = "4ad0c074a4996f2e7de27a96504b5967fb53dc218b1c701c7c7b34d87f50f295",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "my",
+            languageCodes = listOf("my"),
+            englishName = "Burmese",
+            nativeName = "မြန်မာ",
+            qualityLabel = "Streaming with punctuation",
+            packId = "my",
+            file = VoiceModelFile(
+                name = "my.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/my.tzf.gz",
+                sizeBytes = 35_838_550,
+                sha256 = "d0deec7b8c745e5f66424c3b98e745d300b0c5f881372a040216dfcbdffda7ce",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "nl-sv-no-da-is-af",
+            languageCodes = listOf("nl", "sv", "no", "da", "is", "af"),
+            englishName = "Dutch + Swedish + Norwegian + Danish + Icelandic + Afrikaans",
+            nativeName = "Nederlands · Svenska · Norsk · Dansk · Íslenska · Afrikaans",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "nl-sv-no-da-is-af",
+            file = VoiceModelFile(
+                name = "nl-sv-no-da-is-af.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/nl-sv-no-da-is-af.tzf.gz",
+                sizeBytes = 38_278_216,
+                sha256 = "f3953e13b986071c11fc333ae6d9ca973fc0a67e9364fb5203e4ac7082e8d234",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "pl-cs-sk",
+            languageCodes = listOf("pl", "cs", "sk"),
+            englishName = "Polish + Czech + Slovak",
+            nativeName = "Polski · Čeština · Slovenčina",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "pl-cs-sk",
+            file = VoiceModelFile(
+                name = "pl-cs-sk.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/pl-cs-sk.tzf.gz",
+                sizeBytes = 31_813_763,
+                sha256 = "66ecf9a7b787e9dc77e8b1eb56357e38f309101ea8c531825b34961f8da891fd",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "ro-sq",
+            languageCodes = listOf("ro", "sq"),
+            englishName = "Romanian + Albanian",
+            nativeName = "Română · Shqip",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "ro-sq",
+            file = VoiceModelFile(
+                name = "ro-sq.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ro-sq.tzf.gz",
+                sizeBytes = 36_809_390,
+                sha256 = "3ded1e7a2330cf38ebabbf1521d90f91ab6f3c32fbf01be009910fc190546d91",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "ta-te-kn-ml",
+            languageCodes = listOf("ta", "te", "kn", "ml"),
+            englishName = "Tamil + Telugu + Kannada + Malayalam",
+            nativeName = "தமிழ் · తెలుగు · ಕನ್ನಡ · മലയാളം",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "ta-te-kn-ml",
+            file = VoiceModelFile(
+                name = "ta-te-kn-ml.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/ta-te-kn-ml.tzf.gz",
+                sizeBytes = 38_749_394,
+                sha256 = "650a602c38c3472f0edc7aed79419fa059dc1b8887dc2e49e2333503add04853",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "tg",
+            languageCodes = listOf("tg"),
+            englishName = "Tajik",
+            nativeName = "Тоҷикӣ",
+            qualityLabel = "Streaming with punctuation",
+            packId = "tg",
+            file = VoiceModelFile(
+                name = "tg.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tg.tzf.gz",
+                sizeBytes = 36_742_394,
+                sha256 = "362f72d70df36b7c7dfeb78b440165d2c3035468dcb39eed0997aa371ebe2f69",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "th-lo",
+            languageCodes = listOf("th", "lo"),
+            englishName = "Thai + Lao",
+            nativeName = "ไทย · ລາວ",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "th-lo",
+            file = VoiceModelFile(
+                name = "th-lo.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/th-lo.tzf.gz",
+                sizeBytes = 36_804_870,
+                sha256 = "0293cfe94a3a344c308365e348570427d6436f7bcc737da961d69eedc4c2b7d8",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "tk",
+            languageCodes = listOf("tk"),
+            englishName = "Turkmen",
+            nativeName = "Türkmençe",
+            qualityLabel = "Streaming with punctuation",
+            packId = "tk",
+            file = VoiceModelFile(
+                name = "tk.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tk.tzf.gz",
+                sizeBytes = 36_778_359,
+                sha256 = "17c8a03f92f6a80f3d20536fea81b685b8fe801f7b2226c767cf0f27fb27c967",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "tr-az",
+            languageCodes = listOf("tr", "az"),
+            englishName = "Turkish + Azerbaijani",
+            nativeName = "Türkçe · Azərbaycan",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "tr-az",
+            file = VoiceModelFile(
+                name = "tr-az.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tr-az.tzf.gz",
+                sizeBytes = 31_313_496,
+                sha256 = "8c24de3262e4615cb0734a32be7ebf9e48eaddf60d9a9bfd4f95d16bb0691a78",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "tt-ba",
+            languageCodes = listOf("tt", "ba"),
+            englishName = "Tatar + Bashkir",
+            nativeName = "Татарча · Башҡортса",
+            qualityLabel = "Streaming with punctuation, auto language",
+            packId = "tt-ba",
+            file = VoiceModelFile(
+                name = "tt-ba.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/tt-ba.tzf.gz",
+                sizeBytes = 37_754_681,
+                sha256 = "3417ec872ce7cd9fff0935534a01d788d05b66d5c3e1b6c84f2b46d020442052",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "uz",
+            languageCodes = listOf("uz"),
+            englishName = "Uzbek",
+            nativeName = "O‘zbek",
+            qualityLabel = "Streaming with punctuation",
+            packId = "uz",
+            file = VoiceModelFile(
+                name = "uz.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/uz.tzf.gz",
+                sizeBytes = 34_192_838,
+                sha256 = "28593eb4d94907077162a508c3953913e25ee1ae7e1c49888812e86e4a955546",
             ),
         ),
         VoiceLanguageModel(
             id = "vi",
-            languageCode = "vi",
+            languageCodes = listOf("vi"),
             englishName = "Vietnamese",
             nativeName = "Tiếng Việt",
-            qualityLabel = "Clear Vietnamese",
-            kind = VoiceModelKind.OFFLINE_TRANSDUCER,
+            qualityLabel = "Streaming with punctuation",
             packId = "vi",
-            license = "Apache-2.0",
-            encoder = "encoder-epoch-12-avg-8.int8.onnx",
-            decoder = "decoder-epoch-12-avg-8.onnx",
-            joiner = "joiner-epoch-12-avg-8.int8.onnx",
-            tokens = "tokens.txt",
-            modelType = "transducer",
-            files = listOf(
-                VoiceModelFile(
-                    name = "encoder-epoch-12-avg-8.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20/resolve/b2745a435379992ad3f299635468db0c34918e1e/encoder-epoch-12-avg-8.int8.onnx",
-                    sizeBytes = 70_876_129,
-                    sha256 = "b3abdef7a660fea7faf5e076b3c7613b0fc98406707103784d018189bb522124",
-                ),
-                VoiceModelFile(
-                    name = "decoder-epoch-12-avg-8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20/resolve/b2745a435379992ad3f299635468db0c34918e1e/decoder-epoch-12-avg-8.onnx",
-                    sizeBytes = 5_165_084,
-                    sha256 = "d1d27cca84c824a8acf5ce6edf0f2c0880cfe295d2e69b95134de1707e1d9998",
-                ),
-                VoiceModelFile(
-                    name = "joiner-epoch-12-avg-8.int8.onnx",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20/resolve/b2745a435379992ad3f299635468db0c34918e1e/joiner-epoch-12-avg-8.int8.onnx",
-                    sizeBytes = 1_033_417,
-                    sha256 = "38ec49e1c18e4feb0cad4de13e25c83a866cf56f4a66f22e8ff579d591a69a46",
-                ),
-                VoiceModelFile(
-                    name = "tokens.txt",
-                    url = "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-vi-int8-2025-04-20/resolve/b2745a435379992ad3f299635468db0c34918e1e/tokens.txt",
-                    sizeBytes = 25_847,
-                    sha256 = "f536d03c2e95ebd2930cf0abec88e823bd17d3c1933da7ae6a82db3b80605e15",
-                ),
+            file = VoiceModelFile(
+                name = "vi.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/vi.tzf.gz",
+                sizeBytes = 36_794_068,
+                sha256 = "57435cb0ccc03aabd571b15fe550dcb5474f7abc75d4e7f541aaa7d5cf6d25fe",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "yue",
+            languageCodes = listOf("yue"),
+            englishName = "Cantonese",
+            nativeName = "粵語",
+            qualityLabel = "Streaming with punctuation",
+            packId = "yue",
+            file = VoiceModelFile(
+                name = "yue.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/yue.tzf.gz",
+                sizeBytes = 39_728_127,
+                sha256 = "8e7cce5aed5c546930259bb7f0eb5073b72194c2a403775b5b30e00c32fec29e",
+            ),
+        ),
+        VoiceLanguageModel(
+            id = "zh",
+            languageCodes = listOf("zh"),
+            englishName = "Mandarin Chinese",
+            nativeName = "中文",
+            qualityLabel = "Streaming with punctuation",
+            packId = "zh",
+            file = VoiceModelFile(
+                name = "zh.tzf.gz",
+                url = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/7a22af6ecb5b28aab96afb92be6b528b079a4d7d/models/zh.tzf.gz",
+                sizeBytes = 37_248_428,
+                sha256 = "533cd1ccf30fc6f4e0308dfa81f80f0323bacc51a927c1850a24e7a8e176bb59",
             ),
         ),
     )
 
     fun byId(id: String): VoiceLanguageModel? = models.firstOrNull { it.id == id }
 
-    /** Every language covered by the same download pack as [model]. */
-    fun packMembers(model: VoiceLanguageModel): List<VoiceLanguageModel> =
-        models.filter { it.packId == model.packId }
+    /**
+     * Maps a v1.4.2 selected language id (for example "hi", "en") to the
+     * TinyASR pack that covers it, preferring the Bangla pack for "bn"
+     * and the English + Spanish + Italian + Portuguese pack for "en".
+     * Returns null when no pack covers the old language (the user is
+     * asked to download a pack; nothing is chosen silently for them
+     * beyond keeping their old setting value until they pick).
+     */
+    fun migrateSelectedId(oldId: String): String? {
+        byId(oldId)?.let { return it.id }
+        val code = oldId.lowercase()
+        if (code == "en") return "en-es-it-pt"
+        // Prefer the single-language pack for the language (fa -> fa,
+        // not en-fa; bn -> bn, not the gu-bn-... pack).
+        models.firstOrNull { it.languageCodes == listOf(code) }?.let { return it.id }
+        return models.firstOrNull { code in it.languageCodes }?.id
+    }
 
     /**
-     * Settings list order: installed languages first, then available;
-     * Bangla and English first in each group, then alphabetical.
-     * [query] filters by English name, native name or language code.
+     * Settings list order: installed packs first, then available;
+     * Bangla first, then the main English pack, then alphabetical.
+     * [query] filters by English name, native name or any language code
+     * in the pack.
      */
     fun displayOrder(
         installedIds: Set<String>,
@@ -1195,12 +732,12 @@ object VoiceCatalog {
             models.filter {
                 it.englishName.lowercase().contains(q) ||
                     it.nativeName.lowercase().contains(q) ||
-                    it.languageCode.lowercase() == q
+                    it.languageCodes.any { code -> code.startsWith(q) }
             }
         }
         fun rank(model: VoiceLanguageModel): Int = when (model.id) {
             "bn" -> 0
-            "en" -> 1
+            "en-es-it-pt" -> 1
             else -> 2
         }
         val sorted = filtered.sortedWith(

@@ -1,17 +1,15 @@
 /*
  * Copyright (C) 2026 The Function Keyboard Contributors
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
  */
 
 package io.github.sudiptokumar.functionkeyboard.app.settings.voice
@@ -46,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -72,12 +71,15 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceLanguageModel
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
-import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelKind
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Settings > Voice input.
@@ -130,10 +132,29 @@ fun VoiceScreen() {
         onDispose { OfflineVoiceManager.cancelSession() }
     }
 
+    LifecycleResumeEffect(Unit) {
+        micGranted = OfflineVoiceManager.hasMicPermission(context)
+        onPauseOrDispose { }
+    }
+
+    // v1.5.0 migration: remove old sherpa-onnx model files and map the
+    // previously selected language to its TinyASR pack. Settings and
+    // clipboard are not touched. If no pack covers the old language,
+    // the old value stays and the list below prompts a download.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            VoiceModelStore.cleanupLegacyModels(context)
+        }
+        val migrated = VoiceCatalog.migrateSelectedId(selectedLanguage)
+        if (migrated != null && migrated != selectedLanguage) {
+            prefs.voice.language.set(migrated)
+        }
+        refreshTick++
+    }
+
     val onDownload: (VoiceLanguageModel) -> Unit = download@{ model ->
-        if (wifiOnly && model.totalBytes > 50_000_000 &&
-            !VoiceModelDownloader.isOnWifi(context)
-        ) {
+        if (downloadJobs.containsKey(model.packId)) return@download
+        if (wifiOnly && !VoiceModelDownloader.isOnWifi(context)) {
             Toast.makeText(
                 context,
                 "Wi-Fi only is on. Connect to Wi-Fi or turn it off below.",
@@ -142,16 +163,41 @@ fun VoiceScreen() {
             return@download
         }
         downloadProgress[model.packId] = 0f
-        downloadJobs[model.packId] = scope.launch {
+        lateinit var job: Job
+        job = scope.launch {
             try {
+                // Shared helper models (VAD, language ID, paragraph)
+                // download once, with the first pack.
+                if (!VoiceModelStore.helpersInstalled(context)) {
+                    VoiceModelDownloader.downloadFiles(
+                        files = VoiceCatalog.helperFiles,
+                        targetDir = VoiceModelStore.helpersDir(context),
+                        shouldContinue = {
+                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
+                        },
+                    ) { progress ->
+                        when (progress) {
+                            is VoiceModelDownloader.Progress.Downloading -> {
+                                verifying[model.packId] = false
+                                downloadProgress[model.packId] = progress.fraction * 0.15f
+                            }
+                            VoiceModelDownloader.Progress.Verifying -> {
+                                verifying[model.packId] = true
+                            }
+                        }
+                    }
+                }
                 VoiceModelDownloader.download(
                     model = model,
                     targetDir = VoiceModelStore.modelDir(context, model),
+                    shouldContinue = {
+                        !wifiOnly || VoiceModelDownloader.isOnWifi(context)
+                    },
                 ) { progress ->
                     when (progress) {
                         is VoiceModelDownloader.Progress.Downloading -> {
                             verifying[model.packId] = false
-                            downloadProgress[model.packId] = progress.fraction
+                            downloadProgress[model.packId] = 0.15f + progress.fraction * 0.85f
                         }
                         VoiceModelDownloader.Progress.Verifying -> {
                             verifying[model.packId] = true
@@ -164,6 +210,9 @@ fun VoiceScreen() {
                     "${model.englishName} voice installed",
                     Toast.LENGTH_SHORT,
                 ).show()
+            } catch (e: CancellationException) {
+                // User cancelled: no failure toast, no error row.
+                throw e
             } catch (e: Exception) {
                 downloadError =
                     "Download failed: ${e.message ?: "check connection and retry"}"
@@ -173,42 +222,44 @@ fun VoiceScreen() {
                     Toast.LENGTH_LONG,
                 ).show()
             } finally {
-                downloadProgress.remove(model.packId)
-                verifying.remove(model.packId)
-                downloadJobs.remove(model.packId)
+                // Only clean up our own entries: a restarted download for
+                // the same pack must not lose its progress/job to us.
+                if (downloadJobs[model.packId] === job) {
+                    downloadProgress.remove(model.packId)
+                    verifying.remove(model.packId)
+                    downloadJobs.remove(model.packId)
+                }
                 refreshTick++
             }
         }
+        downloadJobs[model.packId] = job
     }
     val onCancelDownload: (VoiceLanguageModel) -> Unit = { model ->
+        // Entries are removed by the job's finally once it has actually
+        // stopped, so an immediate restart cannot share its .part file.
         downloadJobs[model.packId]?.cancel()
-        downloadJobs.remove(model.packId)
-        downloadProgress.remove(model.packId)
-        verifying.remove(model.packId)
     }
 
     deleteTarget?.let { target ->
-        val members = VoiceCatalog.packMembers(target)
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
             title = { Text("Delete ${target.englishName} voice?") },
             text = {
                 Text(
-                    if (members.size > 1) {
-                        "This download is shared by " +
-                            members.joinToString(", ") { it.englishName } +
-                            ". Deleting removes it for all of them."
-                    } else {
-                        "The downloaded ${target.englishName} model " +
-                            "(${target.sizeLabel}) will be removed from this phone."
-                    },
+                    "The downloaded ${target.englishName} model " +
+                        "(${target.sizeLabel}) will be removed from this phone.",
                 )
             },
             confirmButton = {
                 Button(onClick = {
-                    VoiceModelStore.delete(context, target)
+                    OfflineVoiceManager.cancelSession()
                     deleteTarget = null
-                    refreshTick++
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            VoiceModelStore.delete(context, target)
+                        }
+                        refreshTick++
+                    }
                 }) { Text("Delete") }
             },
             dismissButton = {
@@ -288,12 +339,17 @@ fun VoiceScreen() {
                 }
             }
 
-            // Reading refreshTick makes install/delete state recompose.
-            @Suppress("UNUSED_EXPRESSION") refreshTick
-            val installedIds = VoiceCatalog.models
-                .filter { VoiceModelStore.isInstalled(context, it) }
-                .map { it.id }
-                .toSet()
+            // Install state is file IO: read it off the main thread,
+            // refreshed after install/delete, never in composition.
+            var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+            LaunchedEffect(refreshTick) {
+                installedIds = withContext(Dispatchers.IO) {
+                    VoiceCatalog.models
+                        .filter { VoiceModelStore.isInstalled(context, it) }
+                        .map { it.id }
+                        .toSet()
+                }
+            }
             val ordered = VoiceCatalog.displayOrder(installedIds, searchQuery)
             val installedModels = ordered.filter { it.id in installedIds }
             val availableModels = ordered.filter { it.id !in installedIds }
@@ -375,8 +431,12 @@ fun VoiceScreen() {
             }
 
             SegmentedListColumn {
-                // Recompose storage total after install/delete.
-                @Suppress("UNUSED_EXPRESSION") refreshTick
+                var storageMb by remember { mutableStateOf(0L) }
+                LaunchedEffect(refreshTick) {
+                    storageMb = withContext(Dispatchers.IO) {
+                        VoiceModelStore.storageUsedBytes(context) / 1_000_000
+                    }
+                }
                 val count = 3
                 SwitchPreference(
                     prefs.voice.downloadWifiOnly,
@@ -388,7 +448,7 @@ fun VoiceScreen() {
                     shapes = ListItemDefaults.segmentedShapes(1, count),
                     title = stringRes(
                         R.string.pref__voice__storage,
-                        "size" to (VoiceModelStore.storageUsedBytes(context) / 1_000_000).toString(),
+                        "size" to storageMb.toString(),
                     ),
                     onClick = {},
                 )
@@ -410,16 +470,17 @@ fun VoiceScreen() {
                             OfflineVoiceManager.stop()
                             return@Preference
                         }
-                        val model = VoiceCatalog.models
+                        val selected = VoiceCatalog.models
                             .firstOrNull { it.id == selectedLanguage }
-                            ?.takeIf { VoiceModelStore.isInstalled(context, it) }
-                            ?: VoiceCatalog.models.firstOrNull {
-                                VoiceModelStore.isInstalled(context, it)
-                            }
+                        val model = selected?.takeIf { it.id in installedIds }
                         if (model == null) {
                             Toast.makeText(
                                 context,
-                                "Download a voice language first",
+                                if (selected != null) {
+                                    "Download ${selected.englishName} voice first"
+                                } else {
+                                    "Download a voice language first"
+                                },
                                 Toast.LENGTH_LONG,
                             ).show()
                             return@Preference
@@ -492,13 +553,9 @@ private fun VoiceLanguageRow(
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
-                val members = VoiceCatalog.packMembers(model)
-                if (members.size > 1 &&
-                    model.kind != VoiceModelKind.OFFLINE_DOLPHIN
-                ) {
+                if (model.isMultiLanguage) {
                     Text(
-                        "Shared download covers " +
-                            members.joinToString(", ") { it.englishName },
+                        "One download, auto language detection on this phone",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

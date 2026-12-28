@@ -47,6 +47,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionType
 import io.github.sudiptokumar.functionkeyboard.ime.io.AndroidStorage
 import io.github.sudiptokumar.functionkeyboard.ime.io.FlorisRef
 import io.github.sudiptokumar.functionkeyboard.ime.io.Storage
+import io.github.sudiptokumar.functionkeyboard.ime.io.StoragePaths
 import io.github.sudiptokumar.functionkeyboard.ime.io.readFromUri
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.LocalInteractionController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.showLongToast
@@ -191,6 +192,13 @@ fun ExtensionEditFilesOverlay(
             onConfirm = {
                 scope.launch {
                     val fileName = fileNameInput.trim()
+                    if (fileName.isEmpty() || '/' in fileName || '\\' in fileName ||
+                        fileName == "." || fileName == ".." ||
+                        StoragePaths.hasEncodedPathEscape(fileName)
+                    ) {
+                        interactionController.showShortToast("Invalid file name")
+                        return@launch
+                    }
                     val dirRef = workspaceRef.subRef(dest)
                     storage.mkdirs(dirRef)
                     val fileRef = dirRef.subRef(fileName)
@@ -282,7 +290,15 @@ private fun FileListColumn(
             },
             onConfirm = {
                 scope.launch {
-                    val newFileRef = fileRef.parentRef!!.subRef(fileNameInput.trim())
+                    val newName = fileNameInput.trim()
+                    if (newName.isEmpty() || '/' in newName || '\\' in newName ||
+                        newName == "." || newName == ".." ||
+                        StoragePaths.hasEncodedPathEscape(newName)
+                    ) {
+                        interactionController.showLongToast("Invalid file name!")
+                        return@launch
+                    }
+                    val newFileRef = fileRef.parentRef!!.subRef(newName)
                     if (newFileRef.parentRef != fileRef.parentRef) {
                         interactionController.showLongToast("Invalid file name!")
                         return@launch

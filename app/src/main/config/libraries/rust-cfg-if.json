@@ -1,0 +1,15 @@
+{
+  "uniqueId": "rust-cfg-if",
+  "name": "cfg-if (Rust crate)",
+  "developers": [
+    {
+      "name": "cfg-if contributors"
+    }
+  ],
+  "website": "https://github.com/rust-lang/cfg-if",
+  "licenses": [
+    "mit",
+    "apache-2.0"
+  ],
+  "artifactVersion": "1.0.4"
+}

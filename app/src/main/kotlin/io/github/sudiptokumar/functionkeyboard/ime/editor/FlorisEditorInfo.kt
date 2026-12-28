@@ -44,6 +44,15 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
     val packageName: String?
         get() = base.packageName
 
+    /** Stable identity of this field, for dictation editor-token checks. */
+    val voiceEditorToken
+        get() = io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorToken(
+            packageName = base.packageName,
+            fieldId = base.fieldId,
+            inputType = base.inputType,
+            isPassword = isPasswordEditor,
+        )
+
     val initialSelection: K3TextRange
         get() = if (base.initialSelStart >= 0 && base.initialSelEnd >= 0) {
             K3TextRange(base.initialSelStart, base.initialSelEnd)

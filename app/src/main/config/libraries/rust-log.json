@@ -1,0 +1,15 @@
+{
+  "uniqueId": "rust-log",
+  "name": "log (Rust crate)",
+  "developers": [
+    {
+      "name": "Rust Logging Team"
+    }
+  ],
+  "website": "https://github.com/rust-lang/log",
+  "licenses": [
+    "mit",
+    "apache-2.0"
+  ],
+  "artifactVersion": "0.4.29"
+}

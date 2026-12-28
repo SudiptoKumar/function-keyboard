@@ -1,157 +1,134 @@
 /*
  * Copyright (C) 2026 The Function Keyboard Contributors
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  */
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.shouldBe
 import java.io.File
+import java.nio.file.Files
+import java.util.zip.GZIPOutputStream
 
-/** v1.4.1 offline voice: catalog integrity, VAD, downloader allowlist. */
+/** v1.5.0 TinyASR voice: catalog, migration, downloader, events. */
 class VoiceCatalogTest : FunSpec({
-    test("catalog has 30 languages, Bangla and English first") {
-        VoiceCatalog.models.size shouldBe 30
-        VoiceCatalog.models[0].id shouldBe "bn"
-        VoiceCatalog.models[1].id shouldBe "en"
-        // v1.4.0 ids and storage folders are unchanged, so models
-        // downloaded in v1.4.0 stay installed.
-        VoiceCatalog.models[0].packId shouldBe "bn"
-        VoiceCatalog.models[1].packId shouldBe "en"
+    test("catalog has all 38 TinyASR packs plus 3 helpers") {
+        VoiceCatalog.models.size shouldBe 38
+        VoiceCatalog.helperFiles.size shouldBe 3
+        VoiceCatalog.helperFiles.map { it.name } shouldBe
+            listOf("silero_vad.onnx.gz", "tinylid.bin.gz", "tinypar.tpar.gz")
+        // 78 language slots, 73 unique languages (en/bn/fa repeat).
+        // App copy must say 73, not upstream's 75 variants.
+        VoiceCatalog.models.sumOf { it.languageCodes.size } shouldBe 78
+        VoiceCatalog.models.flatMap { it.languageCodes }.toSet().size shouldBe 73
     }
 
-    test("ids and language codes are unique") {
+    test("pack ids unique, Bangla and English packs first") {
         val ids = VoiceCatalog.models.map { it.id }
         ids.toSet().size shouldBe ids.size
-        val codes = VoiceCatalog.models.map { it.languageCode }
-        codes.toSet().size shouldBe codes.size
+        val ordered = VoiceCatalog.displayOrder(emptySet())
+        ordered.take(2).map { it.id } shouldBe listOf("bn", "en-es-it-pt")
     }
 
-    test("every catalog file is pinned, sized and allowlisted") {
-        // Pinned revision: .../resolve/<40-hex commit>/...
-        val pinned = Regex("/resolve/[0-9a-f]{40}/")
-        for (model in VoiceCatalog.models) {
-            model.files.isNotEmpty() shouldBe true
-            (model.license in setOf("Apache-2.0", "MIT", "CC-BY-4.0")) shouldBe true
-            for (file in model.files) {
-                VoiceModelDownloader.isAllowedUrl(file.url) shouldBe true
-                pinned.containsMatchIn(file.url) shouldBe true
-                (file.sizeBytes > 0) shouldBe true
-                file.sha256.length shouldBe 64
-                file.sha256.all { it in '0'..'9' || it in 'a'..'f' } shouldBe true
-                // Local file names are plain names inside the pack folder.
-                file.name.contains("/") shouldBe false
-            }
-            // Recognizer file names must be among the downloaded files.
-            val names = model.files.map { it.name }.toSet()
-            names.size shouldBe model.files.size
-            (model.tokens in names) shouldBe true
-            when (model.kind) {
-                VoiceModelKind.ONLINE_TRANSDUCER,
-                VoiceModelKind.OFFLINE_TRANSDUCER -> {
-                    (model.encoder in names) shouldBe true
-                    (model.decoder in names) shouldBe true
-                    (model.joiner in names) shouldBe true
-                }
-                VoiceModelKind.OFFLINE_NEMO_CTC,
-                VoiceModelKind.OFFLINE_DOLPHIN -> {
-                    (model.model in names) shouldBe true
-                }
-                VoiceModelKind.OFFLINE_WHISPER -> {
-                    (model.encoder in names) shouldBe true
-                    (model.decoder in names) shouldBe true
-                }
-            }
-            // Shown size is the exact sum of the pinned files.
-            model.totalBytes shouldBe model.files.sumOf { it.sizeBytes }
+    test("every file pinned to the HF revision, sized, checksummed, allowlisted") {
+        val all = VoiceCatalog.models.map { it.file } + VoiceCatalog.helperFiles
+        for (file in all) {
+            VoiceModelDownloader.isAllowedUrl(file.url) shouldBe true
+            file.url.contains("/resolve/${VoiceCatalog.HF_REVISION}/models/") shouldBe true
+            file.url.startsWith(
+                "https://huggingface.co/TelegramMessenger/TinyASR/",
+            ) shouldBe true
+            (file.sizeBytes in 100_000..50_000_000) shouldBe true
+            file.sha256.length shouldBe 64
+            file.sha256.all { it in '0'..'9' || it in 'a'..'f' } shouldBe true
+            file.name.contains("/") shouldBe false
+            file.installedName.endsWith(".gz") shouldBe false
         }
+        // Checksums are unique per file.
+        all.map { it.sha256 }.toSet().size shouldBe all.size
     }
 
-    test("shared packs share files and storage") {
-        val byPack = VoiceCatalog.models.groupBy { it.packId }
-        // Indic-Lekhan: Hindi/Urdu/Tamil/Telugu share encoder, decoder
-        // and tokens; only the small joiner differs per language.
-        val indic = byPack.getValue("indic-lekhan")
-        indic.map { it.id }.toSet() shouldBe setOf("hi", "ur", "ta", "te")
-        // Dolphin: one identical download for five languages.
-        val dolphin = byPack.getValue("dolphin-base")
-        dolphin.map { it.id }.toSet() shouldBe
-            setOf("ar", "fa", "si", "ms", "fil")
-        dolphin.map { it.files }.toSet().size shouldBe 1
-        // Whisper pack is shared storage for Portuguese.
-        byPack.getValue("whisper-base").map { it.id } shouldBe listOf("pt")
-        // In every shared pack, a file name always means the same
-        // pinned file, so downloads never overwrite each other.
-        for ((_, members) in byPack) {
-            val seen = mutableMapOf<String, VoiceModelFile>()
-            for (member in members) {
-                for (file in member.files) {
-                    val previous = seen.putIfAbsent(file.name, file)
-                    if (previous != null) {
-                        previous shouldBe file
-                    }
-                }
-            }
-        }
+    test("Bangla pack exact size and checksum") {
+        val bn = VoiceCatalog.byId("bn")!!
+        bn.totalBytes shouldBe 35_834_382L
+        bn.sizeLabel shouldBe "35.8 MB"
+        bn.file.sha256 shouldBe
+            "acf676cdf33b97072f83224a5af7af105f1a4d86d7e448b6a4afc5d387cba791"
+        bn.languageCodes shouldBe listOf("bn")
+        bn.isMultiLanguage shouldBe false
     }
 
-    test("download sizes shown to the user") {
-        VoiceCatalog.byId("bn")!!.totalBytes shouldBe 28_380_554L
-        VoiceCatalog.byId("bn")!!.sizeLabel shouldBe "28.4 MB"
-        VoiceCatalog.byId("en")!!.totalBytes shouldBe 45_202_074L
-        VoiceCatalog.byId("hi")!!.sizeLabel shouldBe "28.5 MB"
-        VoiceCatalog.byId("tr")!!.sizeLabel shouldBe "23.5 MB"
-        VoiceCatalog.byId("ar")!!.sizeLabel shouldBe "104.2 MB"
-        VoiceCatalog.byId("pt")!!.sizeLabel shouldBe "160.6 MB"
-    }
-
-    test("streaming and phrase mode labels") {
-        VoiceCatalog.byId("bn")!!.modeLabel shouldBe "Streaming"
-        VoiceCatalog.byId("hi")!!.modeLabel shouldBe "Streaming"
-        VoiceCatalog.byId("fr")!!.modeLabel shouldBe "Streaming"
-        VoiceCatalog.byId("es")!!.modeLabel shouldBe "Phrase"
-        VoiceCatalog.byId("ar")!!.modeLabel shouldBe "Phrase"
-        VoiceCatalog.byId("pt")!!.modeLabel shouldBe "Phrase"
-    }
-
-    test("display order: installed first, Bangla/English first, then A-Z") {
-        val none = VoiceCatalog.displayOrder(emptySet())
-        none.take(2).map { it.id } shouldBe listOf("bn", "en")
-        none[2].englishName shouldBe "Arabic"
-        val withInstalled = VoiceCatalog.displayOrder(setOf("hi", "ar"))
-        withInstalled.take(2).map { it.id } shouldBe listOf("ar", "hi")
+    test("display order: installed first, then Bangla/English, then A-Z") {
+        val withInstalled = VoiceCatalog.displayOrder(setOf("hi-mr-ur", "ar"))
+        withInstalled.take(2).map { it.id } shouldBe listOf("ar", "hi-mr-ur")
         withInstalled[2].id shouldBe "bn"
-        withInstalled[3].id shouldBe "en"
+        withInstalled[3].id shouldBe "en-es-it-pt"
     }
 
-    test("search matches English name, native name and code") {
-        VoiceCatalog.displayOrder(emptySet(), "Hindi")
-            .map { it.id } shouldBe listOf("hi")
-        VoiceCatalog.displayOrder(emptySet(), "हिन्दी")
-            .map { it.id } shouldBe listOf("hi")
-        VoiceCatalog.displayOrder(emptySet(), "pt")
-            .map { it.id } shouldBe listOf("pt")
+    test("search matches English name, native name and any pack code") {
+        VoiceCatalog.displayOrder(emptySet(), "Hindi").map { it.id } shouldBe
+            listOf("hi-mr-ur")
+        VoiceCatalog.displayOrder(emptySet(), "বাংলা").map { it.id }.contains("bn") shouldBe true
+        VoiceCatalog.displayOrder(emptySet(), "pt").map { it.id } shouldBe
+            listOf("en-es-it-pt")
         VoiceCatalog.displayOrder(emptySet(), "zzz").isEmpty() shouldBe true
     }
 
-    test("allowlist rejects non-https and unknown hosts") {
+    test("migration maps old selected languages to TinyASR packs") {
+        VoiceCatalog.migrateSelectedId("bn") shouldBe "bn"
+        VoiceCatalog.migrateSelectedId("en") shouldBe "en-es-it-pt"
+        VoiceCatalog.migrateSelectedId("hi") shouldBe "hi-mr-ur"
+        VoiceCatalog.migrateSelectedId("ur") shouldBe "hi-mr-ur"
+        VoiceCatalog.migrateSelectedId("tr") shouldBe "tr-az"
+        VoiceCatalog.migrateSelectedId("zh") shouldBe "zh"
+        // Persian prefers the single-language fa pack, not en-fa.
+        VoiceCatalog.migrateSelectedId("fa") shouldBe "fa"
+        VoiceCatalog.migrateSelectedId("hi-mr-ur") shouldBe "hi-mr-ur"
+        // No TinyASR pack covers Filipino/Nepali: prompt, do not guess.
+        VoiceCatalog.migrateSelectedId("fil") shouldBe null
+        VoiceCatalog.migrateSelectedId("ne") shouldBe null
+    }
+
+    test("legacy cleanup removes old model folders, keeps TinyASR") {
+        val root = Files.createTempDirectory("voice-migration").toFile()
+        try {
+            File(root, "bn").mkdirs()
+            File(root, "bn/encoder.int8.onnx").writeText("old")
+            File(root, "dolphin-base").mkdirs()
+            File(root, "stray.txt").writeText("old")
+            File(root, "tinyasr/bn").mkdirs()
+            File(root, "tinyasr/bn/bn.tzf").writeText("new")
+            File(root, "tinyasr-helpers").mkdirs()
+            VoiceModelStore.cleanupLegacyModels(root) shouldBe 3
+            // One-time only: a later unknown folder is never wiped.
+            File(root, "future-pack").mkdirs()
+            VoiceModelStore.cleanupLegacyModels(root) shouldBe 0
+            File(root, "future-pack").exists() shouldBe true
+            File(root, "bn").exists() shouldBe false
+            File(root, "dolphin-base").exists() shouldBe false
+            File(root, "tinyasr/bn/bn.tzf").exists() shouldBe true
+            File(root, "tinyasr-helpers").exists() shouldBe true
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    test("allowlist is Hugging Face HTTPS only") {
         VoiceModelDownloader.isAllowedUrl("https://huggingface.co/a/b") shouldBe true
+        VoiceModelDownloader.isAllowedUrl("https://us.aws.cdn.hf.co/a") shouldBe true
         VoiceModelDownloader.isAllowedUrl("http://huggingface.co/a/b") shouldBe false
+        VoiceModelDownloader.isAllowedUrl("https://github.com/a/b") shouldBe false
         VoiceModelDownloader.isAllowedUrl("https://evil.example.com/a") shouldBe false
         VoiceModelDownloader.isAllowedUrl("https://huggingface.co.evil.com/a") shouldBe false
         VoiceModelDownloader.isAllowedUrl("not a url") shouldBe false
+        VoiceModelDownloader.isAllowedUrl("https://huggingface.co:8443/a") shouldBe false
+        VoiceModelDownloader.isAllowedUrl("https://huggingface.co:443/a") shouldBe true
     }
 
     test("sha256 of known content") {
@@ -165,72 +142,248 @@ class VoiceCatalogTest : FunSpec({
         }
     }
 
-    test("english uppercase output is sentence-cased, Bangla untouched") {
-        val en = VoiceCatalog.byId("en")!!
-        val bn = VoiceCatalog.byId("bn")!!
-        OfflineVoiceManager.normalize("HELLO I AM KARN", en) shouldBe "Hello I am karn"
-        OfflineVoiceManager.normalize("আমি ভালো আছি", bn) shouldBe "আমি ভালো আছি"
-        OfflineVoiceManager.normalize("  ", en) shouldBe ""
-    }
-
-    test("language tokens are stripped, other languages not re-cased") {
-        val hi = VoiceCatalog.byId("hi")!!
-        val ar = VoiceCatalog.byId("ar")!!
-        val fr = VoiceCatalog.byId("fr")!!
-        OfflineVoiceManager.normalize("<hi> हर कोई दुनिया", hi) shouldBe
-            "हर कोई दुनिया"
-        OfflineVoiceManager.normalize("<ar> <eg> مرحبا بالعالم", ar) shouldBe
-            "مرحبا بالعالم"
-        // Casing is English-only: French output is left as decoded.
-        OfflineVoiceManager.normalize("BONJOUR LE MONDE", fr) shouldBe
-            "BONJOUR LE MONDE"
-    }
-
-    test("phrase VAD ends after 1.2 s silence following speech") {
-        val vad = PhraseVad()
-        // 0.5 s of speech in 0.1 s chunks: no endpoint yet.
-        repeat(5) { vad.onChunk(0.1f, 100) shouldBe false }
-        vad.hasSpeech shouldBe true
-        // 1.1 s of silence: still listening.
-        repeat(11) { vad.onChunk(0.001f, 100) shouldBe false }
-        // 1.2 s of silence: endpoint.
-        vad.onChunk(0.001f, 100) shouldBe true
-    }
-
-    test("phrase VAD ignores leading silence and short noise") {
-        val vad = PhraseVad()
-        repeat(30) { vad.onChunk(0.001f, 100) shouldBe false }
-        vad.hasSpeech shouldBe false
-        // One 0.1 s blip is below the minimum speech length.
-        vad.onChunk(0.1f, 100) shouldBe false
-        repeat(20) { vad.onChunk(0.001f, 100) shouldBe false }
-        vad.hasSpeech shouldBe false
-    }
-
-    test("phrase VAD caps at the maximum phrase length") {
-        val vad = PhraseVad(maxMs = 30_000)
-        var endedAtMs = -1L
-        for (chunk in 1..400) {
-            if (vad.onChunk(0.1f, 100)) {
-                endedAtMs = chunk * 100L
-                break
+    test("safe decompression round-trips and caps output size") {
+        val dir = Files.createTempDirectory("voice-gz").toFile()
+        try {
+            val gz = File(dir, "model.tzf.gz")
+            GZIPOutputStream(gz.outputStream()).use { it.write("hello model".toByteArray()) }
+            val dest = File(dir, "model.tzf")
+            VoiceModelDownloader.decompressModel(gz, dest)
+            dest.readText() shouldBe "hello model"
+            shouldThrow<IllegalStateException> {
+                VoiceModelDownloader.decompressModel(gz, File(dir, "big.tzf"), maxBytes = 4)
             }
+            File(dir, "big.tzf").exists() shouldBe false
+        } finally {
+            dir.deleteRecursively()
         }
-        endedAtMs shouldBe 30_000L
     }
 
-    test("phrase VAD speech resets the silence timer") {
-        val vad = PhraseVad()
-        repeat(5) { vad.onChunk(0.1f, 100) }
-        repeat(10) { vad.onChunk(0.001f, 100) shouldBe false }
-        vad.onChunk(0.1f, 100) shouldBe false
-        repeat(11) { vad.onChunk(0.001f, 100) shouldBe false }
-        vad.onChunk(0.001f, 100) shouldBe true
+    test("TinyASR events: commit, partial, replace, end of turn") {
+        val json = """[{"type":"commit","words":[{"text":"Hello,","start":0.1,"end":0.4}]},""" +
+            """{"type":"partial","open":[{"text":"wor"}],"tail":[{"text":"ld..."}]}]"""
+        val parsed = TinyAsrEvents.apply(json, emptyList())
+        parsed.committed shouldBe listOf(TinyAsrEvents.Word("Hello,"))
+        parsed.partial shouldBe listOf(
+            TinyAsrEvents.Word("wor"),
+            TinyAsrEvents.Word("ld..."),
+        )
+        parsed.endOfTurn shouldBe false
+
+        val eou = TinyAsrEvents.apply(
+            """[{"type":"eou","at":3.1,"p":0.93}]""", parsed.committed,
+        )
+        eou.endOfTurn shouldBe true
+
+        val replaced = TinyAsrEvents.apply(
+            """[{"type":"replace","words":[{"text":"Hello,"},{"text":"world."}]}]""",
+            listOf(TinyAsrEvents.Word("old")),
+        )
+        replaced.committed shouldBe listOf(
+            TinyAsrEvents.Word("Hello,"),
+            TinyAsrEvents.Word("world."),
+        )
     }
 
-    test("RMS energy of silence and a constant signal") {
-        PhraseVad.rms(FloatArray(1600)) shouldBe 0f
-        PhraseVad.rms(FloatArray(1600) { 0.5f }) shouldBe 0.5f
-        PhraseVad.rms(FloatArray(0)) shouldBe 0f
+    test("first sentence auto-ends: eou before commit in same array") {
+        val parsed = TinyAsrEvents.apply(
+            """[{"type":"eou","at":2.0,"p":0.93},""" +
+                """{"type":"commit","words":[{"text":"Hello."}]}]""",
+            emptyList(),
+        )
+        parsed.committed shouldBe listOf(TinyAsrEvents.Word("Hello."))
+        parsed.endOfTurn shouldBe true
+        // Low-probability eou never ends the turn.
+        TinyAsrEvents.apply(
+            """[{"type":"eou","at":2.0,"p":0.2},""" +
+                """{"type":"commit","words":[{"text":"Hello."}]}]""",
+            emptyList(),
+        ).endOfTurn shouldBe false
+    }
+
+    test("join=true words get no space (Chinese, Khmer, paragraphs)") {
+        val zh = TinyAsrEvents.apply(
+            """[{"type":"commit","words":[{"text":"你"},""" +
+                """{"text":"好","join":true},{"text":"吗","join":true}]}]""",
+            emptyList(),
+        )
+        TinyAsrEvents.joinWords(zh.committed) shouldBe "你好吗"
+        val km = listOf(
+            TinyAsrEvents.Word("ខ្ញុំ"),
+            TinyAsrEvents.Word("ស្រលាញ់", join = true),
+        )
+        TinyAsrEvents.joinWords(km) shouldBe "ខ្ញុំស្រលាញ់"
+        TinyAsrEvents.joinWords(
+            listOf(
+                TinyAsrEvents.Word("One."),
+                TinyAsrEvents.Word("\n\n", join = true),
+                TinyAsrEvents.Word("Two.", join = true),
+            ),
+        ) shouldBe "One.\n\nTwo."
+    }
+
+    test("dictated JSON-looking text cannot invent events") {
+        val json = """[{"type":"commit","words":[{"text":"say \"type\":\"eou\" now"}]}]"""
+        val parsed = TinyAsrEvents.apply(json, emptyList())
+        parsed.committed.size shouldBe 1
+        parsed.endOfTurn shouldBe false
+    }
+
+    test("word joining keeps punctuation and Bangla intact") {
+        fun w(text: String) = TinyAsrEvents.Word(text)
+        TinyAsrEvents.joinWords(listOf(w("Hello,"), w("world."))) shouldBe "Hello, world."
+        TinyAsrEvents.joinWords(listOf(w("আমি"), w("ভালো"), w("আছি।"))) shouldBe "আমি ভালো আছি।"
+        // A legitimate dictated ellipsis is kept.
+        TinyAsrEvents.joinWords(listOf(w("wait..."))) shouldBe "wait..."
+        OfflineVoiceManager.normalize("  Hello, world.  ") shouldBe "Hello, world."
+        OfflineVoiceManager.normalize("") shouldBe ""
+    }
+
+    test("LID probability gates trust; no silent first-language fallback") {
+        val candidates = listOf("en", "es", "it", "pt")
+        LidResult.parse("es:0.9300") shouldBe LidResult("es", 0.93f)
+        LidResult.parse("") shouldBe null
+        LidResult.parse("garbage") shouldBe null
+        LidResult.trusted(LidResult("es", 0.93f), candidates) shouldBe "es"
+        LidResult.trusted(LidResult("es", 0.30f), candidates) shouldBe null
+        LidResult.trusted(LidResult("fr", 0.99f), candidates) shouldBe null
+        LidResult.trusted(null, candidates) shouldBe null
+    }
+
+    test("catalog code resolves to model script variant explicitly") {
+        val langs = listOf("ku-Kurmanji", "ku-Sorani")
+        VoiceLanguageResolver.resolve("ku", langs) shouldBe "ku-Kurmanji"
+        VoiceLanguageResolver.resolve("ku-Sorani", langs) shouldBe "ku-Sorani"
+        VoiceLanguageResolver.resolve("fr", langs) shouldBe null
+        VoiceLanguageResolver.resolve("bn", listOf("bn")) shouldBe "bn"
+    }
+
+    test("script variant choice is by name, never by model order") {
+        // Each list is in the opposite order to the explicit mapping,
+        // so a first-variant-wins resolver would fail every line.
+        // ku pack lists Sorani first (vendored tinylid notes); the
+        // chosen variant is still Kurmanji.
+        VoiceLanguageResolver.resolve(
+            "ku", listOf("ku-Sorani", "ku-Kurmanji"),
+        ) shouldBe "ku-Kurmanji"
+        VoiceLanguageResolver.resolve(
+            "uz", listOf("uz-Cyrl", "uz-Latn"),
+        ) shouldBe "uz-Latn"
+        VoiceLanguageResolver.resolve(
+            "zh", listOf("zh-Hant", "zh-Hans"),
+        ) shouldBe "zh-Hans"
+        // sr: exact "sr" (Cyrillic) beats the Latin variant, and
+        // with only variants present Cyrillic is preferred.
+        VoiceLanguageResolver.resolve(
+            "sr", listOf("bg", "sr_latn", "sr"),
+        ) shouldBe "sr"
+        VoiceLanguageResolver.resolve(
+            "sr", listOf("sr_latn", "sr-Cyrl"),
+        ) shouldBe "sr-Cyrl"
+        VoiceLanguageResolver.resolve(
+            "no", listOf("nl", "no-Nynorsk", "no-Bokmål"),
+        ) shouldBe "no-Bokmål"
+        // "_" and case are spelling only, as upstream one_lang treats
+        // them; the model's own spelling is returned unchanged.
+        VoiceLanguageResolver.resolve(
+            "zh", listOf("zh_HANT", "zh_hans"),
+        ) shouldBe "zh_hans"
+        VoiceLanguageResolver.resolve(
+            "sr-Latn", listOf("bg", "sr", "sr_latn"),
+        ) shouldBe "sr_latn"
+        // No preferred variant present: first variant of the code.
+        VoiceLanguageResolver.resolve(
+            "ar", listOf("ar-EG", "ar-SA"),
+        ) shouldBe "ar-EG"
+        // A different language sharing a prefix is not a variant.
+        VoiceLanguageResolver.resolve("ku", listOf("kum")) shouldBe null
+    }
+
+    test("one catalog mismatch skips that language, pack still works") {
+        // Multi-language pack where the model names one code
+        // differently: the other languages resolve, the mismatch is
+        // reported as skipped instead of killing the whole pack.
+        val resolution = VoiceLanguageResolver.resolveAll(
+            listOf("bg", "sr", "hr", "xx"),
+            listOf("bg", "sr_latn", "sr", "hr"),
+        )
+        resolution.codes shouldBe listOf("bg", "sr", "hr")
+        resolution.skipped shouldBe listOf("xx")
+        // Variant resolution still applies inside resolveAll.
+        VoiceLanguageResolver.resolveAll(
+            listOf("ku"), listOf("ku-Sorani", "ku-Kurmanji"),
+        ).codes shouldBe listOf("ku-Kurmanji")
+        // Nothing resolving is reported as empty + all skipped; the
+        // caller turns only that case into a user-facing error.
+        val none = VoiceLanguageResolver.resolveAll(
+            listOf("bn"), listOf("en"),
+        )
+        none.codes shouldBe emptyList()
+        none.skipped shouldBe listOf("bn")
+    }
+
+    test("stop/cancel exempt mic read errors; real errors still fail") {
+        fun classify(
+            read: Int,
+            stop: Boolean = false,
+            cancel: Boolean = false,
+            zeros: Int = 0,
+        ) = VoiceMicRead.classify(read, stop, cancel, zeros, maxZeroReads = 50)
+
+        // Normal audio, including audio that arrived as stop was tapped.
+        classify(1600).kind shouldBe VoiceMicRead.Kind.SAMPLES
+        classify(1600, stop = true).samples shouldBe 1600
+        // Stop stops the recorder from another thread; a negative
+        // read after that is the stop working, not a mic failure,
+        // so final text delivery is not lost to an error.
+        val stopped = classify(-3, stop = true)
+        stopped.kind shouldBe VoiceMicRead.Kind.STOPPED
+        stopped.samples shouldBe 0
+        stopped.errorMessage shouldBe null
+        // Cancel is distinct from stop: never swallowed as success,
+        // caller still throws CancellationException and delivers nil.
+        classify(-3, stop = true, cancel = true).kind shouldBe
+            VoiceMicRead.Kind.CANCELLED
+        classify(1600, cancel = true).kind shouldBe
+            VoiceMicRead.Kind.CANCELLED
+        // No stop/cancel: negative reads are real errors.
+        val failed = classify(-3)
+        failed.kind shouldBe VoiceMicRead.Kind.ERROR
+        failed.errorMessage shouldBe "Microphone read failed (code -3)"
+        // Zero reads are bounded, but not when stopping.
+        classify(0, zeros = 49).kind shouldBe VoiceMicRead.Kind.SAMPLES
+        classify(0, zeros = 50).kind shouldBe VoiceMicRead.Kind.ERROR
+        classify(0, stop = true, zeros = 500).kind shouldBe
+            VoiceMicRead.Kind.STOPPED
+    }
+
+    test("editor token refuses password and switched fields") {
+        val start = VoiceEditorToken("com.example", 7, 1, isPassword = false)
+        start.canCommitInto(start.copy()) shouldBe true
+        start.canCommitInto(start.copy(fieldId = 8)) shouldBe false
+        start.canCommitInto(start.copy(packageName = "com.other")) shouldBe false
+        start.canCommitInto(start.copy(isPassword = true)) shouldBe false
+        start.copy(isPassword = true).canCommitInto(start) shouldBe false
+    }
+
+    test("content-range resume validation") {
+        VoiceModelDownloader.isValidContentRange(
+            "bytes 100-999/1000", existing = 100, sizeBytes = 1000,
+        ) shouldBe true
+        VoiceModelDownloader.isValidContentRange(
+            "bytes 0-999/1000", existing = 100, sizeBytes = 1000,
+        ) shouldBe false
+        VoiceModelDownloader.isValidContentRange(
+            "bytes 100-999/2000", existing = 100, sizeBytes = 1000,
+        ) shouldBe false
+        VoiceModelDownloader.isValidContentRange(
+            null, existing = 100, sizeBytes = 1000,
+        ) shouldBe false
+    }
+
+    test("JSON string unescape") {
+        TinyAsrEvents.unescape("a\\nb") shouldBe "a\nb"
+        TinyAsrEvents.unescape("\\u09ac\\u09be") shouldBe "বা"
+        TinyAsrEvents.unescape("say \\\"hi\\\"") shouldBe "say \"hi\""
     }
 })

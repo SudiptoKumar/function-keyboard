@@ -1,0 +1,14 @@
+{
+  "uniqueId": "rust-combine",
+  "name": "combine (Rust crate)",
+  "developers": [
+    {
+      "name": "combine contributors"
+    }
+  ],
+  "website": "https://github.com/Marwes/combine",
+  "licenses": [
+    "mit"
+  ],
+  "artifactVersion": "4.6.7"
+}

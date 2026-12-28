@@ -1,17 +1,15 @@
 /*
  * Copyright (C) 2026 The Function Keyboard Contributors
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
  */
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
@@ -23,91 +21,386 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.util.Log
 import androidx.core.content.ContextCompat
-import com.k2fsa.sherpa.onnx.EndpointConfig
-import com.k2fsa.sherpa.onnx.EndpointRule
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineDolphinModelConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
-import com.k2fsa.sherpa.onnx.OnlineModelConfig
-import com.k2fsa.sherpa.onnx.OnlineRecognizer
-import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
-import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.io.File
-import kotlin.math.sqrt
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * Simple energy voice-activity endpoint for phrase-mode models.
+ * Pure parsing of TinyASR session JSON events (unit-tested).
  *
- * Feed one RMS energy value per audio chunk. The endpoint fires when
- * the user has spoken and then stayed silent for [silenceMs], or when
- * [maxMs] of audio has been recorded. Pure logic, unit-tested.
+ * Events: commit (final words appended), replace (paragraph pass
+ * replaces all committed words), partial (open + tail words, not final
+ * yet), eou (end-of-turn probability at a pause). A word marked
+ * "join":true is written without a space before it (Chinese characters,
+ * Khmer syllables, paragraph breaks); that flag is carried through to
+ * joining. Parsing is a real JSON parser, so dictated text containing
+ * JSON-looking substrings cannot split or invent events.
  */
-internal class PhraseVad(
-    private val silenceMs: Long = 1_200,
-    private val maxMs: Long = 30_000,
-    private val minSpeechMs: Long = 200,
-    private val energyThreshold: Float = 0.015f,
-) {
-    var speechMs: Long = 0
-        private set
-    var silenceAfterSpeechMs: Long = 0
-        private set
-    var totalMs: Long = 0
-        private set
+internal object TinyAsrEvents {
+    data class Word(val text: String, val join: Boolean = false)
 
-    val hasSpeech: Boolean get() = speechMs >= minSpeechMs
+    data class Parsed(
+        val committed: List<Word>,
+        val partial: List<Word>,
+        val endOfTurn: Boolean,
+    )
 
-    /** Returns true when recording should stop and decode should run. */
-    fun onChunk(rms: Float, durationMs: Long): Boolean {
-        totalMs += durationMs
-        if (rms >= energyThreshold) {
-            speechMs += durationMs
-            silenceAfterSpeechMs = 0
-        } else if (hasSpeech) {
-            silenceAfterSpeechMs += durationMs
+    /** Applies one JSON event array to the running transcript. */
+    fun apply(json: String, committed: List<Word>): Parsed {
+        val root = MiniJson.parse(json) as? List<*> ?: return Parsed(committed, emptyList(), false)
+        var current = committed
+        var partial = emptyList<Word>()
+        var sawEndOfTurn = false
+        for (event in root) {
+            val obj = event as? Map<*, *> ?: continue
+            fun words(key: String): List<Word> =
+                (obj[key] as? List<*>)?.mapNotNull { item ->
+                    val word = item as? Map<*, *> ?: return@mapNotNull null
+                    val text = word["text"] as? String ?: return@mapNotNull null
+                    Word(text, word["join"] == true)
+                } ?: emptyList()
+            when (obj["type"] as? String) {
+                "commit" -> current = current + words("words")
+                "replace" -> current = words("words")
+                "partial" -> partial = words("open") + words("tail")
+                "eou" -> {
+                    val p = (obj["p"] as? Number)?.toDouble() ?: 0.0
+                    if (p > 0.5) sawEndOfTurn = true
+                }
+            }
         }
-        return silenceAfterSpeechMs >= silenceMs || totalMs >= maxMs
+        // Upstream emits eou BEFORE the commit that freezes the sentence
+        // in the same array, so end-of-turn is judged only after the
+        // whole array is applied (first sentence auto-ends too).
+        return Parsed(current, partial, sawEndOfTurn && current.isNotEmpty())
     }
 
-    companion object {
-        /** RMS energy of one chunk of float samples in [-1, 1]. */
-        fun rms(samples: FloatArray, count: Int = samples.size): Float {
-            if (count <= 0) return 0f
-            var sum = 0.0
-            for (i in 0 until count) {
-                sum += samples[i].toDouble() * samples[i]
+    /** Joins words into insertable text; join=true words get no space. */
+    fun joinWords(words: List<Word>): String {
+        val out = StringBuilder()
+        for (word in words) {
+            if (out.isNotEmpty() && !word.join) out.append(' ')
+            out.append(word.text)
+        }
+        return out.toString()
+            .replace(Regex(" *\n *"), "\n")
+            .trim()
+    }
+
+    /** JSON string unescape (kept for tests / callers). */
+    fun unescape(raw: String): String = MiniJson.unescape(raw)
+}
+
+/** Minimal strict JSON parser for TinyASR event arrays. */
+internal object MiniJson {
+    fun parse(json: String): Any? {
+        val parser = Parser(json)
+        val value = parser.value()
+        parser.ws()
+        return if (parser.atEnd()) value else null
+    }
+
+    fun unescape(raw: String): String {
+        val out = StringBuilder()
+        var i = 0
+        while (i < raw.length) {
+            val c = raw[i]
+            if (c == '\\' && i + 1 < raw.length) {
+                when (val next = raw[i + 1]) {
+                    'n' -> { out.append('\n'); i += 2 }
+                    't' -> { out.append('\t'); i += 2 }
+                    'r' -> { out.append('\r'); i += 2 }
+                    'b' -> { out.append('\b'); i += 2 }
+                    'f' -> { out.append(''); i += 2 }
+                    'u' -> {
+                        val hex = raw.substring(i + 2, minOf(i + 6, raw.length))
+                        val code = hex.toIntOrNull(16)
+                        if (code != null && hex.length == 4) {
+                            out.append(code.toChar()); i += 6
+                        } else {
+                            out.append('�'); i += 2
+                        }
+                    }
+                    else -> { out.append(next); i += 2 }
+                }
+            } else {
+                out.append(c); i++
             }
-            return sqrt(sum / count).toFloat()
+        }
+        return out.toString()
+    }
+
+    private class Parser(private val s: String) {
+        private var i = 0
+        fun atEnd() = i >= s.length
+        fun ws() { while (i < s.length && s[i] in " \t\n\r") i++ }
+
+        fun value(): Any? {
+            ws()
+            if (atEnd()) return null
+            return when (s[i]) {
+                '{' -> obj()
+                '[' -> arr()
+                '"' -> string()
+                't' -> literal("true", true)
+                'f' -> literal("false", false)
+                'n' -> literal("null", null)
+                else -> number()
+            }
+        }
+
+        private fun literal(word: String, result: Any?): Any? {
+            if (s.startsWith(word, i)) i += word.length
+            return result
+        }
+
+        private fun obj(): Map<String, Any?> {
+            val map = LinkedHashMap<String, Any?>()
+            i++ // {
+            ws()
+            if (!atEnd() && s[i] == '}') { i++; return map }
+            while (!atEnd()) {
+                ws()
+                val key = string() ?: break
+                ws()
+                if (!atEnd() && s[i] == ':') i++
+                map[key] = value()
+                ws()
+                if (!atEnd() && s[i] == ',') { i++; continue }
+                if (!atEnd() && s[i] == '}') i++
+                break
+            }
+            return map
+        }
+
+        private fun arr(): List<Any?> {
+            val list = mutableListOf<Any?>()
+            i++ // [
+            ws()
+            if (!atEnd() && s[i] == ']') { i++; return list }
+            while (!atEnd()) {
+                list.add(value())
+                ws()
+                if (!atEnd() && s[i] == ',') { i++; continue }
+                if (!atEnd() && s[i] == ']') i++
+                break
+            }
+            return list
+        }
+
+        private fun string(): String? {
+            if (atEnd() || s[i] != '"') return null
+            i++
+            val start = i
+            val raw = StringBuilder()
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '\\' && i + 1 < s.length) {
+                    raw.append(s, i, i + 2)
+                    // \uXXXX: keep the 4 hex digits with the escape.
+                    if (s[i + 1] == 'u') {
+                        val end = minOf(i + 6, s.length)
+                        raw.append(s, i + 2, end)
+                        i = end
+                    } else {
+                        i += 2
+                    }
+                } else if (c == '"') {
+                    i++
+                    return unescape(raw.toString())
+                } else {
+                    raw.append(c); i++
+                }
+            }
+            return unescape(raw.toString())
+        }
+
+        private fun number(): Double? {
+            val start = i
+            while (i < s.length && s[i] in "-+0123456789.eE") i++
+            return s.substring(start, i).toDoubleOrNull()
         }
     }
 }
 
+/** Language-ID result from the JNI bridge ("code:probability"). */
+internal data class LidResult(val code: String, val probability: Float) {
+    companion object {
+        fun parse(encoded: String): LidResult? {
+            val sep = encoded.lastIndexOf(':')
+            if (sep <= 0) return null
+            val probability = encoded.substring(sep + 1).toFloatOrNull() ?: return null
+            return LidResult(encoded.substring(0, sep), probability)
+        }
+
+        /**
+         * A detection is trusted only when it names a pack language with
+         * real confidence. Anything else is "not sure yet" and the caller
+         * keeps listening / re-detects instead of silently picking the
+         * pack's first language.
+         */
+        fun trusted(result: LidResult?, candidates: List<String>): String? =
+            result?.takeIf { it.code in candidates && it.probability >= MIN_PROBABILITY }?.code
+
+        const val MIN_PROBABILITY = 0.5f
+    }
+}
+
+/** Resolves a catalog code against the languages a loaded model names. */
+internal object VoiceLanguageResolver {
+    /**
+     * Script variants chosen explicitly, by name, never by the order
+     * the model file happens to list them in (the ku pack lists
+     * ku-Sorani before ku-Kurmanji; the choice below is still
+     * Kurmanji). Matching is case-insensitive and treats "_" like "-",
+     * as upstream's one_lang does ("sr_latn" == "sr-Latn"), and the
+     * model's own spelling is returned for passing back to the model.
+     */
+    val preferredVariants: Map<String, List<String>> = mapOf(
+        "ku" to listOf("ku-Kurmanji", "ku-Sorani"),
+        "uz" to listOf("uz-Latn", "uz-Cyrl"),
+        "zh" to listOf("zh-Hans", "zh-Hant"),
+        "sr" to listOf("sr-Cyrl", "sr-Latn"),
+        "no" to listOf("no-Bokmål", "no-Bokmal", "no-Nynorsk"),
+    )
+
+    private fun normalize(code: String): String =
+        code.trim().lowercase().replace('_', '-')
+
+    /**
+     * Exact match wins; otherwise the explicitly preferred script
+     * variant above; otherwise the model's first variant of the code.
+     * Null when the model does not cover the code at all.
+     */
+    fun resolve(code: String, modelLanguages: List<String>): String? {
+        val wanted = normalize(code)
+        modelLanguages.firstOrNull { normalize(it) == wanted }
+            ?.let { return it }
+        for (preferred in preferredVariants[wanted].orEmpty()) {
+            modelLanguages.firstOrNull { normalize(it) == normalize(preferred) }
+                ?.let { return it }
+        }
+        return modelLanguages.firstOrNull {
+            normalize(it).substringBefore('-') == wanted
+        }
+    }
+
+    data class Resolved(val codes: List<String>, val skipped: List<String>)
+
+    /**
+     * Resolves every catalog code, skipping (not failing on) any code
+     * the loaded model does not name: one mismatched entry must not
+     * make the whole pack unusable when its other languages work.
+     * The caller warns about [Resolved.skipped] and fails only when
+     * nothing at all resolved.
+     */
+    fun resolveAll(
+        codes: List<String>,
+        modelLanguages: List<String>,
+    ): Resolved {
+        val resolved = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
+        for (code in codes) {
+            val match = resolve(code, modelLanguages)
+            if (match != null) resolved.add(match) else skipped.add(code)
+        }
+        return Resolved(resolved, skipped)
+    }
+}
+
 /**
- * Offline dictation engine (sherpa-onnx, Apache-2.0).
+ * How one AudioRecord.read() result is treated (unit-tested).
  *
- * Audio is captured only while a dictation session is running, processed
- * entirely on the phone, and never stored or sent anywhere. The model is
- * loaded on mic tap and released when the session ends, so the keyboard
- * does not hold hundreds of MB while idle.
+ * Stop/cancel stops the recorder from another thread to unblock a
+ * parked read; on some devices that read then returns a negative
+ * error code instead of partial audio. That is the user's stop
+ * working, not a microphone failure, so it must never throw or lose
+ * the final text: it ends the read loop as STOPPED, or as CANCELLED
+ * so the caller still delivers nothing. Only a negative/zero read
+ * with no stop/cancel in flight is a real microphone error.
+ */
+internal object VoiceMicRead {
+    enum class Kind { SAMPLES, STOPPED, CANCELLED, ERROR }
+
+    data class Outcome(
+        val kind: Kind,
+        val samples: Int,
+        val zeroReads: Int,
+        val errorMessage: String? = null,
+    )
+
+    fun classify(
+        read: Int,
+        stopRequested: Boolean,
+        cancelled: Boolean,
+        zeroReads: Int,
+        maxZeroReads: Int,
+    ): Outcome = when {
+        cancelled -> Outcome(Kind.CANCELLED, 0, zeroReads)
+        stopRequested && read <= 0 -> Outcome(Kind.STOPPED, 0, zeroReads)
+        read < 0 -> Outcome(
+            Kind.ERROR, 0, zeroReads,
+            "Microphone read failed (code $read)",
+        )
+        read == 0 -> {
+            val zeros = zeroReads + 1
+            if (zeros > maxZeroReads) {
+                Outcome(
+                    Kind.ERROR, 0, zeros,
+                    "Microphone stopped responding",
+                )
+            } else {
+                Outcome(Kind.SAMPLES, 0, zeros)
+            }
+        }
+        else -> Outcome(Kind.SAMPLES, read, 0)
+    }
+}
+
+/**
+ * Identity of the editor dictation started in. Final text is committed
+ * only if the current editor still matches this token and is not a
+ * password field, so text can never land in a field the user switched to.
+ */
+data class VoiceEditorToken(
+    val packageName: String?,
+    val fieldId: Int,
+    val inputType: Int,
+    val isPassword: Boolean,
+) {
+    fun canCommitInto(current: VoiceEditorToken): Boolean =
+        !isPassword && !current.isPassword &&
+            packageName == current.packageName &&
+            fieldId == current.fieldId &&
+            inputType == current.inputType
+}
+
+/**
+ * Offline dictation engine (TinyASR, GPL-3.0-or-later).
  *
- * Streaming languages show live partial text. Phrase languages record
- * until the user pauses (energy VAD, ~1.2 s of silence), taps stop, or
- * the maximum phrase length is reached, then decode the whole phrase.
+ * Audio is captured only while a dictation session is running,
+ * processed entirely on the phone, and never stored or sent anywhere.
+ * Sessions are serialized: a new session waits for the previous one to
+ * fully release the microphone and native handles, and every state
+ * write / callback is generation-guarded so a cancelled session can
+ * never overwrite or deliver into a newer one. Cancelling stops the
+ * recorder (unblocking its read loop) and skips the finish pass, so no
+ * text is delivered after a field switch or keyboard hide.
  */
 object OfflineVoiceManager {
 
@@ -122,8 +415,29 @@ object OfflineVoiceManager {
     val state: StateFlow<State> = _state
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private var sessionJob: Job? = null
-    @Volatile private var stopRequested = false
+    private val sessionMutex = Mutex()
+    private val generation = AtomicInteger(0)
+
+    private class SessionControl(val generation: Int) {
+        @Volatile var stopRequested = false
+        @Volatile var cancelled = false
+        @Volatile var recorder: AudioRecord? = null
+
+        fun requestStop() {
+            stopRequested = true
+            // Unblock a recorder.read() parked in native code.
+            runCatching { recorder?.stop() }
+        }
+
+        fun requestCancel() {
+            cancelled = true
+            stopRequested = true
+            runCatching { recorder?.stop() }
+        }
+    }
+
+    @Volatile private var currentControl: SessionControl? = null
+    @Volatile private var sessionJob: Job? = null
 
     val isActive: Boolean get() = _state.value !is State.Idle
 
@@ -131,12 +445,6 @@ object OfflineVoiceManager {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
-    /**
-     * Starts a dictation session. [onPartial] receives live text (or the
-     * phrase-mode listening hint), [onFinal] the finished sentence
-     * (endpoint or [stop]), [onError] a plain-language failure. Exactly
-     * one of onFinal/onError ends it.
-     */
     fun start(
         context: Context,
         model: VoiceLanguageModel,
@@ -144,8 +452,12 @@ object OfflineVoiceManager {
         onFinal: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
-        cancelSession()
-        stopRequested = false
+        val gen = generation.incrementAndGet()
+        currentControl?.requestCancel()
+        val control = SessionControl(gen)
+        currentControl = control
+        val previousJob = sessionJob
+        previousJob?.cancel()
         val appContext = context.applicationContext
         if (!hasMicPermission(appContext)) {
             _state.value = State.Error("Microphone permission is off")
@@ -154,44 +466,60 @@ object OfflineVoiceManager {
         }
         if (!VoiceModelStore.isInstalled(appContext, model)) {
             _state.value = State.Error("Voice language not downloaded")
-            onError("${model.englishName} voice is not downloaded yet. Open Settings > Voice input to download it.")
+            onError(
+                "${model.englishName} voice is not downloaded yet. " +
+                    "Open Settings > Voice input to download it.",
+            )
             return
         }
         _state.value = State.Loading(model.id)
         sessionJob = scope.launch {
             try {
-                val dir = VoiceModelStore.modelDir(appContext, model)
-                val finalText = if (model.isStreaming) {
-                    runStreaming(dir, model, onPartial)
-                } else {
-                    runPhrase(dir, model, onPartial)
+                // Serialize: never two recorders / two loaded models.
+                previousJob?.join()
+                currentCoroutineContext().ensureActive()
+                val finalText = sessionMutex.withLock {
+                    runSession(appContext, model, control, onPartial)
                 }
-                _state.value = State.Idle
-                withContext(Dispatchers.Main) { onFinal(finalText) }
-            } catch (e: Exception) {
-                if (isActive) {
+                if (isCurrent(gen) && !control.cancelled) {
+                    _state.value = State.Idle
+                    withContext(Dispatchers.Main) {
+                        if (isCurrent(gen) && !control.cancelled) onFinal(finalText)
+                    }
+                }
+            } catch (e: CancellationException) {
+                if (isCurrent(gen)) _state.value = State.Idle
+                throw e
+            } catch (e: Throwable) {
+                if (isCurrent(gen) && !control.cancelled) {
                     val message = "Voice recognition failed: ${e.message ?: "unknown error"}"
                     _state.value = State.Error(message)
-                    withContext(Dispatchers.Main) { onError(message) }
+                    withContext(Dispatchers.Main) {
+                        if (isCurrent(gen)) onError(message)
+                    }
                 }
             } finally {
-                if (_state.value !is State.Error) {
+                if (isCurrent(gen) && _state.value !is State.Error) {
                     _state.value = State.Idle
                 }
             }
         }
     }
 
+    private fun isCurrent(gen: Int): Boolean = generation.get() == gen
+
     /** Stops listening; the final text is still delivered via onFinal. */
     fun stop() {
-        stopRequested = true
+        currentControl?.requestStop()
     }
 
     /** Cancels without delivering text (keyboard hidden, field changed). */
     fun cancelSession() {
-        val job = sessionJob
+        generation.incrementAndGet()
+        currentControl?.requestCancel()
+        currentControl = null
+        sessionJob?.cancel()
         sessionJob = null
-        job?.cancel()
         if (_state.value is State.Listening || _state.value is State.Loading) {
             _state.value = State.Idle
         }
@@ -203,231 +531,240 @@ object OfflineVoiceManager {
         if (_state.value is State.Error) _state.value = State.Idle
     }
 
-    /**
-     * Cleans recognizer output: strips language tokens such as `<hi>`
-     * (Indic-Lekhan streaming) or `<ar>`/`<eg>` (Dolphin) wherever they
-     * appear. English model outputs UPPER-CASE with no punctuation, so
-     * English only is sentence-cased; every other language is untouched.
-     */
-    internal fun normalize(raw: String, model: VoiceLanguageModel): String {
-        val text = raw
-            .replace(LANGUAGE_TOKEN_REGEX, " ")
-            .replace(WHITESPACE_REGEX, " ")
-            .trim()
-        if (model.languageCode != "en" || text.isEmpty()) return text
-        val lower = text.lowercase()
-        return lower.replaceFirstChar { it.uppercase() }
-            .replace(Regex("\\bi\\b"), "I")
-    }
+    /** Cleans final text: whitespace only; punctuation/casing are the model's. */
+    internal fun normalize(raw: String): String =
+        raw.replace(Regex(" *\n *"), "\n").trim()
 
-    private val LANGUAGE_TOKEN_REGEX = Regex("<[a-z]{2,3}(-[a-z]{2})?>")
-    private val WHITESPACE_REGEX = Regex("\\s+")
-
-    /** Streaming transducer: live partials, sherpa endpoint rules. */
-    private suspend fun CoroutineScope.runStreaming(
-        dir: File,
+    private suspend fun CoroutineScope.runSession(
+        context: Context,
         model: VoiceLanguageModel,
+        control: SessionControl,
         onPartial: (String) -> Unit,
     ): String {
-        var recognizer: OnlineRecognizer? = null
+        val packDir = VoiceModelStore.modelDir(context, model)
+        val helpersDir = VoiceModelStore.helpersDir(context)
+        val asrPath = File(packDir, model.file.installedName).absolutePath
+        val vadPath = File(helpersDir, "silero_vad.onnx").absolutePath
+        val lidPath = File(helpersDir, "tinylid.bin").absolutePath
+        val paraPath = File(helpersDir, "tinypar.tpar").absolutePath
+
+        var models = 0L
+        var session = 0L
+        var lid = 0L
         var recorder: AudioRecord? = null
-        try {
-            recognizer = withContext(Dispatchers.Default) {
-                createOnlineRecognizer(dir, model)
+
+        fun publishState(text: String) {
+            if (isCurrent(control.generation) && !control.cancelled) {
+                _state.value = State.Listening(model.id, text)
             }
-            val stream = recognizer.createStream()
+        }
+
+        try {
+            ensureActive()
+            check(!control.cancelled) { throw CancellationException() }
+            models = TinyAsrNative.loadModels(asrPath, vadPath, paraPath)
+            check(models != 0L) {
+                "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
+                    "Delete it in Settings > Voice input and download again"
+            }
+            // Validate catalog codes against the loaded model and resolve
+            // script variants explicitly (ku -> ku-Kurmanji etc.). One
+            // catalog code the model does not name is warned about and
+            // skipped, not fatal: the pack's other languages still work.
+            // Only a pack where nothing resolves is an error.
+            val modelLanguages = (0 until TinyAsrNative.langCount(models))
+                .mapNotNull { TinyAsrNative.lang(models, it) }
+            val resolution = VoiceLanguageResolver.resolveAll(
+                model.languageCodes, modelLanguages,
+            )
+            if (resolution.skipped.isNotEmpty()) {
+                Log.w(
+                    "FunctionKeyboardVoice",
+                    "pack ${model.id}: model does not name " +
+                        "${resolution.skipped}, skipping those languages",
+                )
+            }
+            val resolvedCodes = resolution.codes.ifEmpty {
+                throw IllegalStateException(
+                    "voice pack does not cover language " +
+                        "${model.languageCodes.firstOrNull()}. " +
+                        "Delete it in Settings > Voice input and download again",
+                )
+            }
+            ensureActive()
+            if (control.cancelled) throw CancellationException()
+            if (control.stopRequested) return ""
             recorder = createRecorder()
+            control.recorder = recorder
             recorder.startRecording()
-            _state.value = State.Listening(model.id, "")
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                "Microphone could not be opened"
+            }
+            if (control.cancelled) throw CancellationException()
+            // Marker for emulator journey proof (no audio/text content).
+            Log.i("FunctionKeyboardVoice", "dictation listening pack=${model.id}")
+            publishState("Listening…")
 
             val buffer = ShortArray(1600) // 0.1 s at 16 kHz
+            var committed = emptyList<TinyAsrEvents.Word>()
             var lastPartial = ""
-            var endpointReached = false
-            while (isActive && !endpointReached && !stopRequested) {
-                val read = recorder.read(buffer, 0, buffer.size)
-                if (read <= 0) continue
-                val samples = FloatArray(read) { buffer[it] / 32768f }
-                stream.acceptWaveform(samples, SAMPLE_RATE)
-                while (recognizer.isReady(stream)) {
-                    recognizer.decode(stream)
+            var totalSamples = 0L
+            var zeroReads = 0
+
+            // Returns samples read; negative AudioRecord codes are errors,
+            // never a busy-spin, and zero reads are bounded too. Except:
+            // stop/cancel stops the recorder from another thread, which
+            // can make this read return a negative code. That is the
+            // stop working, so VoiceMicRead exempts it (returns 0, the
+            // loop exits, final text is still delivered on stop, and
+            // the cancelled check after the loop still throws on cancel).
+            fun readChunk(): Int {
+                val read = recorder!!.read(buffer, 0, buffer.size)
+                val outcome = VoiceMicRead.classify(
+                    read = read,
+                    stopRequested = control.stopRequested,
+                    cancelled = control.cancelled,
+                    zeroReads = zeroReads,
+                    maxZeroReads = MAX_ZERO_READS,
+                )
+                zeroReads = outcome.zeroReads
+                if (outcome.kind == VoiceMicRead.Kind.ERROR) {
+                    throw IllegalStateException(outcome.errorMessage)
                 }
-                val text = normalize(recognizer.getResult(stream).text, model)
-                if (text != lastPartial) {
+                return outcome.samples
+            }
+
+            suspend fun publish(partialWords: List<TinyAsrEvents.Word>) {
+                val text = normalize(
+                    TinyAsrEvents.joinWords(committed + partialWords),
+                ).removeSuffix("...").trim()
+                if (text != lastPartial && isCurrent(control.generation) &&
+                    !control.cancelled
+                ) {
                     lastPartial = text
-                    _state.value = State.Listening(model.id, text)
-                    withContext(Dispatchers.Main) { onPartial(text) }
+                    publishState(text)
+                    withContext(Dispatchers.Main) {
+                        if (isCurrent(control.generation) && !control.cancelled) {
+                            onPartial(text)
+                        }
+                    }
                 }
-                if (recognizer.isEndpoint(stream)) {
-                    endpointReached = true
+            }
+
+            fun push(samples: FloatArray): TinyAsrEvents.Parsed {
+                val json = TinyAsrNative.sessionPush(session, samples)
+                    ?: throw IllegalStateException(
+                        "voice recognition stopped (${TinyAsrNative.lastError()})",
+                    )
+                return TinyAsrEvents.apply(json, committed)
+            }
+
+            if (model.isMultiLanguage) {
+                // Buffer, detect with probability, and keep listening /
+                // re-detecting while unsure. Never silently lock to the
+                // pack's first language.
+                lid = TinyAsrNative.lidLoad(lidPath, vadPath)
+                check(lid != 0L) {
+                    "language detection could not start (${TinyAsrNative.lastError()}). " +
+                        "Delete the voice pack in Settings > Voice input and download again"
                 }
-            }
-            // Flush the tail so the last words are not lost.
-            stream.acceptWaveform(FloatArray(SAMPLE_RATE / 2), SAMPLE_RATE)
-            while (recognizer.isReady(stream)) {
-                recognizer.decode(stream)
-            }
-            val finalText = normalize(recognizer.getResult(stream).text, model)
-                .ifBlank { lastPartial }
-            stream.release()
-            return finalText
-        } finally {
-            runCatching { recorder?.stop() }
-            recorder?.release()
-            recognizer?.release()
-        }
-    }
-
-    /**
-     * Phrase mode: buffer audio until the VAD endpoint (silence ~1.2 s
-     * after speech), the stop tap, or the phrase cap, then decode once.
-     * NeMo CTC phrases cap at 15 s: IndicConformer memory grows with the
-     * square of the length (author-measured ~986 MB at 60 s).
-     */
-    private suspend fun CoroutineScope.runPhrase(
-        dir: File,
-        model: VoiceLanguageModel,
-        onPartial: (String) -> Unit,
-    ): String {
-        var recognizer: OfflineRecognizer? = null
-        var recorder: AudioRecord? = null
-        try {
-            recognizer = withContext(Dispatchers.Default) {
-                createOfflineRecognizer(dir, model)
-            }
-            recorder = createRecorder()
-            recorder.startRecording()
-            val hint = "Listening… speak, pause when done"
-            _state.value = State.Listening(model.id, hint)
-            withContext(Dispatchers.Main) { onPartial(hint) }
-
-            val maxMs = if (model.kind == VoiceModelKind.OFFLINE_NEMO_CTC) {
-                15_000L
+                val buffered = mutableListOf<FloatArray>()
+                var bufferedSamples = 0
+                var language: String? = null
+                var nextDetectAt = LID_BUFFER_SAMPLES
+                while (isActive && !control.stopRequested &&
+                    bufferedSamples < LID_MAX_BUFFER_SAMPLES
+                ) {
+                    val read = readChunk()
+                    if (read <= 0) continue
+                    buffered.add(FloatArray(read) { buffer[it] / 32768f })
+                    bufferedSamples += read
+                    if (bufferedSamples >= nextDetectAt) {
+                        val audio = flatten(buffered, bufferedSamples)
+                        val result = LidResult.parse(
+                            TinyAsrNative.lidDetect(
+                                lid, audio, resolvedCodes.joinToString(","),
+                            ),
+                        )
+                        language = LidResult.trusted(result, resolvedCodes)
+                        if (language != null) break
+                        publishState("Listening… detecting language")
+                        nextDetectAt += SAMPLE_RATE // re-detect each second
+                    }
+                }
+                if (control.cancelled) throw CancellationException()
+                if (language == null) {
+                    if (control.stopRequested) return "" // user stopped: nothing heard
+                    throw IllegalStateException(
+                        "Could not tell which language you spoke. " +
+                            "Speak a little longer, or download a single-language pack",
+                    )
+                }
+                publishState("Listening…")
+                session = TinyAsrNative.sessionNew(models, language)
+                check(session != 0L) {
+                    "voice session could not start (${TinyAsrNative.lastError()})"
+                }
+                val parsed = push(flatten(buffered, bufferedSamples))
+                committed = parsed.committed
+                publish(parsed.partial)
+                totalSamples += bufferedSamples
+                // Language is decided; free the LID model for the session.
+                TinyAsrNative.lidFree(lid)
+                lid = 0L
             } else {
-                30_000L
+                session = TinyAsrNative.sessionNew(models, resolvedCodes.first())
+                check(session != 0L) {
+                    "voice session could not start (${TinyAsrNative.lastError()})"
+                }
             }
-            val vad = PhraseVad(maxMs = maxMs)
-            val chunks = mutableListOf<FloatArray>()
-            var totalSamples = 0
-            val buffer = ShortArray(1600) // 0.1 s at 16 kHz
-            var endpointReached = false
-            while (isActive && !endpointReached && !stopRequested) {
-                val read = recorder.read(buffer, 0, buffer.size)
+
+            var endOfTurn = false
+            while (isActive && !endOfTurn && !control.stopRequested &&
+                totalSamples < MAX_SAMPLES
+            ) {
+                // No speech at all: do not hold the mic open for 120 s.
+                if (committed.isEmpty() && lastPartial.isBlank() &&
+                    totalSamples > SILENCE_TIMEOUT_SAMPLES
+                ) {
+                    break
+                }
+                val read = readChunk()
                 if (read <= 0) continue
-                val samples = FloatArray(read) { buffer[it] / 32768f }
-                chunks.add(samples)
                 totalSamples += read
-                val durationMs = read * 1000L / SAMPLE_RATE
-                endpointReached = vad.onChunk(PhraseVad.rms(samples), durationMs)
+                val parsed = push(FloatArray(read) { buffer[it] / 32768f })
+                committed = parsed.committed
+                endOfTurn = parsed.endOfTurn
+                publish(parsed.partial)
             }
+            if (control.cancelled) throw CancellationException()
             runCatching { recorder.stop() }
-
-            // Silence only: never decode (Whisper invents text on silence).
-            if (!vad.hasSpeech || totalSamples == 0) return ""
-
-            val audio = FloatArray(totalSamples)
-            var offset = 0
-            for (chunk in chunks) {
-                chunk.copyInto(audio, offset)
-                offset += chunk.size
-            }
-            val stream = recognizer.createStream()
-            try {
-                stream.acceptWaveform(audio, SAMPLE_RATE)
-                recognizer.decode(stream)
-                return normalize(recognizer.getResult(stream).text, model)
-            } finally {
-                stream.release()
-            }
+            val finishJson = TinyAsrNative.sessionFinish(session)
+                ?: throw IllegalStateException(
+                    "voice recognition stopped (${TinyAsrNative.lastError()})",
+                )
+            val finished = TinyAsrEvents.apply(finishJson, committed)
+            committed = finished.committed
+            val finalText = normalize(TinyAsrEvents.joinWords(committed))
+            return finalText.ifBlank { lastPartial }
         } finally {
             runCatching { recorder?.stop() }
             recorder?.release()
-            recognizer?.release()
+            if (control.recorder === recorder) control.recorder = null
+            if (session != 0L) TinyAsrNative.sessionFree(session)
+            if (lid != 0L) TinyAsrNative.lidFree(lid)
+            if (models != 0L) TinyAsrNative.freeModels(models)
         }
     }
 
-    private fun createOnlineRecognizer(
-        dir: File,
-        model: VoiceLanguageModel,
-    ): OnlineRecognizer {
-        val config = OnlineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig(
-                    encoder = File(dir, model.encoder).absolutePath,
-                    decoder = File(dir, model.decoder).absolutePath,
-                    joiner = File(dir, model.joiner).absolutePath,
-                ),
-                tokens = File(dir, model.tokens).absolutePath,
-                numThreads = 2,
-                debug = false,
-                modelType = model.modelType,
-            ),
-            endpointConfig = EndpointConfig(
-                rule1 = EndpointRule(false, 2.4f, 0f),
-                rule2 = EndpointRule(true, 1.2f, 0f),
-                rule3 = EndpointRule(false, 0f, 20f),
-            ),
-            enableEndpoint = true,
-            decodingMethod = "greedy_search",
-        )
-        return OnlineRecognizer(assetManager = null, config = config)
-    }
-
-    private fun createOfflineRecognizer(
-        dir: File,
-        model: VoiceLanguageModel,
-    ): OfflineRecognizer {
-        fun path(name: String): String = File(dir, name).absolutePath
-        val modelConfig = when (model.kind) {
-            VoiceModelKind.OFFLINE_TRANSDUCER -> OfflineModelConfig(
-                transducer = OfflineTransducerModelConfig(
-                    encoder = path(model.encoder),
-                    decoder = path(model.decoder),
-                    joiner = path(model.joiner),
-                ),
-                tokens = path(model.tokens),
-                numThreads = 2,
-                debug = false,
-                modelType = model.modelType,
-            )
-            VoiceModelKind.OFFLINE_NEMO_CTC -> OfflineModelConfig(
-                // normalize_type=per_feature is stamped in the graph
-                // metadata of every catalog NeMo CTC export (verified in
-                // research); there is no runtime config field for it.
-                nemo = OfflineNemoEncDecCtcModelConfig(model = path(model.model)),
-                tokens = path(model.tokens),
-                numThreads = 2,
-                debug = false,
-            )
-            VoiceModelKind.OFFLINE_DOLPHIN -> OfflineModelConfig(
-                // No language field exists: Dolphin detects the language.
-                dolphin = OfflineDolphinModelConfig(model = path(model.model)),
-                tokens = path(model.tokens),
-                numThreads = 2,
-                debug = false,
-            )
-            VoiceModelKind.OFFLINE_WHISPER -> OfflineModelConfig(
-                whisper = OfflineWhisperModelConfig(
-                    encoder = path(model.encoder),
-                    decoder = path(model.decoder),
-                    language = model.languageCode,
-                    task = "transcribe",
-                    tailPaddings = -1,
-                ),
-                tokens = path(model.tokens),
-                numThreads = 2,
-                debug = false,
-                modelType = model.modelType,
-            )
-            VoiceModelKind.ONLINE_TRANSDUCER ->
-                error("Streaming model passed to offline recognizer")
+    private fun flatten(chunks: List<FloatArray>, total: Int): FloatArray {
+        val audio = FloatArray(total)
+        var offset = 0
+        for (chunk in chunks) {
+            chunk.copyInto(audio, offset)
+            offset += chunk.size
         }
-        val config = OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-            modelConfig = modelConfig,
-            decodingMethod = "greedy_search",
-        )
-        return OfflineRecognizer(assetManager = null, config = config)
+        return audio
     }
 
     @SuppressLint("MissingPermission") // checked in start()
@@ -437,6 +774,7 @@ object OfflineVoiceManager {
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
+        check(minBuffer > 0) { "Microphone could not be opened" }
         val recorder = AudioRecord(
             MediaRecorder.AudioSource.VOICE_RECOGNITION,
             SAMPLE_RATE,
@@ -444,11 +782,17 @@ object OfflineVoiceManager {
             AudioFormat.ENCODING_PCM_16BIT,
             maxOf(minBuffer, SAMPLE_RATE * 2),
         )
-        check(recorder.state == AudioRecord.STATE_INITIALIZED) {
-            "Microphone could not be opened"
+        if (recorder.state != AudioRecord.STATE_INITIALIZED) {
+            recorder.release()
+            throw IllegalStateException("Microphone could not be opened")
         }
         return recorder
     }
 
     private const val SAMPLE_RATE = 16000
+    private const val LID_BUFFER_SAMPLES = SAMPLE_RATE * 3
+    private const val LID_MAX_BUFFER_SAMPLES = SAMPLE_RATE * 10
+    private const val SILENCE_TIMEOUT_SAMPLES = SAMPLE_RATE * 20L
+    private const val MAX_SAMPLES = SAMPLE_RATE * 120L
+    private const val MAX_ZERO_READS = 50
 }

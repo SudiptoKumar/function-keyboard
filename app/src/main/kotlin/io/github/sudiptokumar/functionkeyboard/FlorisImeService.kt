@@ -385,12 +385,16 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        // Field switch (even within one app, keyboard staying shown):
+        // never keep the microphone open into the new field.
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
         if (info == null) return
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInputView(info, restarting)
         if (info == null) return
@@ -435,6 +439,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "(no args)" }
         super.onFinishInput()
         NlpInlineAutofill.clearInlineSuggestions()

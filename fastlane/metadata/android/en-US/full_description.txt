@@ -1,11 +1,12 @@
 Function Keyboard is a free, open-source keyboard for Android by Sudipto Kumar (Karn).
 
-Your typing never leaves your phone. No ads, no analytics, no tracking, no account. Internet is used only to download a voice language you choose; after download, voice works fully offline, even in airplane mode.
+Your typing is never sent anywhere. No ads, no analytics, no tracking, no account. The app's own internet use is only downloading a voice language you choose (links you tap open in your browser); after download, voice works fully offline, even in airplane mode. The only way your settings and personal dictionary move to another phone is Android's direct device-to-device transfer when you set up a new phone (phone-to-phone, never cloud backup), or a backup file you export yourself.
 
 Features: many languages and layouts (including Bengali/Unijoy), themes with a built-in editor, Smartbar quick actions, clipboard history, emoji panel, glide typing, one-handed and floating modes.
 
-Includes a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12), custom macros, autocorrection, long-press numbers, Gboard-style symbols pages and optional offline voice (Bangla/English language downloads).
+Includes a terminal-style function row (Esc/Tab/Ctrl/Alt/arrows/F1-F12), custom macros, autocorrection, long-press numbers, Gboard-style symbols pages and optional offline voice: 38 TinyASR packs covering 73 languages, streaming with punctuation, Bangla and English first.
 
-Based on FlorisBoard (Apache-2.0), with full credit to The FlorisBoard Contributors.
+Based on FlorisBoard (Apache-2.0), with full credit to The FlorisBoard Contributors. Offline voice uses TinyASR (GPL-3.0-or-later). Function Keyboard itself is GPL-3.0-or-later; source: github.com/SudiptoKumar/function-keyboard
 
+Privacy policy: github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md
 Contact: X @SudiptoKarn - github.com/SudiptoKumar/function-keyboard - sudiptokumar.vercel.app

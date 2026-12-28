@@ -28,5 +28,5 @@
 # @Serializable and @Polymorphic are used at runtime for polymorphic serialization.
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
 
-# sherpa-onnx offline voice: JNI entry points must keep their names.
--keep class com.k2fsa.sherpa.onnx.** { *; }
+# TinyASR offline voice: JNI entry points must keep their names.
+-keep class io.github.sudiptokumar.functionkeyboard.ime.voice.TinyAsrNative { *; }

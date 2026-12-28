@@ -1,0 +1,15 @@
+{
+  "uniqueId": "rust-cesu8",
+  "name": "cesu8 (Rust crate)",
+  "developers": [
+    {
+      "name": "cesu8 contributors"
+    }
+  ],
+  "website": "https://github.com/emk/cesu8.rs",
+  "licenses": [
+    "mit",
+    "apache-2.0"
+  ],
+  "artifactVersion": "1.1.0"
+}

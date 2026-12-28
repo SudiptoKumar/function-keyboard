@@ -1,0 +1,14 @@
+{
+  "uniqueId": "rust-bytes",
+  "name": "bytes (Rust crate)",
+  "developers": [
+    {
+      "name": "Carl Lerche and contributors"
+    }
+  ],
+  "website": "https://github.com/tokio-rs/bytes",
+  "licenses": [
+    "mit"
+  ],
+  "artifactVersion": "1.11.1"
+}

@@ -72,7 +72,7 @@ configure<ApplicationExtension> {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // ABI selection lives in splits.abi below (arm64 + x86_64 only;
-        // 32-bit ABIs dropped in v1.4.0 for offline-voice native size).
+        // 32-bit ABIs dropped in v1.4.0; Play requires 64-bit).
         // AAB builds disable splits, so they need explicit abiFilters.
         if (providers.gradleProperty("disableAbiSplits").isPresent) {
             ndk {
@@ -122,9 +122,8 @@ configure<ApplicationExtension> {
         }
     }
 
-    // ABI splits: sherpa-onnx native libs are ~37 MB per ABI, so a
-    // universal APK would be ~92 MB. Release ships the arm64 split
-    // (modern phones); debug x86_64 split feeds the emulator rig.
+    // ABI splits: release ships the arm64 split (modern phones);
+    // debug x86_64 split feeds the emulator rig.
     splits {
         abi {
             // AAB builds disable splits (-PdisableAbiSplits): AGP cannot
@@ -159,9 +158,9 @@ configure<ApplicationExtension> {
 
         named("release") {
             versionNameSuffix = projectVersionNameSuffix
-            // Release APK/AAB ship arm64 only: sherpa-onnx native libs are
-            // ~37 MB per ABI, and Karn's phone (and nearly all modern
-            // phones) are arm64. Debug keeps x86_64 for the emulator rig.
+            // Release APK ships arm64 (nearly all modern phones);
+            // the AAB carries arm64 + x86_64 for Play. Debug keeps
+            // x86_64 for the emulator rig.
 
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             isMinifyEnabled = true
@@ -255,10 +254,9 @@ dependencies {
     implementation(libs.mikepenz.aboutlibraries.core)
     implementation(libs.mikepenz.aboutlibraries.compose)
     implementation(libs.okio)
-    // sherpa-onnx offline voice runtime (Apache-2.0). The AAR is fetched
-    // pinned + SHA-256 verified by .github/scripts/fetch-sherpa.sh in CI;
-    // it is not committed (58 MB). Models download in-app, never bundled.
-    implementation(files("libs/sherpa-onnx-2.0.4.aar"))
+    // Offline voice runtime is TinyASR (GPL-3.0-or-later), vendored
+    // Rust source under lib/native, linked into fl_native. Voice model
+    // packs download in-app only, never bundled.
     implementation(libs.patrickgold.compose.tooltip)
     implementation(libs.patrickgold.jetpref.datastore.model)
     ksp(libs.patrickgold.jetpref.datastore.model.processor)
@@ -277,6 +275,7 @@ dependencies {
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.turbine)
+    testImplementation(libs.okio.fakefilesystem)
     androidTestImplementation(libs.androidx.test.ext)
     androidTestImplementation(libs.androidx.test.espresso.core)
 }

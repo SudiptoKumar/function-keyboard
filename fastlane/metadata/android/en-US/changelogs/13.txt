@@ -1,0 +1,1 @@
+1.5.0: Offline voice rebuilt on TinyASR - 38 packs, 73 languages, all streaming with punctuation, Bangla and English first. Old voice models are removed on upgrade; download your language pack once. App license is now GPL-3.0-or-later.

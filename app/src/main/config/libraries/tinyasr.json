@@ -1,0 +1,13 @@
+{
+  "uniqueId": "tinyasr",
+  "name": "TinyASR offline voice (incl. tinylid, tinypar)",
+  "developers": [
+    {
+      "name": "Dmitry Karaush"
+    }
+  ],
+  "website": "https://github.com/dkaraush/tinyasr",
+  "licenses": [
+    "gpl-3.0-or-later"
+  ]
+}

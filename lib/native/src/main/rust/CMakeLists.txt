@@ -18,7 +18,7 @@ endif()
 
 ### Function Keyboard ###
 
-add_library(fl_native SHARED src/lib.c)
+add_library(fl_native SHARED src/lib.c src/tinyasr_jni.c)
 
 if(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
     set(ANDROID_TARGET "armv7a-linux-androideabi")
@@ -55,6 +55,8 @@ add_custom_target(
 add_dependencies(fl_native fl_native_rust_build)
 
 # TODO: check if there's a better way than allowing multiple symbol definitions
+# 16 KB memory page alignment (Play requirement for 64-bit native code).
+target_link_options(fl_native PRIVATE -Wl,-z,max-page-size=16384)
 target_link_libraries(fl_native
     android log -Wl,--whole-archive -Wl,--allow-multiple-definition -Wl,--build-id=none ${FL_NATIVE_RUST_PATH}
 )
