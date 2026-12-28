@@ -6,7 +6,7 @@
 set -u
 
 PKG="io.github.sudiptokumar.functionkeyboard"
-IME="io.github.sudiptokumar.functionkeyboard/io.github.sudiptokumar.functionkeyboard.FlorisImeService"
+IME="io.github.sudiptokumar.functionkeyboard/.FlorisImeService"
 ACTIVITY="io.github.sudiptokumar.functionkeyboard/io.github.sudiptokumar.functionkeyboard.app.FlorisAppActivity"
 OLD_APK="${OLD_APK:-old/app/build/outputs/apk/release/app-x86_64-release.apk}"
 NEW_APK="${NEW_APK:-app/build/outputs/apk/release/app-x86_64-release.apk}"
