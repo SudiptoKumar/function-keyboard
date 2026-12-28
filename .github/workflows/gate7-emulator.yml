@@ -83,6 +83,10 @@ jobs:
       - name: Build signed v1.5.0 release APKs
         run: ./gradlew assembleRelease
 
+      - name: Fetch sherpa-onnx AAR for v1.4.2
+        working-directory: old
+        run: bash .github/scripts/fetch-sherpa.sh
+
       - name: Build signed v1.4.2 release APKs
         working-directory: old
         run: ./gradlew assembleRelease
