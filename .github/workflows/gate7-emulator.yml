@@ -1,0 +1,116 @@
+name: Gate 7 emulator upgrade
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  source-zip:
+    name: Upload v1.5.0 source zip to release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out v1.5.0 tag
+        uses: actions/checkout@v4
+        with:
+          ref: v1.5.0
+      - name: Archive and upload source zip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git archive --format=zip --prefix=function-keyboard-v1.5.0/ -o function-keyboard-v1.5.0-source.zip HEAD
+          ls -lh function-keyboard-v1.5.0-source.zip
+          sha256sum function-keyboard-v1.5.0-source.zip
+          gh release upload v1.5.0 function-keyboard-v1.5.0-source.zip --clobber
+          gh release view v1.5.0 --json assets --jq '.assets[] | "\(.name) \(.size)"'
+  gate7:
+    name: Signed v1.4.2 install, install-over v1.5.0, screenshot journey
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - name: Check out v1.5.0 (main)
+        uses: actions/checkout@v4
+
+      - name: Check out v1.4.2 tag into old/
+        uses: actions/checkout@v4
+        with:
+          ref: v1.4.2
+          path: old
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Cache Rust (TinyASR native build)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            lib/native/src/main/rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('lib/native/src/main/rust/Cargo.lock', 'lib/native/src/main/rust/tinyasr/Cargo.toml') }}
+          restore-keys: rust-${{ runner.os }}-
+
+      - name: Set up CMake and Ninja
+        uses: lukka/get-cmake@v4.0.2
+
+      - name: Accept Android SDK licenses
+        shell: bash
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+
+      - name: Decode release keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_KEYSTORE_BASE64:-}"
+          keystore="${RUNNER_TEMP}/release.p12"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          echo "ANDROID_KEYSTORE_FILE=${keystore}" >> "$GITHUB_ENV"
+
+      - name: Build signed v1.5.0 release APKs
+        run: ./gradlew assembleRelease
+
+      - name: Build signed v1.4.2 release APKs
+        working-directory: old
+        run: ./gradlew assembleRelease
+
+      - name: Show APKs
+        run: |
+          ls -lh app/build/outputs/apk/release/ old/app/build/outputs/apk/release/
+          sha256sum app/build/outputs/apk/release/app-x86_64-release.apk old/app/build/outputs/apk/release/app-x86_64-release.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run Gate 7 upgrade journey on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: bash .github/scripts/gate7.sh
+
+      - name: Upload screenshots and UI dumps
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: function-keyboard-gate7-screenshots
+          path: screenshots/
+          if-no-files-found: warn
