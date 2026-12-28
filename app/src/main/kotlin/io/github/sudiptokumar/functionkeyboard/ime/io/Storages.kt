@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.io
 
+import android.util.Log
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.StringFormat
 import kotlinx.serialization.decodeFromString
@@ -106,7 +107,15 @@ fun Storage.unzip(
 ) {
     val (srcFs, srcPath) = resolve(srcRef)
     val (dstFs, dstPath) = resolve(dstRef)
-    unzipPaths(srcFs, srcPath, dstFs, dstPath, maxEntries, maxTotalBytes, maxFileBytes)
+    unzipPaths(
+        srcFs, srcPath, dstFs, dstPath, maxEntries, maxTotalBytes, maxFileBytes,
+    ) {
+        // Entry name is archive-controlled; log the skip, not the name.
+        Log.w(
+            "FunctionKeyboardStorage",
+            "skipping archive entry with percent-encoded separator in its name",
+        )
+    }
 }
 
 fun Storage.zip(srcRef: FlorisRef, dstRef: FlorisRef) {

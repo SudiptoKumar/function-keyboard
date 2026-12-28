@@ -138,6 +138,62 @@ class StoragePathsTest : FunSpec({
         fs.exists("/evil.txt".toPath()) shouldBe false
     }
 
+    test("listing skips unrepresentable names, good entries survive") {
+        // F1: one literal "%2f"/"%5c"/"%2e%2e" name in a folder used
+        // to poison Storage.list/listOrNull through subRef's throw,
+        // crashing the theme editor and emptying the extension
+        // index. The listing filter must drop only the bad names.
+        val skipped = mutableListOf<String>()
+        val names = listOf(
+            "good.ttf",
+            "bad%2ffont.ttf",
+            "100% theme.png",
+            "bad%5cimage.png",
+            "%2e%2e",
+            "..",
+            "my%20theme.flex",
+            "also-good.json",
+        )
+        StoragePaths.filterRepresentableEntryNames(names) { skipped += it } shouldBe
+            listOf("good.ttf", "100% theme.png", "my%20theme.flex", "also-good.json")
+        skipped shouldBe listOf("bad%2ffont.ttf", "bad%5cimage.png", "%2e%2e", "..")
+        // A folder with only good names is unchanged, order kept.
+        StoragePaths.filterRepresentableEntryNames(listOf("a", "b")) shouldBe listOf("a", "b")
+    }
+
+    test("unzip skips percent-encoded entries, good files survive") {
+        // F1: a crafted theme zip with one bad fonts/images entry
+        // must not fail the whole import or plant a name that later
+        // poisons listings. Bad entries are refused, never decoded.
+        val (fs, zipPath) = fakeFsWithZip(
+            mapOf(
+                "extension.json" to "{}",
+                "fonts/good.ttf" to "font",
+                "fonts/bad%2ffont.ttf" to "evil",
+                "images/bad%5cimage.png" to "evil",
+                "%2e%2e/evil.txt" to "evil",
+                "stylesheets/theme.json" to "{}",
+            ),
+        )
+        val skipped = mutableListOf<String>()
+        unzipPaths(fs, zipPath, fs, "/out".toPath(), onSkippedEntry = { skipped += it })
+        fs.read("/out/extension.json".toPath()) { readUtf8() } shouldBe "{}"
+        fs.read("/out/fonts/good.ttf".toPath()) { readUtf8() } shouldBe "font"
+        fs.read("/out/stylesheets/theme.json".toPath()) { readUtf8() } shouldBe "{}"
+        fs.exists("/out/fonts/bad%2ffont.ttf".toPath()) shouldBe false
+        fs.exists("/out/images/bad%5cimage.png".toPath()) shouldBe false
+        fs.exists("/evil.txt".toPath()) shouldBe false
+        skipped shouldBe listOf(
+            "fonts/bad%2ffont.ttf",
+            "images/bad%5cimage.png",
+            "%2e%2e/evil.txt",
+        )
+        // The extracted folder lists cleanly: no poisoned name remains.
+        StoragePaths.filterRepresentableEntryNames(
+            fs.list("/out/fonts".toPath()).map { it.name },
+        ) shouldBe listOf("good.ttf")
+    }
+
     test("unzip caps total size and entry count") {
         val (fs1, zip1) = fakeFsWithZip(mapOf("a.txt" to "x".repeat(2048)))
         shouldThrow<IOException> {

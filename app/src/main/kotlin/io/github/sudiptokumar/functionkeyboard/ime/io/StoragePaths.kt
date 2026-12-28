@@ -87,6 +87,27 @@ object StoragePaths {
 
     private const val MAX_DECODE_ROUNDS = 8
 
+    /**
+     * Drops directory-entry names that cannot be represented as a
+     * sub-ref (percent-encoded separators/dots, "." or ".."), calling
+     * [onSkip] for each. One crafted or pre-existing bad name in a
+     * folder must not poison the whole listing: callers such as the
+     * theme editor, extension indexing and backup restore keep every
+     * good entry and simply never see the bad one. The entry itself
+     * is left untouched on disk.
+     */
+    fun filterRepresentableEntryNames(
+        names: Iterable<String>,
+        onSkip: (String) -> Unit = {},
+    ): List<String> {
+        return names.filter { name ->
+            val representable = name.isNotEmpty() && name != "." && name != ".." &&
+                !hasEncodedPathEscape(name)
+            if (!representable) onSkip(name)
+            representable
+        }
+    }
+
     /** Basename only; null when nothing usable remains. */
     fun sanitizeFileName(name: String?): String? {
         // Encoded separators/dots decode after the basename reduction
@@ -137,6 +158,7 @@ internal fun unzipPaths(
     maxEntries: Int = MAX_UNZIP_ENTRIES,
     maxTotalBytes: Long = MAX_UNZIP_TOTAL_BYTES,
     maxFileBytes: Long = MAX_UNZIP_FILE_BYTES,
+    onSkippedEntry: (String) -> Unit = {},
 ) {
     dstFs.createDirectories(dstPath)
     var entries = 0
@@ -150,6 +172,17 @@ internal fun unzipPaths(
                 val entry = zip.nextEntry ?: break
                 if (++entries > maxEntries) {
                     throw IOException("archive has too many entries")
+                }
+                // An entry whose literal name hides a separator behind
+                // percent-encoding ("%2f", "%5c", "%2e%2e") can never be
+                // represented as a sub-ref later, so it would poison
+                // every listing of its folder. Skip just that entry;
+                // the archive's good files still extract. The encoded
+                // form is refused, never decoded into a traversal.
+                if (StoragePaths.hasEncodedPathEscape(entry.name)) {
+                    onSkippedEntry(entry.name)
+                    zip.closeEntry()
+                    continue
                 }
                 val entryRel = entry.name.replace('\\', '/').toPath()
                 val target = StoragePaths.containedPath(dstPath, entryRel)
