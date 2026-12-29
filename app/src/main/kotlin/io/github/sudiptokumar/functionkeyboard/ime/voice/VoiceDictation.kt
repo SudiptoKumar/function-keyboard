@@ -833,7 +833,7 @@ internal class VoiceAnchorTracker {
  * against the new editor's extracted text before it preserves the
  * editor session for an ambiguous field (fieldId 0).
  */
-internal data class VoiceAnchorProof(
+data class VoiceAnchorProof(
     val anchor: String,
     val originalEnd: Int,
     val fieldWasEmpty: Boolean,
@@ -890,7 +890,7 @@ internal object VoiceAnchorProofCheck {
  * extracted-text anchor proof; otherwise it is a new session and
  * dictation can never land in the wrong field.
  */
-internal data class VoiceEditorIdentity(
+data class VoiceEditorIdentity(
     val packageName: String?,
     val fieldId: Int,
     val fieldName: String? = null,
