@@ -267,25 +267,35 @@ class VoiceDictationTest : FunSpec({
         ) shouldBe null
     }
 
-    test("gate4: bundle language re-detected per utterance, never locked") {
+    test("v152 ANR: bundle one pack by keyboard/last spoken, no LID") {
         val candidates = VoiceCatalog.featuredBundleAllLanguages
-        // Bangla keyboard: first utterance direct, then detection
-        // every utterance so English/Hindi switches work.
+        // English US keyboard -> English pack directly, first and
+        // later utterances (last spoken), never Detect.
+        VoiceUtterancePlanner.bundlePlan(0, "en", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Direct("en")
+        VoiceUtterancePlanner.bundlePlan(1, "en", candidates, "en") shouldBe
+            VoiceUtterancePlanner.Plan.Direct("en")
         VoiceUtterancePlanner.bundlePlan(0, "bn", candidates) shouldBe
             VoiceUtterancePlanner.Plan.Direct("bn")
-        VoiceUtterancePlanner.bundlePlan(1, "bn", candidates) shouldBe
-            VoiceUtterancePlanner.Plan.Detect(candidates)
-        VoiceUtterancePlanner.bundlePlan(2, "bn", candidates) shouldBe
-            VoiceUtterancePlanner.Plan.Detect(candidates)
-        // English keyboard detects from the first utterance.
-        VoiceUtterancePlanner.bundlePlan(0, "en", candidates) shouldBe
-            VoiceUtterancePlanner.Plan.Detect(candidates)
+        // Last spoken wins over keyboard language later on.
+        VoiceUtterancePlanner.bundlePlan(2, "en", candidates, "hi") shouldBe
+            VoiceUtterancePlanner.Plan.Direct("hi")
+        // Unknown keyboard language and nothing spoken: Detect.
         VoiceUtterancePlanner.bundlePlan(0, null, candidates) shouldBe
             VoiceUtterancePlanner.Plan.Detect(candidates)
-        // Multi-language pack re-detects; single pack is direct.
-        VoiceUtterancePlanner.singlePlan(listOf("en", "es")) shouldBe
-            VoiceUtterancePlanner.Plan.Detect(listOf("en", "es"))
-        VoiceUtterancePlanner.singlePlan(listOf("bn")) shouldBe
+        VoiceUtterancePlanner.bundlePlan(0, "fr", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(candidates)
+        // Featured single rows decode directly; other multi
+        // packs still detect; single pack is direct.
+        VoiceUtterancePlanner.singlePlan(
+            listOf("en", "es", "it", "pt"), "en-es-it-pt",
+        ) shouldBe VoiceUtterancePlanner.Plan.Direct("en")
+        VoiceUtterancePlanner.singlePlan(
+            listOf("hi", "mr", "ur"), "hi-mr-ur",
+        ) shouldBe VoiceUtterancePlanner.Plan.Direct("hi")
+        VoiceUtterancePlanner.singlePlan(listOf("tr", "az"), "tr-az") shouldBe
+            VoiceUtterancePlanner.Plan.Detect(listOf("tr", "az"))
+        VoiceUtterancePlanner.singlePlan(listOf("bn"), "bn") shouldBe
             VoiceUtterancePlanner.Plan.Direct("bn")
     }
 
@@ -300,5 +310,20 @@ class VoiceDictationTest : FunSpec({
         VoiceSessionLimit.shouldStopElapsed(ten) shouldBe true
         VoiceSessionLimit.WARNING_TEXT.contains("1 minute") shouldBe true
         VoiceSessionLimit.STOPPED_TEXT.contains("10 minutes") shouldBe true
+    }
+
+    test("v1.5.3 pacing: one native thread, throttled partials") {
+        VoiceInferencePacing.NATIVE_THREADS shouldBe 1
+        VoiceInferencePacing.shouldPublishPartial(1000, 0, false) shouldBe true
+        VoiceInferencePacing.shouldPublishPartial(1100, 1000, false) shouldBe false
+        VoiceInferencePacing.shouldPublishPartial(1300, 1000, false) shouldBe true
+        VoiceInferencePacing.shouldPublishPartial(1100, 1000, true) shouldBe true
+        VoiceInferencePacing.yieldAfterPushMs(10) shouldBe 0
+        VoiceInferencePacing.yieldAfterPushMs(50) shouldBe 10
+        VoiceInferencePacing.yieldAfterPushMs(200) shouldBe 20
+        VoiceInferencePacing.pushSliceSizes(0) shouldBe emptyList()
+        VoiceInferencePacing.pushSliceSizes(1600) shouldBe listOf(1600)
+        VoiceInferencePacing.pushSliceSizes(20000) shouldBe
+            listOf(8000, 8000, 4000)
     }
 })

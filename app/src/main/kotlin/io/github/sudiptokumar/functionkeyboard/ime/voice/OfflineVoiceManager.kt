@@ -21,13 +21,16 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -607,7 +610,27 @@ object OfflineVoiceManager {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // ANR fix v1.5.3: all model load / LID / inference runs on
+    // one dedicated thread at background priority, never the
+    // main thread and never the shared Default pool typing uses.
+    // Background priority means the scheduler always prefers
+    // typing, the listening bar and the editor app over voice.
+    private val voiceDispatcher = Executors.newSingleThreadExecutor { runnable ->
+        Thread({
+            runCatching {
+                Process.setThreadPriority(
+                    Process.THREAD_PRIORITY_BACKGROUND,
+                )
+            }
+            runnable.run()
+        }, "FunctionKeyboardVoice").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY + 1
+        }
+    }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(
+        SupervisorJob() + voiceDispatcher,
+    )
     private val sessionMutex = Mutex()
 
     /**
@@ -617,6 +640,14 @@ object OfflineVoiceManager {
      * tail or clear a newer session.
      */
     private val sessions = VoiceSessionRegistry<SessionControl>()
+
+    /** Pack load in flight, for the per-load ANR watchdog. */
+    @Volatile private var loadingGeneration = -1
+    @Volatile private var loadingSinceMs = 0L
+
+    /** Native push in flight, for the inference watchdog. */
+    @Volatile private var pushGeneration = -1
+    @Volatile private var pushSinceMs = 0L
 
     /** Unreleased recorder ownership (gate round 4 M5). */
     private val recorderOwnership = VoiceRecorderOwnership()
@@ -830,7 +861,10 @@ object OfflineVoiceManager {
         val labelId: String
         val packIds: Set<String>
 
-        data class Single(val model: VoiceLanguageModel) : Request {
+        data class Single(
+            val model: VoiceLanguageModel,
+            val preferredCode: String? = null,
+        ) : Request {
             override val labelId: String get() = model.id
             override val packIds: Set<String> get() = setOf(model.packId)
         }
@@ -869,6 +903,7 @@ object OfflineVoiceManager {
     fun start(
         context: Context,
         model: VoiceLanguageModel,
+        preferredLanguage: String? = null,
         onPartial: (String) -> Unit = {},
         onSegment: (String) -> Unit = {},
         onFinal: (String) -> Unit,
@@ -877,7 +912,7 @@ object OfflineVoiceManager {
         onFinalize: () -> Unit = {},
         onStarted: () -> Unit = {},
     ): Int = startInternal(
-        context, Request.Single(model),
+        context, Request.Single(model, preferredLanguage),
         onPartial, onSegment, onFinal, onCancelled, onError,
         onFinalize, onStarted,
     )
@@ -1108,7 +1143,10 @@ object OfflineVoiceManager {
                     }
                 }
             } catch (e: CancellationException) {
-                if (isCurrent(gen)) _state.value = State.Idle
+                // Never wipe a watchdog Error with Idle.
+                if (isCurrent(gen) && _state.value !is State.Error) {
+                    _state.value = State.Idle
+                }
                 throw e
             } catch (e: VoiceRecorderWedgedException) {
                 // Plain error, no prefix (round 5): the user can
@@ -1139,6 +1177,50 @@ object OfflineVoiceManager {
         }
         sessions.setCurrentJob(control, job)
         job.start()
+        // ANR watchdog, armed per pack load (not from tap, so a
+        // merely queued session is never cancelled): a native
+        // load stuck past the limit ends plainly instead of
+        // freezing the keyboard. Separate dispatcher so it
+        // fires even if the voice thread is stuck in native
+        // code. Stop stays responsive (non-blocking flag).
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+            while (isCurrent(gen) && !control.finished) {
+                kotlinx.coroutines.delay(2_000)
+                val loadStalled = loadingGeneration == gen &&
+                    SystemClock.elapsedRealtime() - loadingSinceMs >
+                    LOAD_WATCHDOG_MS &&
+                    _state.value is State.Loading
+                // Inference watchdog (v1.5.3): one native push
+                // wedged past the limit ends the session plainly.
+                // The voice thread is background priority, so the
+                // keyboard stays responsive either way; this just
+                // stops the bar claiming to listen forever.
+                val pushStalled = pushGeneration == gen &&
+                    pushSinceMs > 0L &&
+                    SystemClock.elapsedRealtime() - pushSinceMs >
+                    PUSH_WATCHDOG_MS &&
+                    _state.value is State.Listening
+                if (loadStalled || pushStalled) {
+                    Log.e(
+                        "FunctionKeyboardVoice",
+                        "voice watchdog fired gen=$gen",
+                    )
+                    control.requestCancel()
+                    job.cancel()
+                    _state.value = State.Error(
+                        "Voice took too long to start. " +
+                            "Tap the mic to try again.",
+                    )
+                    withContext(Dispatchers.Main) {
+                        onError(
+                            "Voice took too long to start. " +
+                                "Tap the mic to try again.",
+                        )
+                    }
+                    break
+                }
+            }
+        }
         return gen
     }
 
@@ -1398,7 +1480,6 @@ object OfflineVoiceManager {
         val helpersDir = VoiceModelStore.helpersDir(context)
         val vadPath = File(helpersDir, "silero_vad.onnx").absolutePath
         val lidPath = File(helpersDir, "tinylid.bin").absolutePath
-        val paraPath = File(helpersDir, "tinypar.tpar").absolutePath
 
         var models = 0L
         var loadedPackId: String? = null
@@ -1491,6 +1572,125 @@ object OfflineVoiceManager {
             awaitRecorderOwnership(control)
             if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return result("")
+            fun loadPackInternal(
+                model: VoiceLanguageModel,
+                updateLabel: Boolean,
+            ): List<String> {
+                if (models != 0L) {
+                    TinyAsrNative.freeModels(models)
+                    models = 0L
+                    loadedPackId = null
+                    loadedCodes = emptyList()
+                }
+                val packDir = VoiceModelStore.modelDir(context, model)
+                val asrPath = File(packDir, model.file.installedName).absolutePath
+                // v1.5.3 ANR fix: paragraph model not loaded. It ran an
+                // extra model pass over every segment for formatting
+                // only; listening must stay light. Punctuation and
+                // casing still come from the ASR pack itself.
+                models = TinyAsrNative.loadModels(asrPath, vadPath, null)
+                check(models != 0L) {
+                    "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
+                        "Delete it in Settings > Voice input and download again"
+                }
+                // Validate catalog codes against the loaded model and
+                // resolve script variants explicitly (ku -> ku-Kurmanji
+                // etc.). One catalog code the model does not name is
+                // warned about and skipped, not fatal: the pack's
+                // other languages still work. Only a pack where
+                // nothing resolves is an error.
+                val modelLanguages = (0 until TinyAsrNative.langCount(models))
+                    .mapNotNull { TinyAsrNative.lang(models, it) }
+                val resolution = VoiceLanguageResolver.resolveAll(
+                    model.languageCodes, modelLanguages,
+                )
+                if (resolution.skipped.isNotEmpty()) {
+                    Log.w(
+                        "FunctionKeyboardVoice",
+                        "pack ${model.id}: model does not name " +
+                            "${resolution.skipped}, skipping those languages",
+                    )
+                }
+                loadedCodes = resolution.codes.ifEmpty {
+                    throw IllegalStateException(
+                        "voice pack does not cover language " +
+                            "${model.languageCodes.firstOrNull()}. " +
+                            "Delete it in Settings > Voice input and download again",
+                    )
+                }
+                loadedPackId = model.packId
+                // Bundle sessions keep the bundle label in the
+                // listening bar; the pack loaded for one utterance
+                // must not rename the session to that language.
+                if (updateLabel) labelId = model.id
+                return loadedCodes
+            }
+
+            /** Loads one pack (cached) and resolves its catalog codes. */
+            fun loadPack(
+                model: VoiceLanguageModel,
+                updateLabel: Boolean = true,
+            ): List<String> {
+                if (models != 0L && loadedPackId == model.packId) {
+                    return loadedCodes
+                }
+                // Async switch with visible loading state; the
+                // load itself is on the voice thread, never main.
+                if (isCurrent(control.generation) &&
+                    !control.cancelled && !control.detachedFinalize
+                ) {
+                    _state.value = State.Loading(labelId)
+                }
+                loadingGeneration = control.generation
+                loadingSinceMs = SystemClock.elapsedRealtime()
+                try {
+                    return loadPackInternal(model, updateLabel)
+                } finally {
+                    if (loadingGeneration == control.generation) {
+                        loadingGeneration = -1
+                    }
+                }
+            }
+
+            // Pre-load before the microphone opens (v1.5.3 ANR
+            // fix): the old order opened the mic first, queued
+            // seconds of audio while the pack loaded, then decoded
+            // the backlog flat-out with no yield, saturating the
+            // phone. Now the first pack (and language ID, when the
+            // first utterance needs it) loads while the bar shows
+            // Loading, and listening starts in real time.
+            val preloadModel = when (request) {
+                is Request.Single -> request.model
+                is Request.Bundle -> VoiceCatalog.featuredBundlePackFor(
+                    request.preferredLanguage?.lowercase()
+                        ?.takeIf {
+                            it in VoiceCatalog.featuredBundleAllLanguages
+                        } ?: "en",
+                )
+            }
+            if (preloadModel != null && !control.stopRequested) {
+                loadPack(
+                    preloadModel,
+                    updateLabel = request is Request.Single,
+                )
+            }
+            val needsLidFirst = when (request) {
+                is Request.Single ->
+                    request.preferredCode == null &&
+                        request.model.languageCodes.size > 1 &&
+                        request.model.packId !in
+                        VoiceCatalog.featuredBundlePackIds
+                is Request.Bundle ->
+                    request.preferredLanguage?.lowercase() !in
+                        VoiceCatalog.featuredBundleAllLanguages
+            }
+            if (needsLidFirst && lid == 0L && !control.stopRequested) {
+                lid = runCatching {
+                    TinyAsrNative.lidLoad(lidPath, vadPath)
+                }.getOrDefault(0L)
+            }
+            if (control.cancelled) throw CancellationException()
+            if (control.stopRequested) return result("")
             val owner = VoiceRecorderOwnership.Owner(
                 isReaderAlive = { readerThread.get()?.isAlive == true },
                 releaseRecorder = { recorder?.release() },
@@ -1542,6 +1742,11 @@ object OfflineVoiceManager {
             val readerDone = AtomicBoolean(false)
             val activeRecorder = recorder!!
             readerThread.set(Thread({
+                runCatching {
+                    Process.setThreadPriority(
+                        Process.THREAD_PRIORITY_BACKGROUND,
+                    )
+                }
                 var zeroReads = 0
                 var drainChunksAfterStop = 0
                 // Cumulative capture-time estimate (round 7 low):
@@ -1720,11 +1925,15 @@ object OfflineVoiceManager {
             /** True while buffered audio still waits to be consumed. */
             fun hasBufferedAudio(): Boolean = !chunkQueue.isEmpty()
 
-            suspend fun publish(partialWords: List<TinyAsrEvents.Word>) {
-                val text = normalize(
-                    TinyAsrEvents.joinWords(committed + partialWords),
-                ).removeSuffix("...").trim()
-                val composing = tracker.onPartial(text) ?: return
+            // Partial throttle (v1.5.3): tracker updates every
+            // chunk, but the main thread (composing text, bar
+            // recomposition) is touched at most about 3x/second.
+            var lastPartialPublishMs = 0L
+            var pendingComposing: String? = null
+
+            suspend fun deliverPartial(composing: String) {
+                lastPartialPublishMs = SystemClock.elapsedRealtime()
+                pendingComposing = null
                 if (isCurrent(control.generation) && !control.cancelled &&
                     !control.detachedFinalize
                 ) {
@@ -1739,12 +1948,98 @@ object OfflineVoiceManager {
                 }
             }
 
-            fun push(samples: FloatArray): TinyAsrEvents.Parsed {
-                val json = TinyAsrNative.sessionPush(session, samples)
-                    ?: throw IllegalStateException(
-                        "voice recognition stopped (${TinyAsrNative.lastError()})",
+            /** Sends the newest throttled partial now, if any. */
+            suspend fun flushPartial() {
+                pendingComposing?.let { deliverPartial(it) }
+            }
+
+            suspend fun publish(partialWords: List<TinyAsrEvents.Word>) {
+                val text = normalize(
+                    TinyAsrEvents.joinWords(committed + partialWords),
+                ).removeSuffix("...").trim()
+                val composing = tracker.onPartial(text) ?: return
+                pendingComposing = composing
+                if (VoiceInferencePacing.shouldPublishPartial(
+                        SystemClock.elapsedRealtime(),
+                        lastPartialPublishMs,
+                        force = false,
                     )
-                return TinyAsrEvents.apply(json, committed)
+                ) {
+                    deliverPartial(composing)
+                }
+            }
+
+            // Push perf counters for logcat proof (no audio or
+            // text content): count, average and worst native push.
+            var perfPushCount = 0L
+            var perfPushTotalMs = 0L
+            var perfPushMaxMs = 0L
+            var perfLastLogMs = 0L
+
+            fun push(samples: FloatArray): TinyAsrEvents.Parsed {
+                // Bounded slices (v1.5.3): buffered audio after
+                // language ID or a pack switch can be seconds
+                // long; one giant native call monopolised a core.
+                var parsed: TinyAsrEvents.Parsed? = null
+                var offset = 0
+                for (sliceSize in VoiceInferencePacing
+                    .pushSliceSizes(samples.size)) {
+                    val slice = if (offset == 0 &&
+                        sliceSize == samples.size
+                    ) {
+                        samples
+                    } else {
+                        samples.copyOfRange(offset, offset + sliceSize)
+                    }
+                    offset += sliceSize
+                    pushGeneration = control.generation
+                    pushSinceMs = SystemClock.elapsedRealtime()
+                    val json = try {
+                        TinyAsrNative.sessionPush(session, slice)
+                    } finally {
+                        val durationMs =
+                            SystemClock.elapsedRealtime() - pushSinceMs
+                        pushSinceMs = 0L
+                        perfPushCount++
+                        perfPushTotalMs += durationMs
+                        if (durationMs > perfPushMaxMs) {
+                            perfPushMaxMs = durationMs
+                        }
+                        if (pushSinceMs == 0L &&
+                            SystemClock.elapsedRealtime() -
+                            perfLastLogMs >= 5_000
+                        ) {
+                            perfLastLogMs =
+                                SystemClock.elapsedRealtime()
+                            Log.i(
+                                "FunctionKeyboardVoice",
+                                "voice perf pushes=$perfPushCount " +
+                                    "avgMs=" +
+                                    (perfPushTotalMs /
+                                        perfPushCount.coerceAtLeast(1)) +
+                                    " maxMs=$perfPushMaxMs " +
+                                    "nativeThreads=" +
+                                    VoiceInferencePacing.NATIVE_THREADS,
+                            )
+                        }
+                        val yieldMs = VoiceInferencePacing
+                            .yieldAfterPushMs(durationMs)
+                        if (yieldMs > 0 && !control.stopRequested &&
+                            !control.cancelled
+                        ) {
+                            runCatching { Thread.sleep(yieldMs) }
+                        }
+                    }
+                    val current = TinyAsrEvents.apply(
+                        json ?: throw IllegalStateException(
+                            "voice recognition stopped " +
+                                "(${TinyAsrNative.lastError()})",
+                        ),
+                        parsed?.committed ?: committed,
+                    )
+                    parsed = current
+                }
+                return parsed ?: TinyAsrEvents.apply("[]", committed)
             }
 
             /**
@@ -1768,9 +2063,14 @@ object OfflineVoiceManager {
                 firstSegment: Boolean,
             ): Detected? {
                 salvage.fallbackCode = fallbackCode
-                lid = runCatching {
-                    TinyAsrNative.lidLoad(lidPath, vadPath)
-                }.getOrDefault(0L)
+                // LID handle cached for the session (ANR fix):
+                // loading/freeing it per utterance was repeated
+                // heavy native work. Freed once in finally.
+                if (lid == 0L) {
+                    lid = runCatching {
+                        TinyAsrNative.lidLoad(lidPath, vadPath)
+                    }.getOrDefault(0L)
+                }
                 if (lid == 0L) {
                     // Decode queued audio with the fallback language
                     // rather than losing the utterance to a helper
@@ -1937,64 +2237,7 @@ object OfflineVoiceManager {
                         )
                     }
                     throw e
-                } finally {
-                    if (lid != 0L) TinyAsrNative.lidFree(lid)
-                    lid = 0L
                 }
-            }
-
-            /** Loads one pack (cached) and resolves its catalog codes. */
-            fun loadPack(
-                model: VoiceLanguageModel,
-                updateLabel: Boolean = true,
-            ): List<String> {
-                if (models != 0L && loadedPackId == model.packId) {
-                    return loadedCodes
-                }
-                if (models != 0L) {
-                    TinyAsrNative.freeModels(models)
-                    models = 0L
-                    loadedPackId = null
-                    loadedCodes = emptyList()
-                }
-                val packDir = VoiceModelStore.modelDir(context, model)
-                val asrPath = File(packDir, model.file.installedName).absolutePath
-                models = TinyAsrNative.loadModels(asrPath, vadPath, paraPath)
-                check(models != 0L) {
-                    "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
-                        "Delete it in Settings > Voice input and download again"
-                }
-                // Validate catalog codes against the loaded model and
-                // resolve script variants explicitly (ku -> ku-Kurmanji
-                // etc.). One catalog code the model does not name is
-                // warned about and skipped, not fatal: the pack's
-                // other languages still work. Only a pack where
-                // nothing resolves is an error.
-                val modelLanguages = (0 until TinyAsrNative.langCount(models))
-                    .mapNotNull { TinyAsrNative.lang(models, it) }
-                val resolution = VoiceLanguageResolver.resolveAll(
-                    model.languageCodes, modelLanguages,
-                )
-                if (resolution.skipped.isNotEmpty()) {
-                    Log.w(
-                        "FunctionKeyboardVoice",
-                        "pack ${model.id}: model does not name " +
-                            "${resolution.skipped}, skipping those languages",
-                    )
-                }
-                loadedCodes = resolution.codes.ifEmpty {
-                    throw IllegalStateException(
-                        "voice pack does not cover language " +
-                            "${model.languageCodes.firstOrNull()}. " +
-                            "Delete it in Settings > Voice input and download again",
-                    )
-                }
-                loadedPackId = model.packId
-                // Bundle sessions keep the bundle label in the
-                // listening bar; the pack loaded for one utterance
-                // must not rename the session to that language.
-                if (updateLabel) labelId = model.id
-                return loadedCodes
             }
 
             /**
@@ -2010,6 +2253,7 @@ object OfflineVoiceManager {
             var detachedSegmentText = ""
 
             suspend fun finishSegment(deliver: Boolean): String? {
+                flushPartial()
                 val finishJson = TinyAsrNative.sessionFinish(session)
                     ?: throw IllegalStateException(
                         "voice recognition stopped (${TinyAsrNative.lastError()})",
@@ -2110,6 +2354,7 @@ object OfflineVoiceManager {
             }
 
             var segmentIndex = 0
+            var lastSpokenLanguage: String? = null
             try {
                 while (isActive && !control.cancelled) {
                     if (checkLimit()) break
@@ -2125,7 +2370,10 @@ object OfflineVoiceManager {
                             val resolvedCodes = loadPack(model)
                             when (
                                 val plan =
-                                    VoiceUtterancePlanner.singlePlan(resolvedCodes)
+                                    VoiceUtterancePlanner.singlePlan(
+                                        resolvedCodes, model.packId,
+                                        request.preferredCode,
+                                    )
                             ) {
                                 is VoiceUtterancePlanner.Plan.Direct -> {
                                     language = plan.code
@@ -2164,6 +2412,7 @@ object OfflineVoiceManager {
                                     segmentIndex,
                                     request.preferredLanguage,
                                     candidates,
+                                    lastSpokenLanguage,
                                 )
                             ) {
                                 is VoiceUtterancePlanner.Plan.Direct -> {
@@ -2198,6 +2447,8 @@ object OfflineVoiceManager {
                     }
                     ensureActive()
                     if (control.cancelled) throw CancellationException()
+                    lastSpokenLanguage = language
+                        .substringBefore('-').lowercase()
                     publishState(tracker.currentPartial)
                     session = TinyAsrNative.sessionNew(models, language)
                     check(session != 0L) {
@@ -2503,6 +2754,8 @@ object OfflineVoiceManager {
         return recorder
     }
 
+    private const val LOAD_WATCHDOG_MS = 25_000L
+    private const val PUSH_WATCHDOG_MS = 20_000L
     private const val SAMPLE_RATE = 16000
     private const val SILENCE_TIMEOUT_SAMPLES = SAMPLE_RATE * 20L
     private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 120L

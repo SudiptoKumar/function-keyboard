@@ -200,6 +200,7 @@ object VoiceDownloadManager {
         wifiOnly: () -> Boolean,
         getSelection: () -> String,
         setSelection: suspend (String) -> Unit,
+        selectionId: String = model.id,
     ): Boolean {
         val appContext = context.applicationContext
         val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
@@ -249,7 +250,7 @@ object VoiceDownloadManager {
                     startSelection, getSelection(),
                 )
             ) {
-                setSelection(model.id)
+                setSelection(selectionId)
             }
             _events.tryEmit("${model.englishName} voice installed")
         }

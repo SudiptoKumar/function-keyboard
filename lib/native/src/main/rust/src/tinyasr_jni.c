@@ -143,7 +143,10 @@ JNIEXPORT jlong JNICALL JNI_FN(loadModels)(
     tinyasr_models *models = tinyasr_load_file(asr, vad, err, sizeof(err));
     if (models == NULL && err[0] != '\0') set_error(err);
     if (models != NULL) {
-        tinyasr_set_threads(models, 2);
+        /* v1.5.3 ANR fix: one native thread. The 2-thread pool
+         * spun a worker core and, with the calling thread,
+         * saturated the phone while listening. */
+        tinyasr_set_threads(models, 1);
         if (para_path != NULL) {
             const char *para = (*env)->GetStringUTFChars(env, para_path, NULL);
             if (para == NULL) {
@@ -281,7 +284,7 @@ JNIEXPORT jlong JNICALL JNI_FN(lidLoad)(
             tinylid_free(model);
             model = NULL;
         } else {
-            tinylid_set_threads(model, 2);
+            tinylid_set_threads(model, 1);
         }
     }
     free(lid_bytes);

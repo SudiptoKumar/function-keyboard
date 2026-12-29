@@ -505,6 +505,54 @@ class VoiceCatalogTest : FunSpec({
             .contains("Urdu") shouldBe true
     }
 
+    test("v152: every language individual, shared pack dedupe") {
+        val options = VoiceCatalog.singleLanguageOptions
+        // All 73 languages, each its own row, en/bn/hi first.
+        options.size shouldBe 73
+        options.map { it.code }.distinct().size shouldBe 73
+        options.take(3).map { it.code } shouldBe listOf("en", "bn", "hi")
+        // Same pack files as bundle: installed via bundle means
+        // Installed as single, no duplicate download.
+        for (option in options.take(3)) {
+            val model = VoiceCatalog.singleLanguageModel(option)
+            model?.id shouldBe option.packId
+            (option.code in (model?.languageCodes ?: emptyList())) shouldBe true
+        }
+        VoiceCatalog.singleLanguageModel(options[0])?.sizeLabel shouldBe "32.2 MB"
+        VoiceCatalog.singleLanguageModel(options[1])?.sizeLabel shouldBe "35.8 MB"
+        VoiceCatalog.singleLanguageModel(options[2])?.sizeLabel shouldBe "31.8 MB"
+        options[0].alsoText?.contains("Spanish") shouldBe true
+        options[1].alsoText shouldBe null
+        options[2].alsoText?.contains("Urdu") shouldBe true
+        // Shared pack: Spanish/Italian/Portuguese share English
+        // pack; Urdu shares Hindi pack; Persian prefers own pack.
+        val byCode = options.associateBy { it.code }
+        byCode["es"]?.packId shouldBe "en-es-it-pt"
+        byCode["ur"]?.packId shouldBe "hi-mr-ur"
+        byCode["fa"]?.packId shouldBe "fa"
+        byCode["bn"]?.packId shouldBe "bn"
+        // Every option maps to a real pack covering its code,
+        // with native + English names present.
+        for (option in options) {
+            val model = VoiceCatalog.singleLanguageModel(option)
+            (option.code in (model?.languageCodes ?: emptyList())) shouldBe true
+            option.englishName.isNotBlank() shouldBe true
+            option.nativeName.isNotBlank() shouldBe true
+        }
+        // Selection round-trip.
+        VoiceCatalog.individualOptionForSelection(
+            VoiceCatalog.selectionIdFor("ur"),
+        )?.code shouldBe "ur"
+        VoiceCatalog.modelForSelection("lang:ur")?.id shouldBe "hi-mr-ur"
+        VoiceCatalog.migrateSelectedId("lang:bn") shouldBe "lang:bn"
+        // Search: own language only.
+        VoiceCatalog.singleLanguageMatches(byCode["bn"]!!, "bangla") shouldBe true
+        VoiceCatalog.singleLanguageMatches(byCode["bn"]!!, "বাংলা") shouldBe true
+        VoiceCatalog.singleLanguageMatches(byCode["bn"]!!, "hindi") shouldBe false
+        VoiceCatalog.singleLanguageMatches(byCode["en"]!!, "") shouldBe true
+        VoiceCatalog.singleLanguageMatches(byCode["hi"]!!, "arabic") shouldBe false
+    }
+
     test("gate4: joinWords attaches vowel sign and danda words") {
         fun w(text: String) = TinyAsrEvents.Word(text)
         TinyAsrEvents.joinWords(listOf(w("কাজ"), w("ে"))) shouldBe "কাজে"

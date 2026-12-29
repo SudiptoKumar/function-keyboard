@@ -207,12 +207,11 @@ internal object VoiceTypingInterrupt {
 }
 
 /**
- * Per-utterance language choice (unit-tested). The featured bundle
- * is not locked to the first language spoken: a Bangla/Hindi
- * keyboard starts its first utterance directly, and every later
- * utterance is language-detected again among all bundle languages,
- * so switching English to Bangla to Hindi mid-session works.
- * Multi-language single packs re-detect every utterance too.
+ * Per-utterance language choice (unit-tested). ANR fix v1.5.2:
+ * the bundle loads one pack only, chosen by keyboard language /
+ * last spoken language, with no per-utterance language ID.
+ * Switching language is by keyboard subtype or single-language
+ * selection, applied async with a loading state.
  */
 internal object VoiceUtterancePlanner {
     sealed interface Plan {
@@ -224,18 +223,49 @@ internal object VoiceUtterancePlanner {
         segmentIndex: Int,
         preferredLanguage: String?,
         candidates: List<String>,
+        lastSpokenLanguage: String? = null,
     ): Plan {
+        // ANR fix (Karn v1.5.2 phone freeze): never language-ID
+        // every utterance and never load packs speculatively.
+        // One pack only, chosen by the current keyboard language
+        // first (English US -> English pack), then by the last
+        // language actually spoken. Language ID runs only when
+        // neither is known (for example Test voice).
+        val last = lastSpokenLanguage?.lowercase()
+            ?.takeIf { it in candidates }
         val preferred = preferredLanguage?.lowercase()
-            ?.takeIf { it in candidates && it != "en" }
-        return if (segmentIndex == 0 && preferred != null) {
-            Plan.Direct(preferred)
+            ?.takeIf { it in candidates }
+        val direct = if (segmentIndex == 0) {
+            preferred ?: last
+        } else {
+            last ?: preferred
+        }
+        return if (direct != null) {
+            Plan.Direct(direct)
         } else {
             Plan.Detect(candidates)
         }
     }
 
-    fun singlePlan(codes: List<String>): Plan =
-        if (codes.size > 1) Plan.Detect(codes) else Plan.Direct(codes.first())
+    fun singlePlan(
+        codes: List<String>,
+        packId: String? = null,
+        preferredCode: String? = null,
+    ): Plan =
+        when {
+            // Individual language row selected: decode directly
+            // in exactly that language, no language ID.
+            preferredCode != null &&
+                preferredCode.lowercase() in codes ->
+                Plan.Direct(preferredCode.lowercase())
+            codes.size <= 1 -> Plan.Direct(codes.first())
+            // Featured single-language rows (English alone,
+            // Hindi alone): decode directly in that language,
+            // no per-utterance language ID (ANR fix v1.5.2).
+            packId in VoiceCatalog.featuredBundlePackIds ->
+                Plan.Direct(codes.first())
+            else -> Plan.Detect(codes)
+        }
 }
 
 /**
@@ -534,6 +564,57 @@ internal class VoiceChunkQueue(private val capacityChunks: Int) {
     }
 
     fun isEmpty(): Boolean = synchronized(lock) { chunks.isEmpty() }
+}
+
+/**
+ * Inference pacing (Karn v1.5.3, listening hang): native voice
+ * work must never saturate the phone. One native thread, partial
+ * text to the main thread at most about three times a second, no
+ * single native push longer than half a second of audio, and a
+ * short yield after a slow push so typing and the listening bar
+ * always get CPU. Unit-tested.
+ */
+internal object VoiceInferencePacing {
+    /** Native TinyASR/LID threads: 1 (was 2 + spinning pool). */
+    const val NATIVE_THREADS = 1
+
+    /** Partial publish to main thread: at most every 300 ms. */
+    const val PARTIAL_PUBLISH_INTERVAL_MS = 300L
+
+    /** Largest audio slice in one native sessionPush (0.5 s). */
+    const val MAX_PUSH_SAMPLES = 8000
+
+    fun shouldPublishPartial(
+        nowMs: Long,
+        lastPublishMs: Long,
+        force: Boolean,
+    ): Boolean =
+        force || lastPublishMs == 0L ||
+            nowMs - lastPublishMs >= PARTIAL_PUBLISH_INTERVAL_MS
+
+    /**
+     * Yield after one native push. A push that took most of its
+     * 100 ms audio slice leaves a gap for the UI; a fast push
+     * needs none. Capped so catch-up stays close to real time.
+     */
+    fun yieldAfterPushMs(pushDurationMs: Long): Long = when {
+        pushDurationMs >= 80 -> 20
+        pushDurationMs >= 40 -> 10
+        else -> 0
+    }
+
+    /** Slice sizes for pushing [totalSamples] in bounded slices. */
+    fun pushSliceSizes(totalSamples: Int): List<Int> {
+        if (totalSamples <= 0) return emptyList()
+        val sizes = mutableListOf<Int>()
+        var remaining = totalSamples
+        while (remaining > MAX_PUSH_SAMPLES) {
+            sizes.add(MAX_PUSH_SAMPLES)
+            remaining -= MAX_PUSH_SAMPLES
+        }
+        sizes.add(remaining)
+        return sizes
+    }
 }
 
 /** Recorder buffer sizing (unit-tested): about twelve seconds. */

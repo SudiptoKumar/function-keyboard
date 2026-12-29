@@ -31,6 +31,8 @@ import io.github.sudiptokumar.functionkeyboard.inferFlorisApplication
 import io.github.sudiptokumar.functionkeyboard.lib.util.NetworkUtils
 import io.github.sudiptokumar.functionkeyboard.subtypeManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.properties.Delegates
 
 private const val BLANK_STR_PATTERN = "^\\s*$"
+private const val SUGGEST_COALESCE_MS = 30L
 
 class NlpManager(context: Context) {
     private val blankStrRegex = Regex(BLANK_STR_PATTERN)
@@ -221,13 +224,22 @@ class NlpManager(context: Context) {
             || prefs.emoji.suggestionEnabled.get()
             || providerForcesSuggestionOn(subtypeManager.activeSubtype)
 
+    // Latest-wins (v1.5.3 typing smoothness): fast typing used
+    // to queue one full dictionary search per keystroke on the
+    // shared Default pool, all competing with the UI. Now a new
+    // keystroke cancels the stale search and coalesces bursts
+    // for 30 ms, so only the newest word is ever searched.
+    @Volatile private var suggestJob: Job? = null
+
     fun suggest(subtype: Subtype, content: K3Content) {
         if (isTerminalSession) {
             clearSuggestions()
             return
         }
         val reqTime = SystemClock.uptimeMillis()
-        scope.launch {
+        suggestJob?.cancel()
+        suggestJob = scope.launch {
+            delay(SUGGEST_COALESCE_MS)
             val emojiSuggestions = when {
                 prefs.emoji.suggestionEnabled.get() -> {
                     emojiSuggestionProvider.suggest(
@@ -272,15 +284,26 @@ class NlpManager(context: Context) {
 
     fun suggestDirectly(suggestions: List<SuggestionCandidate>) {
         val reqTime = SystemClock.uptimeMillis()
-        runBlocking {
-            internalSuggestions = reqTime to suggestions
+        suggestJob?.cancel()
+        scope.launch {
+            internalSuggestionsGuard.withLock {
+                if (internalSuggestions.first <= reqTime) {
+                    internalSuggestions = reqTime to suggestions
+                }
+            }
         }
     }
 
     fun clearSuggestions() {
         val reqTime = SystemClock.uptimeMillis()
-        runBlocking {
-            internalSuggestions = reqTime to emptyList()
+        suggestJob?.cancel()
+        // No runBlocking: this is called from the typing path.
+        scope.launch {
+            internalSuggestionsGuard.withLock {
+                if (internalSuggestions.first <= reqTime) {
+                    internalSuggestions = reqTime to emptyList()
+                }
+            }
         }
     }
 
@@ -368,7 +391,12 @@ class NlpManager(context: Context) {
                 }
                 else -> emptyList()
             }
-            activeCandidates = candidates
+            // Same strip, no recomposition (v1.5.3).
+            if (candidates.map { it.text.toString() to it.isEligibleForAutoCommit } !=
+                activeCandidates.map { it.text.toString() to it.isEligibleForAutoCommit }
+            ) {
+                activeCandidates = candidates
+            }
             autoExpandCollapseSmartbarActions(candidates, NlpInlineAutofill.suggestions.value)
         }
     }

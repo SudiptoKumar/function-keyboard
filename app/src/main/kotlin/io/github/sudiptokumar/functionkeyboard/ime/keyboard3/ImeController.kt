@@ -965,7 +965,9 @@ class ImeController(
             val selectedId = VoiceCatalog.migrateSelectedId(prefs.voice.language.get())
                 ?: prefs.voice.language.get()
             val isBundle = selectedId == VoiceCatalog.FEATURED_BUNDLE_ID
-            val selected = VoiceCatalog.models.firstOrNull { it.id == selectedId }
+            val selectedOption = VoiceCatalog
+                .individualOptionForSelection(selectedId)
+            val selected = VoiceCatalog.modelForSelection(selectedId)
             val installed = if (isBundle) {
                 VoiceCatalog.featuredBundleModels().all {
                     VoiceModelStore.isInstalled(context, it)
@@ -981,7 +983,8 @@ class ImeController(
                                 "downloaded yet. Download it in " +
                                 "Settings > Voice input"
                         selected != null ->
-                            "${selected.englishName} voice is not downloaded yet. " +
+                            "${selectedOption?.englishName ?: selected.englishName} " +
+                                "voice is not downloaded yet. " +
                                 "Download it in Settings > Voice input"
                         else ->
                             "Download a voice language in Settings > Voice input"
@@ -1603,6 +1606,7 @@ class ImeController(
                 OfflineVoiceManager.start(
                     context = context,
                     model = selected!!,
+                    preferredLanguage = selectedOption?.code,
                     onPartial = onPartial,
                     onSegment = ::commitSegment,
                     onFinal = ::commitFinal,

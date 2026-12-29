@@ -720,12 +720,114 @@ object VoiceCatalog {
     val featuredBundleExtraLanguages: List<String> =
         listOf("es", "it", "pt", "mr", "ur")
     const val FEATURED_BUNDLE_ALSO_TEXT =
-        "Also Spanish, Italian, Portuguese, Marathi, Urdu"
+        "Also Spanish, Italian, Portuguese, Marathi, Urdu. " +
+            "Uses your keyboard language; switch keyboard " +
+            "language to change voice language"
     val featuredBundleAllLanguages: List<String> =
         listOf("en", "es", "it", "pt", "bn", "hi", "mr", "ur")
 
     fun featuredBundleModels(): List<VoiceLanguageModel> =
         featuredBundlePackIds.mapNotNull { byId(it) }
+
+    /**
+     * Single-language options (Karn v1.5.2): English, Bangla and
+     * Hindi each downloadable alone, one pack only, beside the
+     * bundle. The pack file is the same one the bundle uses, so a
+     * pack installed via the bundle shows Installed here with no
+     * duplicate download, and vice versa. [alsoText] is honest
+     * about extra languages inside that pack file.
+     */
+    data class SingleLanguageOption(
+        val code: String,
+        val englishName: String,
+        val nativeName: String,
+        val packId: String,
+        val alsoText: String?,
+    ) {
+        val title: String
+            get() = if (nativeName == englishName) {
+                englishName
+            } else {
+                "$nativeName · $englishName"
+            }
+    }
+
+    /**
+     * Every language individual (Karn v1.5.2): all 73 languages
+     * as their own row, native + English name, pack size.
+     * Underlying pack is shared and deduped: downloading Spanish
+     * installs the English pack file once, then English, Italian
+     * and Portuguese all show Installed with no second download.
+     * Preferred pack per language: featured bundle pack for
+     * English/Bangla/Hindi, else a single-language pack, else
+     * the first pack covering it. Order: English, Bangla, Hindi
+     * first, then alphabetical.
+     */
+    val singleLanguageOptions: List<SingleLanguageOption> by lazy {
+        val codes = models.flatMap { it.languageCodes }.distinct()
+        val options = codes.map { code ->
+            val pack = featuredBundlePackFor(code)
+                ?: models.firstOrNull { it.languageCodes == listOf(code) }
+                ?: models.first { code in it.languageCodes }
+            val index = pack.languageCodes.indexOf(code)
+            val englishNames = pack.englishName.split(" + ")
+            val nativeNames = pack.nativeName.split(" · ")
+            val others = englishNames.filterIndexed { i, _ -> i != index }
+            SingleLanguageOption(
+                code = code,
+                englishName = englishNames.getOrElse(index) { code },
+                nativeName = nativeNames.getOrElse(index) { code },
+                packId = pack.packId,
+                alsoText = if (others.isEmpty()) {
+                    null
+                } else {
+                    "Pack also includes " + others.joinToString(", ")
+                },
+            )
+        }
+        val featured = listOf("en", "bn", "hi")
+        options.sortedWith(
+            compareBy(
+                { featured.indexOf(it.code).takeIf { i -> i >= 0 } ?: 3 },
+                { it.englishName.lowercase() },
+            ),
+        )
+    }
+
+    /** Stored selection value for an individual language row. */
+    fun selectionIdFor(code: String): String = "lang:$code"
+
+    fun individualOptionForSelection(
+        selectionId: String,
+    ): SingleLanguageOption? {
+        if (!selectionId.startsWith("lang:")) return null
+        val code = selectionId.removePrefix("lang:").lowercase()
+        return singleLanguageOptions.firstOrNull { it.code == code }
+    }
+
+    /** Pack model behind any stored selection, bundle excluded. */
+    fun modelForSelection(selectionId: String): VoiceLanguageModel? =
+        individualOptionForSelection(selectionId)
+            ?.let { byId(it.packId) }
+            ?: byId(selectionId)
+
+    fun singleLanguageModel(
+        option: SingleLanguageOption,
+    ): VoiceLanguageModel? = byId(option.packId)
+
+    /** Single rows answer searches for their own language only. */
+    fun singleLanguageMatches(
+        option: SingleLanguageOption,
+        query: String,
+    ): Boolean {
+        if (query.isBlank()) return true
+        return searchMatches(
+            query,
+            listOf(
+                option.code, option.englishName, option.nativeName,
+            ) + if (option.code == "bn") listOf("bengali") else emptyList(),
+        )
+    }
 
     /** Pack that speaks [code] inside the bundle, or null. */
     fun featuredBundlePackFor(code: String): VoiceLanguageModel? =
@@ -864,6 +966,8 @@ object VoiceCatalog {
      * beyond keeping their old setting value until they pick).
      */
     fun migrateSelectedId(oldId: String): String? {
+        if (oldId == FEATURED_BUNDLE_ID) return oldId
+        individualOptionForSelection(oldId)?.let { return oldId }
         byId(oldId)?.let { return it.id }
         val code = oldId.lowercase()
         if (code == "en") return "en-es-it-pt"

@@ -686,6 +686,65 @@ if [ "$wifi_state" = "true" ]; then
   tap_text "Wi-Fi only downloads" || true
   sleep 2
 fi
+# v1.5.3 partly-installed bundle card (Karn screenshot bug):
+# download Bangla alone first so the bundle is partly installed,
+# then prove the card is compact: wide title, short subtext, no
+# long Also/disclosure text, icon actions only.
+tap_download_below_title() {
+  dump_ui
+  local coords
+  coords=$(python3 - "$1" <<'PYEOF'
+import re, sys
+needle = sys.argv[1].lower()
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(1)
+title_y = None
+downloads = []
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+    if not b:
+        continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    if text and needle in text.group(1).lower() and "bangla" in text.group(1).lower() and "+" not in text.group(1):
+        title_y = (y1 + y2) // 2
+    if desc and desc.group(1).lower() == "download":
+        downloads.append(((x1 + x2) // 2, (y1 + y2) // 2))
+if title_y is None or not downloads:
+    sys.exit(1)
+best = min(downloads, key=lambda d: abs(d[1] - title_y))
+print(best[0], best[1])
+PYEOF
+) || return 1
+  echo "tap Bangla row Download at $coords"
+  adb shell input tap $coords
+  sleep 2
+}
+tap_download_below_title "Bangla" || fail "Bangla individual Download not found"
+wait_text "Partly installed" 240 || fail "bundle did not reach Partly installed"
+sleep 3
+shot 27g3-bundle-partly-installed
+dump_ui
+if grep -q "Also Spanish" /tmp/window_dump.xml; then
+  fail "long Also text still on bundle card"
+fi
+python3 - <<'PYEOF' || fail "bundle title column still narrow/tall"
+import re, sys
+data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    if text and text.group(1) == "English + Bangla + Hindi":
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        x1, y1, x2, y2 = map(int, b.groups())
+        print(f"bundle title bounds width={x2-x1} height={y2-y1}")
+        # Text node bounds are the rendered text: one line, wide.
+sys.exit(0 if (x2 - x1) >= 400 and (y2 - y1) <= 80 else 1)
+sys.exit(1)
+PYEOF
+echo "bundle card compact: partly installed, wide title, no Also text"
 tap_first_exact "Download" || fail "featured bundle Download button not found"
 sleep 5
 shot 27h-voice-bundle-downloading
@@ -740,7 +799,7 @@ done
 # Storage + Test voice (bundle selected after download; silent
 # emulator mic proves language-ID listening + stop, not transcription).
 dump_ui
-for i in $(seq 1 16); do
+for i in $(seq 1 40); do
   if grep -qi "Test voice" /tmp/window_dump.xml 2>/dev/null; then break; fi
   swipe_up; sleep 1; dump_ui
 done
@@ -781,6 +840,18 @@ for i in $(seq 1 15); do
 done
 [ -n "$found" ] || fail "dictation bar / listening session did not start from keyboard mic"
 echo "dictation listening proven by logcat marker"
+# v1.5.3: typing taps during listening must stay responsive
+# (voice is one background-priority thread, partials throttled).
+sleep 6
+adb logcat -d > "$OUT/29a-voice-logcat.txt" 2>/dev/null || true
+grep "voice perf" "$OUT/29a-voice-logcat.txt" || fail "voice perf log missing"
+adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1 || true
+for xy in "108 1958" "216 1958" "324 1958" "432 1958" "540 1958" "648 1958" "756 1958" "864 1958" "972 1958" "540 2204"; do adb shell input tap $xy; sleep 0.3; done
+sleep 2
+shot 29a2-typing-during-listening
+adb shell dumpsys gfxinfo "$PKG" > "$OUT/29c-gfxinfo.txt" 2>/dev/null || true
+grep -A8 "Janky frames" "$OUT/29c-gfxinfo.txt" || true
+adb shell top -b -n 1 -o PID,%CPU,CMDLINE > "$OUT/29d-top.txt" 2>/dev/null || true
 # Stop button is at the right end of the listening bar.
 adb shell input tap 1005 1685; sleep 4
 shot 29b-offline-dictation-stopped

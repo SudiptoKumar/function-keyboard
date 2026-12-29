@@ -155,4 +155,37 @@ class EnglishDictionaryTest : FunSpec({
             (unknown as EnglishDictionary.SpellVerdict.Typo).suggestions shouldContain "keyboard"
         }
     }
+
+    context("typing smoothness v1.5.3") {
+        test("prefix top-K keeps exact ranking with many matches") {
+            val many = EnglishDictionary(
+                (0 until 5000).associate { i ->
+                    "th" + i.toString().padStart(4, '0') to (128 + i % 100)
+                } + mapOf("the" to 255, "that" to 254, "they" to 253),
+            )
+            many.prefixCompletions("th", 3) shouldBe
+                listOf("the", "that", "they")
+            many.prefixCompletions("th", 24).size shouldBe 24
+        }
+
+        test("strip suggestions stay fast on long unknown words") {
+            // Distance-2 edit generation must not run per
+            // keystroke; the separator path still corrects.
+            val start = System.nanoTime()
+            repeat(50) { dictionary.suggestWords("basiclyy", 8) }
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+        }
+
+        test("distance-1 strip result does not poison separator cache") {
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            fresh.suggestWords("basicly", 5)
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+        }
+    }
 })
