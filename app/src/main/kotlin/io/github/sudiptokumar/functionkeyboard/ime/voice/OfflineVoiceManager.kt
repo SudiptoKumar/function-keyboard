@@ -43,8 +43,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Pure parsing of TinyASR session JSON events (unit-tested).
@@ -610,28 +610,41 @@ object OfflineVoiceManager {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
-    // ANR fix v1.5.3: all model load / LID / inference runs on
-    // one dedicated thread at background priority, never the
-    // main thread and never the shared Default pool typing uses.
-    // Background priority means the scheduler always prefers
-    // typing, the listening bar and the editor app over voice.
-    private val voiceDispatcher = Executors.newSingleThreadExecutor { runnable ->
-        Thread({
-            runCatching {
-                Process.setThreadPriority(
-                    Process.THREAD_PRIORITY_BACKGROUND,
-                )
+    // ANR fix v1.5.3 + gate round 10 H1: model load / LID /
+    // inference runs on a dedicated background-priority thread
+    // per session, never the main thread and never the shared
+    // Default pool typing uses. A session thread (not one
+    // shared executor) means a native call wedged forever leaks
+    // only its own daemon thread: the watchdog abandons that
+    // session, replaces the engine (the session mutex below),
+    // and the next tap starts on a fresh thread with a fresh
+    // mutex instead of queueing behind the wedge in Loading
+    // forever. Native handles of the wedged session are never
+    // touched again.
+    private class VoiceEngine {
+        val sessionMutex = Mutex()
+    }
+
+    @Volatile private var engine = VoiceEngine()
+    private val engineLock = Object()
+
+    /** Every in-flight native call, for the watchdog (H1/M1). */
+    private val nativeCalls = VoiceNativeCallTracker()
+
+    private fun newVoiceDispatcher() =
+        Executors.newSingleThreadExecutor { runnable ->
+            Thread({
+                runCatching {
+                    Process.setThreadPriority(
+                        Process.THREAD_PRIORITY_BACKGROUND,
+                    )
+                }
+                runnable.run()
+            }, "FunctionKeyboardVoice").apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY + 1
             }
-            runnable.run()
-        }, "FunctionKeyboardVoice").apply {
-            isDaemon = true
-            priority = Thread.MIN_PRIORITY + 1
-        }
-    }.asCoroutineDispatcher()
-    private val scope = CoroutineScope(
-        SupervisorJob() + voiceDispatcher,
-    )
-    private val sessionMutex = Mutex()
+        }.asCoroutineDispatcher()
 
     /**
      * Atomic generation/current/detached/active registry (gate
@@ -640,14 +653,6 @@ object OfflineVoiceManager {
      * tail or clear a newer session.
      */
     private val sessions = VoiceSessionRegistry<SessionControl>()
-
-    /** Pack load in flight, for the per-load ANR watchdog. */
-    @Volatile private var loadingGeneration = -1
-    @Volatile private var loadingSinceMs = 0L
-
-    /** Native push in flight, for the inference watchdog. */
-    @Volatile private var pushGeneration = -1
-    @Volatile private var pushSinceMs = 0L
 
     /** Unreleased recorder ownership (gate round 4 M5). */
     private val recorderOwnership = VoiceRecorderOwnership()
@@ -681,6 +686,21 @@ object OfflineVoiceManager {
          */
         @Volatile var detachedFinalize = false
         @Volatile var finished = false
+
+        /**
+         * A native call wedged past its watchdog limit and the
+         * session was abandoned (gate round 10 H1): joins skip
+         * it, its late completion delivers nothing, and its
+         * engine/mutex were replaced for the next session.
+         */
+        @Volatile var wedged = false
+
+        /** Engine whose mutex this session holds, once acquired. */
+        @Volatile var engine: VoiceEngine? = null
+
+        /** Recorder ownership, for watchdog force-release. */
+        @Volatile var recorderOwner:
+            VoiceRecorderOwnership.Owner? = null
 
         fun requestStop() {
             if (!stopRequested) {
@@ -721,6 +741,18 @@ object OfflineVoiceManager {
                     runCatching { onCancelled() }
                 }
             }
+        }
+
+        /**
+         * The caller already committed/discarded the visible
+         * partial itself (gate round 10 ANR): suppress the
+         * synchronous end callback. Callers inside the IME
+         * update-state scope must use this, because the
+         * callback re-enters updateStateBlocking and deadlocks
+         * the main thread against the scope it is already in.
+         */
+        fun markEndNotified() {
+            cancelNotified = true
         }
     }
 
@@ -765,8 +797,8 @@ object OfflineVoiceManager {
         sessions.registerDetached(control, job)
     }
 
-    private fun detachedJobSnapshot(): List<Job> =
-        sessions.detachedJobs()
+    private fun detachedEntrySnapshot():
+        List<Pair<SessionControl, Job>> = sessions.detachedEntries()
 
     /**
      * Waits until no session using any of [packIds] remains
@@ -1022,18 +1054,23 @@ object OfflineVoiceManager {
             // onwards.
             if (VoiceDownloadManager.isBusy(busyKeys)) {
                 refusedBusy = true
-                return@withLock emptyList<Job>()
+                return@withLock emptyList<Pair<SessionControl, Job>>()
             }
             gen = sessions.nextGeneration()
             val previousControl = currentControl
             val previousJob = sessionJob
             // Every detached tail is joined, never cancelled (gate
-            // round 3 H-A).
-            val joins = detachedJobSnapshot().toMutableList()
+            // round 3 H-A), unless the watchdog abandoned it as
+            // wedged (round 10 H1): joining a wedged native call
+            // would hang this session in Loading forever.
+            val joins = detachedEntrySnapshot()
+                .filter { !it.first.wedged }
+                .toMutableList()
             if (previousControl != null && previousJob != null &&
-                previousJob !in joins
+                !previousControl.wedged &&
+                joins.none { it.second === previousJob }
             ) {
-                joins.add(previousJob)
+                joins.add(previousControl to previousJob)
             }
             if (previousControl != null &&
                 !previousControl.cancelled && !previousControl.finished
@@ -1073,31 +1110,68 @@ object OfflineVoiceManager {
         }
         _state.value = State.Loading(request.labelId)
         lateinit var job: Job
-        job = scope.launch(start = CoroutineStart.LAZY) {
+        val dispatcher = newVoiceDispatcher()
+        job = CoroutineScope(SupervisorJob() + dispatcher)
+            .launch(start = CoroutineStart.LAZY) {
             try {
                 // Serialize behind detached tails and any superseded
                 // session: never two recorders / two loaded models,
                 // and the mic opens only after detached delivery.
-                joinJobs.forEach { it.join() }
-                currentCoroutineContext().ensureActive()
-                val result = sessionMutex.withLock {
-                    // Wedged-reader ownership (M5): never open a
-                    // second recorder while the previous one is
-                    // unreleased; stop/cancel abort the wait.
-                    awaitRecorderOwnership(control)
-                    if (isCurrent(gen) && !control.cancelled &&
-                        !control.stopRequested
+                // Abandonable (round 10 H1): a tail the watchdog
+                // declared wedged is skipped, never joined forever.
+                for ((joinControl, joinJob) in joinJobs) {
+                    while (!joinJob.isCompleted &&
+                        !joinControl.wedged
                     ) {
-                        withContext(Dispatchers.Main) {
-                            if (isCurrent(gen) && !control.cancelled &&
-                                !control.stopRequested
-                            ) {
-                                onStarted()
+                        currentCoroutineContext().ensureActive()
+                        kotlinx.coroutines.delay(100)
+                    }
+                }
+                currentCoroutineContext().ensureActive()
+                // Engine mutex with retry (round 10 H1): if the
+                // session holding the mutex wedges in native code,
+                // the watchdog replaces the engine; this queued
+                // session then acquires the fresh mutex instead of
+                // waiting on the wedged one forever.
+                var sessionResult: SessionResult? = null
+                while (sessionResult == null) {
+                    currentCoroutineContext().ensureActive()
+                    if (control.cancelled) {
+                        throw CancellationException()
+                    }
+                    val currentEngine = engine
+                    val acquired = withTimeoutOrNull(250) {
+                        currentEngine.sessionMutex.lock()
+                        true
+                    } ?: false
+                    if (!acquired) continue
+                    control.engine = currentEngine
+                    try {
+                        // Wedged-reader ownership (M5): never open
+                        // a second recorder while the previous one
+                        // is unreleased; stop/cancel abort.
+                        awaitRecorderOwnership(control)
+                        if (isCurrent(gen) && !control.cancelled &&
+                            !control.stopRequested
+                        ) {
+                            withContext(Dispatchers.Main) {
+                                if (isCurrent(gen) &&
+                                    !control.cancelled &&
+                                    !control.stopRequested
+                                ) {
+                                    onStarted()
+                                }
                             }
                         }
+                        sessionResult = runSession(
+                            appContext, request, control,
+                            onPartial, onSegment,
+                        )
+                    } finally {
+                        currentEngine.sessionMutex.unlock()
                     }
-                    runSession(appContext, request, control, onPartial, onSegment)
                 }
+                val result = sessionResult!!
                 // A detached-finalizing session still delivers its
                 // decoded tail even though a newer session may have
                 // taken over the generation; the caller commits it
@@ -1167,61 +1241,114 @@ object OfflineVoiceManager {
             } finally {
                 control.finished = true
                 // Identity-guarded cleanup: a finished or failed
-                // session must never clear a newer session.
+                // session must never clear a newer session. A
+                // wedged session was already finished by the
+                // watchdog; this is then a no-op and its late
+                // completion overwrites nothing.
                 sessions.finish(control, job)
                 clearAnchorProofIfOwned(gen)
                 if (isCurrent(gen) && _state.value !is State.Error) {
                     _state.value = State.Idle
                 }
+                dispatcher.close()
             }
         }
         sessions.setCurrentJob(control, job)
         job.start()
-        // ANR watchdog, armed per pack load (not from tap, so a
-        // merely queued session is never cancelled): a native
-        // load stuck past the limit ends plainly instead of
-        // freezing the keyboard. Separate dispatcher so it
-        // fires even if the voice thread is stuck in native
-        // code. Stop stays responsive (non-blocking flag).
+        // Watchdog (gate round 10 H1/M1): every native call
+        // registers in nativeCalls, so load, language-ID load /
+        // detect, session new/push/finish and frees are all
+        // covered, in any state. It runs while the session is
+        // unfinished, even superseded: a wedged superseded
+        // session must not block the session queued behind it.
+        // Separate dispatcher so it fires even if the voice
+        // thread is stuck in native code.
         CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
-            while (isCurrent(gen) && !control.finished) {
-                kotlinx.coroutines.delay(2_000)
-                val loadStalled = loadingGeneration == gen &&
-                    SystemClock.elapsedRealtime() - loadingSinceMs >
-                    LOAD_WATCHDOG_MS &&
-                    _state.value is State.Loading
-                // Inference watchdog (v1.5.3): one native push
-                // wedged past the limit ends the session plainly.
-                // The voice thread is background priority, so the
-                // keyboard stays responsive either way; this just
-                // stops the bar claiming to listen forever.
-                val pushStalled = pushGeneration == gen &&
-                    pushSinceMs > 0L &&
-                    SystemClock.elapsedRealtime() - pushSinceMs >
-                    PUSH_WATCHDOG_MS &&
-                    _state.value is State.Listening
-                if (loadStalled || pushStalled) {
-                    Log.e(
-                        "FunctionKeyboardVoice",
-                        "voice watchdog fired gen=$gen",
-                    )
-                    control.requestCancel()
-                    job.cancel()
-                    _state.value = State.Error(
-                        "Voice took too long to start. " +
-                            "Tap the mic to try again.",
-                    )
-                    withContext(Dispatchers.Main) {
-                        onError(
-                            "Voice took too long to start. " +
-                                "Tap the mic to try again.",
-                        )
-                    }
-                    break
-                }
+            while (!control.finished) {
+                kotlinx.coroutines.delay(1_000)
+                val stalled = nativeCalls.stalled(
+                    gen, SystemClock.elapsedRealtime(),
+                ) ?: continue
+                recoverWedgedSession(control, job, stalled.kind, onError)
+                break
             }
         }
         return gen
+    }
+
+    /**
+     * Abandons a session whose native call wedged past its
+     * limit (gate round 10 H1/M1). The claim is atomic with
+     * start/finish: state is overwritten only when this session
+     * still owns the bar, the generation advances so the wedged
+     * job's late completion delivers and overwrites nothing,
+     * the engine mutex is replaced so the next tap starts
+     * fresh, and the plain error reaches the caller only when
+     * no newer session has started since the claim. The wedged
+     * thread and its native handles are leaked, never touched
+     * again; the recorder is force-released so the microphone
+     * frees for the next session.
+     */
+    private suspend fun recoverWedgedSession(
+        control: SessionControl,
+        job: Job,
+        kind: VoiceNativeCallTracker.Kind,
+        onError: (String) -> Unit,
+    ) {
+        val message = "Voice took too long. Tap the mic to try again."
+        var recoveryGeneration = -1
+        var wasCurrent = false
+        val claimed = sessions.withLock {
+            if (!VoiceWatchdogRecovery.shouldRecover(
+                    control.finished, control.wedged,
+                )
+            ) {
+                return@withLock false
+            }
+            control.wedged = true
+            control.finished = true
+            wasCurrent = isCurrent(control.generation) &&
+                currentControl === control
+            if (wasCurrent) {
+                // Dead generation: late completion is inert, and
+                // the error below is delivered only while this
+                // generation is still the newest.
+                recoveryGeneration = sessions.nextGeneration()
+                _state.value = State.Error(message)
+            }
+            sessions.finish(control, job)
+            true
+        }
+        if (!claimed) return
+        Log.e(
+            "FunctionKeyboardVoice",
+            "voice watchdog recovered wedged session " +
+                "gen=${control.generation} kind=$kind " +
+                "wasCurrent=$wasCurrent",
+        )
+        control.requestCancel()
+        job.cancel()
+        runCatching { control.recorder?.stop() }
+        control.recorderOwner?.forceRelease()
+        control.recorderOwner?.let {
+            recorderOwnership.clearIfDone(it)
+        }
+        synchronized(engineLock) {
+            if (engine === control.engine) {
+                engine = VoiceEngine()
+            }
+        }
+        clearAnchorProofIfOwned(control.generation)
+        if (wasCurrent) {
+            withContext(Dispatchers.Main) {
+                if (VoiceWatchdogRecovery.shouldDeliverError(
+                        sessions.generation, recoveryGeneration,
+                    )
+                ) {
+                    onError(message)
+                }
+            }
+        }
     }
 
     /**
@@ -1279,17 +1406,30 @@ object OfflineVoiceManager {
      * Detached tails are never cancelled here, however often this
      * is called (finish-input, window-hidden, reopen).
      */
-    fun cancelSession() {
+    fun cancelSession(notifyEnd: Boolean = true) {
         // Atomic with start/finish (Gate6 low); notifyEnd
         // callbacks re-enter this lock on the same thread.
+        // notifyEnd=false (gate round 10 ANR): the caller
+        // already committed/discarded the visible partial
+        // inside the IME update-state scope; the synchronous
+        // callback would re-enter updateStateBlocking and
+        // deadlock the main thread.
         sessions.withLock {
             val control = currentControl ?: return@withLock
+            Log.i(
+                "FunctionKeyboardVoice",
+                "dictation cancelled gen=${control.generation}",
+            )
             if (control.stopRequested && !control.cancelled &&
                 !control.finished
             ) {
                 control.detachedFinalize = true
                 registerDetached(control, sessionJob)
-                control.notifyEnd()
+                if (notifyEnd) {
+                    control.notifyEnd()
+                } else {
+                    control.markEndNotified()
+                }
                 sessions.clearCurrentIfSame(control)
                 if (_state.value is State.Listening ||
                     _state.value is State.Loading
@@ -1299,7 +1439,11 @@ object OfflineVoiceManager {
                 return@withLock
             }
             sessions.nextGeneration()
-            control.notifyEnd()
+            if (notifyEnd) {
+                control.notifyEnd()
+            } else {
+                control.markEndNotified()
+            }
             control.requestCancel()
             val job = sessionJob
             sessions.clearCurrentIfSame(control)
@@ -1341,12 +1485,15 @@ object OfflineVoiceManager {
     }
 
     /** Cancels only when [sessionId] is still the current session. */
-    fun cancelSessionIfCurrent(sessionId: Int) {
+    fun cancelSessionIfCurrent(
+        sessionId: Int,
+        notifyEnd: Boolean = true,
+    ) {
         val acted = sessions.withLock {
             if (isCurrentSession(sessionId) &&
                 currentControl?.generation == sessionId
             ) {
-                cancelSession()
+                cancelSession(notifyEnd)
                 true
             } else {
                 false
@@ -1408,12 +1555,16 @@ object OfflineVoiceManager {
      * a detached failure must never cancel or overwrite the
      * session that replaced it.
      */
-    fun failCurrentSession(sessionId: Int, message: String) {
+    fun failCurrentSession(
+        sessionId: Int,
+        message: String,
+        notifyEnd: Boolean = true,
+    ) {
         val acted = sessions.withLock {
             if (isCurrentSession(sessionId) &&
                 currentControl?.generation == sessionId
             ) {
-                cancelSession()
+                cancelSession(notifyEnd)
                 _state.value = State.Error(message)
                 true
             } else {
@@ -1572,12 +1723,32 @@ object OfflineVoiceManager {
             awaitRecorderOwnership(control)
             if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return result("")
+            // Every native call registers with the watchdog
+            // (gate round 10 H1): no TinyASR entry point can
+            // wedge this session invisibly.
+            inline fun <T> nativeCall(
+                kind: VoiceNativeCallTracker.Kind,
+                block: () -> T,
+            ): T {
+                val token = nativeCalls.begin(
+                    control.generation, kind,
+                    SystemClock.elapsedRealtime(),
+                )
+                try {
+                    return block()
+                } finally {
+                    nativeCalls.end(token)
+                }
+            }
+
             fun loadPackInternal(
                 model: VoiceLanguageModel,
                 updateLabel: Boolean,
             ): List<String> {
                 if (models != 0L) {
-                    TinyAsrNative.freeModels(models)
+                    nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                        TinyAsrNative.freeModels(models)
+                    }
                     models = 0L
                     loadedPackId = null
                     loadedCodes = emptyList()
@@ -1588,7 +1759,9 @@ object OfflineVoiceManager {
                 // extra model pass over every segment for formatting
                 // only; listening must stay light. Punctuation and
                 // casing still come from the ASR pack itself.
-                models = TinyAsrNative.loadModels(asrPath, vadPath, null)
+                models = nativeCall(VoiceNativeCallTracker.Kind.LOAD) {
+                    TinyAsrNative.loadModels(asrPath, vadPath, null)
+                }
                 check(models != 0L) {
                     "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
                         "Delete it in Settings > Voice input and download again"
@@ -1599,8 +1772,10 @@ object OfflineVoiceManager {
                 // warned about and skipped, not fatal: the pack's
                 // other languages still work. Only a pack where
                 // nothing resolves is an error.
-                val modelLanguages = (0 until TinyAsrNative.langCount(models))
-                    .mapNotNull { TinyAsrNative.lang(models, it) }
+                val modelLanguages = nativeCall(VoiceNativeCallTracker.Kind.LOAD) {
+                    (0 until TinyAsrNative.langCount(models))
+                        .mapNotNull { TinyAsrNative.lang(models, it) }
+                }
                 val resolution = VoiceLanguageResolver.resolveAll(
                     model.languageCodes, modelLanguages,
                 )
@@ -1641,15 +1816,7 @@ object OfflineVoiceManager {
                 ) {
                     _state.value = State.Loading(labelId)
                 }
-                loadingGeneration = control.generation
-                loadingSinceMs = SystemClock.elapsedRealtime()
-                try {
-                    return loadPackInternal(model, updateLabel)
-                } finally {
-                    if (loadingGeneration == control.generation) {
-                        loadingGeneration = -1
-                    }
-                }
+                return loadPackInternal(model, updateLabel)
             }
 
             // Pre-load before the microphone opens (v1.5.3 ANR
@@ -1686,7 +1853,9 @@ object OfflineVoiceManager {
             }
             if (needsLidFirst && lid == 0L && !control.stopRequested) {
                 lid = runCatching {
-                    TinyAsrNative.lidLoad(lidPath, vadPath)
+                    nativeCall(VoiceNativeCallTracker.Kind.LID_LOAD) {
+                        TinyAsrNative.lidLoad(lidPath, vadPath)
+                    }
                 }.getOrDefault(0L)
             }
             if (control.cancelled) throw CancellationException()
@@ -1699,6 +1868,7 @@ object OfflineVoiceManager {
                 "Microphone is still releasing"
             }
             recorderOwner = owner
+            control.recorderOwner = owner
             recorder = createRecorder()
             control.recorder = recorder
             sessionStartedElapsedMs = SystemClock.elapsedRealtime()
@@ -1982,8 +2152,10 @@ object OfflineVoiceManager {
                 // long; one giant native call monopolised a core.
                 var parsed: TinyAsrEvents.Parsed? = null
                 var offset = 0
-                for (sliceSize in VoiceInferencePacing
-                    .pushSliceSizes(samples.size)) {
+                val sliceSizes = VoiceInferencePacing
+                    .pushSliceSizes(samples.size)
+                for ((sliceIndex, sliceSize) in
+                    sliceSizes.withIndex()) {
                     val slice = if (offset == 0 &&
                         sliceSize == samples.size
                     ) {
@@ -1992,21 +2164,22 @@ object OfflineVoiceManager {
                         samples.copyOfRange(offset, offset + sliceSize)
                     }
                     offset += sliceSize
-                    pushGeneration = control.generation
-                    pushSinceMs = SystemClock.elapsedRealtime()
+                    val pushStartedMs =
+                        SystemClock.elapsedRealtime()
                     val json = try {
-                        TinyAsrNative.sessionPush(session, slice)
+                        nativeCall(VoiceNativeCallTracker.Kind.PUSH) {
+                            TinyAsrNative.sessionPush(session, slice)
+                        }
                     } finally {
                         val durationMs =
-                            SystemClock.elapsedRealtime() - pushSinceMs
-                        pushSinceMs = 0L
+                            SystemClock.elapsedRealtime() -
+                                pushStartedMs
                         perfPushCount++
                         perfPushTotalMs += durationMs
                         if (durationMs > perfPushMaxMs) {
                             perfPushMaxMs = durationMs
                         }
-                        if (pushSinceMs == 0L &&
-                            SystemClock.elapsedRealtime() -
+                        if (SystemClock.elapsedRealtime() -
                             perfLastLogMs >= 5_000
                         ) {
                             perfLastLogMs =
@@ -2022,8 +2195,14 @@ object OfflineVoiceManager {
                                     VoiceInferencePacing.NATIVE_THREADS,
                             )
                         }
+                        // Yield only when caught up (round 10
+                        // M2): no queued chunks and no slices of
+                        // this buffered utterance remaining.
+                        val caughtUp =
+                            sliceIndex == sliceSizes.lastIndex &&
+                                chunkQueue.isEmpty()
                         val yieldMs = VoiceInferencePacing
-                            .yieldAfterPushMs(durationMs)
+                            .yieldAfterPushMs(durationMs, caughtUp)
                         if (yieldMs > 0 && !control.stopRequested &&
                             !control.cancelled
                         ) {
@@ -2068,7 +2247,9 @@ object OfflineVoiceManager {
                 // heavy native work. Freed once in finally.
                 if (lid == 0L) {
                     lid = runCatching {
+                        nativeCall(VoiceNativeCallTracker.Kind.LID_LOAD) {
                         TinyAsrNative.lidLoad(lidPath, vadPath)
+                    }
                     }.getOrDefault(0L)
                 }
                 if (lid == 0L) {
@@ -2161,10 +2342,12 @@ object OfflineVoiceManager {
                         )
                         val result = runCatching {
                             LidResult.parse(
-                                TinyAsrNative.lidDetect(
-                                    lid, audio,
-                                    candidates.joinToString(","),
-                                ),
+                                nativeCall(VoiceNativeCallTracker.Kind.DETECT) {
+                                    TinyAsrNative.lidDetect(
+                                        lid, audio,
+                                        candidates.joinToString(","),
+                                    )
+                                },
                             )
                         }.getOrElse { error ->
                             Log.w(
@@ -2254,14 +2437,18 @@ object OfflineVoiceManager {
 
             suspend fun finishSegment(deliver: Boolean): String? {
                 flushPartial()
-                val finishJson = TinyAsrNative.sessionFinish(session)
+                val finishJson = nativeCall(VoiceNativeCallTracker.Kind.FINISH) {
+                    TinyAsrNative.sessionFinish(session)
+                }
                     ?: throw IllegalStateException(
                         "voice recognition stopped (${TinyAsrNative.lastError()})",
                     )
                 val finished = TinyAsrEvents.apply(finishJson, committed)
                 committed = finished.committed
                 val finalText = normalize(TinyAsrEvents.joinWords(committed))
-                TinyAsrNative.sessionFree(session)
+                nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                    TinyAsrNative.sessionFree(session)
+                }
                 session = 0L
                 committed = emptyList()
                 segmentSamples = 0L
@@ -2326,12 +2513,14 @@ object OfflineVoiceManager {
                             code, resolved,
                         ) ?: resolved.first()
                         if (session != 0L) {
-                            TinyAsrNative.sessionFree(session)
+                            nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                                TinyAsrNative.sessionFree(session)
+                            }
                             session = 0L
                         }
-                        session = TinyAsrNative.sessionNew(
-                            models, language,
-                        )
+                        session = nativeCall(VoiceNativeCallTracker.Kind.SESSION_NEW) {
+                            TinyAsrNative.sessionNew(models, language)
+                        }
                         check(session != 0L) {
                             "voice session could not start"
                         }
@@ -2346,7 +2535,11 @@ object OfflineVoiceManager {
                         return text
                     }
                     if (session != 0L) {
-                        runCatching { TinyAsrNative.sessionFree(session) }
+                        runCatching {
+                            nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                                TinyAsrNative.sessionFree(session)
+                            }
+                        }
                         session = 0L
                     }
                 }
@@ -2450,7 +2643,9 @@ object OfflineVoiceManager {
                     lastSpokenLanguage = language
                         .substringBefore('-').lowercase()
                     publishState(tracker.currentPartial)
-                    session = TinyAsrNative.sessionNew(models, language)
+                    session = nativeCall(VoiceNativeCallTracker.Kind.SESSION_NEW) {
+                        TinyAsrNative.sessionNew(models, language)
+                    }
                     check(session != 0L) {
                         "voice session could not start (${TinyAsrNative.lastError()})"
                     }
@@ -2625,25 +2820,31 @@ object OfflineVoiceManager {
                         }
                         if (candidates.size > 1) {
                             lidBest = runCatching {
-                                val handle = TinyAsrNative.lidLoad(
-                                    lidPath, vadPath,
-                                )
+                                val handle = nativeCall(VoiceNativeCallTracker.Kind.LID_LOAD) {
+                                    TinyAsrNative.lidLoad(
+                                        lidPath, vadPath,
+                                    )
+                                }
                                 if (handle == 0L) {
                                     null
                                 } else {
                                     try {
                                         LidResult.bestForShortUtterance(
                                             LidResult.parse(
-                                                TinyAsrNative.lidDetect(
-                                                    handle, audio,
-                                                    candidates
-                                                        .joinToString(","),
-                                                ),
+                                                nativeCall(VoiceNativeCallTracker.Kind.DETECT) {
+                                                    TinyAsrNative.lidDetect(
+                                                        handle, audio,
+                                                        candidates
+                                                            .joinToString(","),
+                                                    )
+                                                },
                                             ),
                                             candidates,
                                         )
                                     } finally {
-                                        TinyAsrNative.lidFree(handle)
+                                        nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                                            TinyAsrNative.lidFree(handle)
+                                        }
                                     }
                                 }
                             }.getOrNull()
@@ -2716,9 +2917,15 @@ object OfflineVoiceManager {
                 recorderOwnership.clearIfDone(owner)
             }
             if (control.recorder === recorder) control.recorder = null
-            if (session != 0L) TinyAsrNative.sessionFree(session)
-            if (lid != 0L) TinyAsrNative.lidFree(lid)
-            if (models != 0L) TinyAsrNative.freeModels(models)
+            if (session != 0L) nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                TinyAsrNative.sessionFree(session)
+            }
+            if (lid != 0L) nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                TinyAsrNative.lidFree(lid)
+            }
+            if (models != 0L) nativeCall(VoiceNativeCallTracker.Kind.FREE) {
+                TinyAsrNative.freeModels(models)
+            }
         }
     }
 
@@ -2754,8 +2961,6 @@ object OfflineVoiceManager {
         return recorder
     }
 
-    private const val LOAD_WATCHDOG_MS = 25_000L
-    private const val PUSH_WATCHDOG_MS = 20_000L
     private const val SAMPLE_RATE = 16000
     private const val SILENCE_TIMEOUT_SAMPLES = SAMPLE_RATE * 20L
     private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 120L

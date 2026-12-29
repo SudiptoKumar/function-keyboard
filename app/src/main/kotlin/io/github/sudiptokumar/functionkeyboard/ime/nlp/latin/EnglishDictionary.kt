@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 /**
@@ -213,12 +214,21 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      * auto-commit eligible. A known/learned word leads itself; otherwise the
      * best completion/correction leads.
      */
-    fun suggestWords(word: String, maxCount: Int): List<Suggestion> {
+    fun suggestWords(
+        word: String,
+        maxCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): List<Suggestion> {
         if (word.isEmpty() || maxCount <= 0) return emptyList()
-        // Strip path (per keystroke): distance-1 only. The
-        // distance-2 search is quadratic edit generation and
-        // runs once, on the separator, in autocorrectWord.
-        val correction = autocorrectDetail(word, allowDistance2 = false)?.word
+        // Strip path (per keystroke, background pool): the full
+        // distance-2 decision runs here and is cached, so the
+        // separator path on the main thread is a cache hit and
+        // never runs quadratic edit generation while typing
+        // (gate round 10 M6). A cancelled search aborts inside
+        // the edit loops instead of finishing stale work.
+        val correction = autocorrectDetail(
+            word, allowDistance2 = true, isCancelled = isCancelled,
+        )?.word
         val scored = mutableMapOf<String, Int>()
         if (word.length >= MIN_CORRECTION_LENGTH) {
             for (candidate in corrections(word, maxCount * 3)) {
@@ -277,12 +287,15 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     fun autocorrectDetail(
         word: String,
         allowDistance2: Boolean = true,
+        isCancelled: () -> Boolean = { false },
     ): Autocorrection? {
         if (word.isEmpty()) return null
         synchronized(autocorrectCache) {
             if (autocorrectCache.containsKey(word)) return autocorrectCache[word]
         }
-        val result = computeAutocorrection(word, allowDistance2)
+        val result = computeAutocorrection(
+            word, allowDistance2, isCancelled,
+        )
         // A distance-1-only null must not poison the cache: the
         // separator path may still find a distance-2 correction.
         if (allowDistance2 || result != null) {
@@ -294,6 +307,7 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     private fun computeAutocorrection(
         word: String,
         allowDistance2: Boolean = true,
+        isCancelled: () -> Boolean = { false },
     ): Autocorrection? {
         if (isLearned(word)) return null
         if (word == "i") return Autocorrection("I", Int.MAX_VALUE / 2, Int.MAX_VALUE / 2, 0)
@@ -315,7 +329,8 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
         // known words only long ones with a large frequency gap, so names
         // ("rahim", "priya", "dhaka") are never rewritten by two edits.
         if (allowDistance2 && word.length >= MIN_DISTANCE2_LENGTH) {
-            val candidates2 = corrections2(word, 8).filter { candidate ->
+            val candidates2 = corrections2(word, 8, isCancelled)
+                .filter { candidate ->
                 candidate.penalty <= MAX_DISTANCE2_PENALTY &&
                     candidate.word.length in (word.length - 1)..(word.length + 2) &&
                     (candidate.word.first() == word.first() ||
@@ -475,9 +490,17 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     }
 
     /** Distance-2 candidates via edits of edits, with an extra distance penalty. */
-    private fun corrections2(word: String, maxCount: Int): List<ScoredWord> {
+    private fun corrections2(
+        word: String,
+        maxCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): List<ScoredWord> {
         val best = mutableMapOf<String, Int>()
         for ((mid, penalty1) in edits1(word, allowApostrophe = false)) {
+            // Cooperative cancellation (round 10 M6): a stale
+            // per-keystroke search stops here instead of running
+            // the full quadratic generation on the shared pool.
+            if (isCancelled()) throw CancellationException()
             // The final candidate must keep the first letter (or transpose the
             // first two), so intermediate forms starting with another letter
             // can only waste time.

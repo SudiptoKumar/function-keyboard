@@ -81,7 +81,11 @@ object AutocorrectRules {
      * - lowercase words follow [EnglishDictionary.autocorrectDetail];
      * - learned (personal dictionary) words are never corrected.
      */
-    fun correctionFor(typedWord: String, dictionary: EnglishDictionary): String? {
+    fun correctionFor(
+        typedWord: String,
+        dictionary: EnglishDictionary,
+        allowDistance2: Boolean = true,
+    ): String? {
         if (typedWord.isEmpty()) return null
         if (typedWord == "i") return "I"
         val letters = typedWord.filter { it.isLetter() }
@@ -105,7 +109,13 @@ object AutocorrectRules {
                 null
             }
         }
-        val detail = dictionary.autocorrectDetail(lower) ?: return null
+        // allowDistance2=false on the separator path: a cached
+        // full decision from the async strip search still
+        // applies, but the main thread never runs the quadratic
+        // search itself (gate round 10 M6).
+        val detail = dictionary.autocorrectDetail(
+            lower, allowDistance2 = allowDistance2,
+        ) ?: return null
         if (detail.word == lower) return null
         if (isCapitalized && !dictionary.contains(lower) &&
             lower !in EnglishDictionary.CONTRACTIONS

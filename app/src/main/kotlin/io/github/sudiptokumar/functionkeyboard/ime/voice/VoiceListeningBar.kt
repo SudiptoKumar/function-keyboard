@@ -14,11 +14,6 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -48,7 +41,7 @@ import io.github.sudiptokumar.functionkeyboard.lib.snygg.ui.SnyggText
 
 /**
  * Offline dictation bar. Replaces the Smartbar row content at the exact
- * same height while listening: pulsing dot, live partial text, language
+ * same height while listening: recording dot, live partial text, language
  * name, stop button. Errors show plainly with a close button.
  */
 @Composable
@@ -127,20 +120,15 @@ fun VoiceListeningBar(
 
 @Composable
 private fun PulsingDot() {
-    val transition = rememberInfiniteTransition(label = "voiceDot")
-    val alpha by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.25f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(600),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "voiceDotAlpha",
-    )
+    // Static dot (gate round 10 ANR): the old infinite-transition
+    // pulse redrew the whole IME window every frame while
+    // listening, and with animations turned off (animator scale
+    // 0, as in the emulator journey and accessibility settings)
+    // an infinite transition can spin the main thread. Listening
+    // must cost zero frames until the partial text changes.
     Box(
         modifier = Modifier
             .size(12.dp)
-            .alpha(alpha)
             .clip(CircleShape)
             .background(Color(0xFFE53935))
             .clickable { OfflineVoiceManager.stop() },

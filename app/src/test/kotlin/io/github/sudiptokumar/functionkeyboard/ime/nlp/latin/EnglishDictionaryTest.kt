@@ -169,15 +169,15 @@ class EnglishDictionaryTest : FunSpec({
         }
 
         test("strip suggestions stay fast on long unknown words") {
-            // Distance-2 edit generation must not run per
-            // keystroke; the separator path still corrects.
+            // Distance-2 runs once in the async strip search and
+            // is cached; repeats are cache hits (round 10 M6).
             val start = System.nanoTime()
             repeat(50) { dictionary.suggestWords("basiclyy", 8) }
             val elapsedMs = (System.nanoTime() - start) / 1_000_000
             (elapsedMs < 2000) shouldBe true
         }
 
-        test("distance-1 strip result does not poison separator cache") {
+        test("strip search warms separator distance-2 cache") {
             val fresh = EnglishDictionary(
                 mapOf(
                     "basically" to 230, "basic" to 220,
@@ -185,6 +185,44 @@ class EnglishDictionaryTest : FunSpec({
                 ),
             )
             fresh.suggestWords("basicly", 5)
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+            // Separator path (distance-2 disallowed) still gets
+            // the warmed full decision from cache, while a cold
+            // dictionary makes no distance-2 correction there.
+            fresh.autocorrectDetail(
+                "basicly", allowDistance2 = false,
+            )?.word shouldBe "basically"
+            val cold = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            cold.autocorrectDetail(
+                "basicly", allowDistance2 = false,
+            ) shouldBe null
+        }
+
+        test("cancelled distance-2 search aborts and does not cache") {
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            var cancelled = false
+            try {
+                fresh.autocorrectDetail(
+                    "basicly", isCancelled = { true },
+                )
+            } catch (e: kotlin.coroutines.cancellation
+                .CancellationException
+            ) {
+                cancelled = true
+            }
+            cancelled shouldBe true
+            // Nothing poisoned the cache: a live search still
+            // finds the correction.
             fresh.autocorrectWord("basicly") shouldBe "basically"
         }
     }

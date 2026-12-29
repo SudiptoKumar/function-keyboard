@@ -318,9 +318,12 @@ class VoiceDictationTest : FunSpec({
         VoiceInferencePacing.shouldPublishPartial(1100, 1000, false) shouldBe false
         VoiceInferencePacing.shouldPublishPartial(1300, 1000, false) shouldBe true
         VoiceInferencePacing.shouldPublishPartial(1100, 1000, true) shouldBe true
-        VoiceInferencePacing.yieldAfterPushMs(10) shouldBe 0
-        VoiceInferencePacing.yieldAfterPushMs(50) shouldBe 10
-        VoiceInferencePacing.yieldAfterPushMs(200) shouldBe 20
+        VoiceInferencePacing.yieldAfterPushMs(10, true) shouldBe 0
+        VoiceInferencePacing.yieldAfterPushMs(50, true) shouldBe 10
+        VoiceInferencePacing.yieldAfterPushMs(200, true) shouldBe 20
+        // Backlog: never yield, decoding must catch up (M2).
+        VoiceInferencePacing.yieldAfterPushMs(50, false) shouldBe 0
+        VoiceInferencePacing.yieldAfterPushMs(200, false) shouldBe 0
         VoiceInferencePacing.pushSliceSizes(0) shouldBe emptyList()
         VoiceInferencePacing.pushSliceSizes(1600) shouldBe listOf(1600)
         VoiceInferencePacing.pushSliceSizes(20000) shouldBe

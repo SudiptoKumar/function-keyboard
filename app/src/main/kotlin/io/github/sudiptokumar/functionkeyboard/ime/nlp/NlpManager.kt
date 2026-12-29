@@ -17,7 +17,6 @@
 package io.github.sudiptokumar.functionkeyboard.ime.nlp
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.LruCache
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.clipboardManager
@@ -33,6 +32,7 @@ import io.github.sudiptokumar.functionkeyboard.subtypeManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,7 +47,6 @@ import io.github.sudiptokumar.functionkeyboard.lib.kotlin.collectLatestIn
 import org.k3lp.runtime.K3Content
 import org.k3lp.runtime.K3TextRange
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.properties.Delegates
 
 private const val BLANK_STR_PATTERN = "^\\s*$"
 private const val SUGGEST_COALESCE_MS = 30L
@@ -97,9 +96,16 @@ class NlpManager(context: Context) {
     private val providersForceSuggestionOn = mutableMapOf<String, Boolean>()
 
     private val internalSuggestionsGuard = Mutex()
-    private var internalSuggestions by Delegates.observable(SystemClock.uptimeMillis() to listOf<SuggestionCandidate>()) { _, _, _ ->
-        scope.launch { assembleCandidates() }
-    }
+
+    /** Request sequence to candidates; guarded by the mutex. */
+    private var internalSuggestions =
+        0L to listOf<SuggestionCandidate>()
+
+    /**
+     * Latest-wins ordering (gate round 10 M7): a clear beats
+     * every earlier suggest, however fast the search finishes.
+     */
+    private val suggestionGate = SuggestionRequestGate()
 
     private val _activeCandidatesFlow = MutableStateFlow(listOf<SuggestionCandidate>())
     val activeCandidatesFlow = _activeCandidatesFlow.asStateFlow()
@@ -236,10 +242,11 @@ class NlpManager(context: Context) {
             clearSuggestions()
             return
         }
-        val reqTime = SystemClock.uptimeMillis()
+        val requestSeq = suggestionGate.beginRequest()
         suggestJob?.cancel()
         suggestJob = scope.launch {
             delay(SUGGEST_COALESCE_MS)
+            ensureActive()
             val emojiSuggestions = when {
                 prefs.emoji.suggestionEnabled.get() -> {
                     emojiSuggestionProvider.suggest(
@@ -271,39 +278,59 @@ class NlpManager(context: Context) {
                     )
                 }
             }
-            internalSuggestionsGuard.withLock {
-                if (internalSuggestions.first < reqTime) {
-                    internalSuggestions = reqTime to buildList {
+            ensureActive()
+            val applied = internalSuggestionsGuard.withLock {
+                if (suggestionGate.isLatest(requestSeq)) {
+                    internalSuggestions = requestSeq to buildList {
                         addAll(emojiSuggestions)
                         addAll(suggestions)
                     }
+                    true
+                } else {
+                    false
                 }
             }
+            if (applied) assembleCandidates()
         }
     }
 
     fun suggestDirectly(suggestions: List<SuggestionCandidate>) {
-        val reqTime = SystemClock.uptimeMillis()
+        val requestSeq = suggestionGate.beginRequest()
         suggestJob?.cancel()
         scope.launch {
-            internalSuggestionsGuard.withLock {
-                if (internalSuggestions.first <= reqTime) {
-                    internalSuggestions = reqTime to suggestions
+            val applied = internalSuggestionsGuard.withLock {
+                if (suggestionGate.isLatest(requestSeq)) {
+                    internalSuggestions = requestSeq to suggestions
+                    true
+                } else {
+                    false
                 }
             }
+            if (applied) assembleCandidates()
         }
     }
 
     fun clearSuggestions() {
-        val reqTime = SystemClock.uptimeMillis()
+        // Synchronous visible clear (gate round 10 M7): the
+        // strip empties now, on the caller's thread, instead of
+        // after a queued coroutine wins the mutex from a running
+        // dictionary search. In a password field that async
+        // window showed the previous field's suggestions. The
+        // gate makes every earlier search stale, and assembly
+        // stays empty until the next suggest request.
+        val clearSeq = suggestionGate.clear()
         suggestJob?.cancel()
-        // No runBlocking: this is called from the typing path.
+        activeCandidates = emptyList()
         scope.launch {
             internalSuggestionsGuard.withLock {
-                if (internalSuggestions.first <= reqTime) {
-                    internalSuggestions = reqTime to emptyList()
+                if (internalSuggestions.first < clearSeq) {
+                    internalSuggestions = clearSeq to emptyList()
                 }
             }
+            autoExpandCollapseSmartbarActions(
+                emptyList<SuggestionCandidate>(),
+                NlpInlineAutofill.suggestions.value,
+            )
         }
     }
 
@@ -371,8 +398,12 @@ class NlpManager(context: Context) {
         return runBlocking { getSuggestionProvider(subtype).getFrequencyForWord(subtype, word) }
     }
 
-    private fun assembleCandidates() {
-        runBlocking {
+    private suspend fun assembleCandidates() {
+        if (suggestionGate.isCleared()) {
+            activeCandidates = emptyList()
+            return
+        }
+        run {
             val candidates = when {
                 isSuggestionOn() -> {
                     clipboardSuggestionProvider.suggest(
@@ -390,6 +421,11 @@ class NlpManager(context: Context) {
                     }
                 }
                 else -> emptyList()
+            }
+            // A clear during assembly wins (round 10 M7).
+            if (suggestionGate.isCleared()) {
+                activeCandidates = emptyList()
+                return
             }
             // Same strip, no recomposition (v1.5.3).
             if (candidates.map { it.text.toString() to it.isEligibleForAutoCommit } !=

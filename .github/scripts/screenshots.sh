@@ -552,6 +552,19 @@ echo "== 27 v1.5.1: featured bundle, clean voice list, real download =="
 # keyboard dictation bar must all actually happen or the job fails.
 fail() { echo "JOURNEY FAIL: $1"; shot "99-journey-fail"; exit 1; }
 
+# assert_no_anr <label>: hard-fail when the system ANR dialog is
+# on screen (gate round 10: a previous run photographed
+# "Function Keyboard Debug isn't responding" and still passed,
+# because nothing asserted on it).
+assert_no_anr() {
+  dump_ui
+  if grep -qi "isn't responding" /tmp/window_dump.xml 2>/dev/null; then
+    adb logcat -d > "$OUT/99-anr-logcat.txt" 2>/dev/null || true
+    fail "ANR dialog shown: $1"
+  fi
+  echo "no ANR dialog: $1"
+}
+
 # tap_first_exact <text>: tap FIRST exact text/desc node (topmost pack row)
 tap_first_exact() {
   dump_ui
@@ -840,21 +853,60 @@ for i in $(seq 1 15); do
 done
 [ -n "$found" ] || fail "dictation bar / listening session did not start from keyboard mic"
 echo "dictation listening proven by logcat marker"
-# v1.5.3: typing taps during listening must stay responsive
-# (voice is one background-priority thread, partials throttled).
+assert_no_anr "dictation bar listening"
+# v1.5.3 + gate round 10: typing taps during listening must
+# stay responsive and land in the field (first tap commits any
+# partial and cancels dictation). The ANR dialog, the typed
+# text, the cancel log marker and real gfxinfo numbers are all
+# hard assertions, and logcat is captured AFTER the taps.
 sleep 6
+assert_no_anr "listening before typing taps"
 adb logcat -d > "$OUT/29a-voice-logcat.txt" 2>/dev/null || true
 grep "voice perf" "$OUT/29a-voice-logcat.txt" || fail "voice perf log missing"
 adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1 || true
 for xy in "108 1958" "216 1958" "324 1958" "432 1958" "540 1958" "648 1958" "756 1958" "864 1958" "972 1958" "540 2204"; do adb shell input tap $xy; sleep 0.3; done
 sleep 2
 shot 29a2-typing-during-listening
+assert_no_anr "typing during listening"
+dump_ui
+grep -q "asdf" /tmp/window_dump.xml || fail "typed text did not land in field during listening"
+echo "typed text landed during listening"
+adb logcat -d > "$OUT/29e-voice-logcat-after-taps.txt" 2>/dev/null || true
+grep "voice perf" "$OUT/29e-voice-logcat-after-taps.txt" || fail "voice perf log missing after taps"
+grep -q "dictation cancelled" "$OUT/29e-voice-logcat-after-taps.txt" || fail "typing did not cancel dictation"
+if grep -qE "ANR in|Input dispatching timed out" "$OUT/29e-voice-logcat-after-taps.txt"; then
+  fail "ANR recorded in logcat after typing taps"
+fi
 adb shell dumpsys gfxinfo "$PKG" > "$OUT/29c-gfxinfo.txt" 2>/dev/null || true
-grep -A8 "Janky frames" "$OUT/29c-gfxinfo.txt" || true
+if grep -q "Failure while dumping" "$OUT/29c-gfxinfo.txt"; then
+  fail "gfxinfo dump failed (main thread not responding)"
+fi
+grep -E "Total frames rendered:|Janky frames:" "$OUT/29c-gfxinfo.txt" || fail "gfxinfo frame numbers missing"
+frames=$(grep -oE "Total frames rendered: [0-9]+" "$OUT/29c-gfxinfo.txt" | grep -oE "[0-9]+$" | head -1)
+[ -n "$frames" ] && [ "$frames" -gt 0 ] || fail "gfxinfo total frames not positive: $frames"
+echo "gfxinfo total frames rendered: $frames"
 adb shell top -b -n 1 -o PID,%CPU,CMDLINE > "$OUT/29d-top.txt" 2>/dev/null || true
-# Stop button is at the right end of the listening bar.
+# Voice must start again after the typing cancel (recovery),
+# then stop cleanly from the listening bar stop button.
+adb shell input tap 1005 1685; sleep 3
+shot 29b-voice-restarted-listening
+assert_no_anr "voice restarted after typing cancel"
+found=""
+for i in $(seq 1 15); do
+  count=$(adb logcat -d 2>/dev/null | grep -c "dictation listening" || true)
+  if [ "$count" -ge 2 ]; then found=1; break; fi
+  sleep 2
+done
+[ -n "$found" ] || fail "voice did not restart after typing cancel"
+echo "voice restarted after typing cancel"
 adb shell input tap 1005 1685; sleep 4
-shot 29b-offline-dictation-stopped
+shot 29h-offline-dictation-stopped
+assert_no_anr "dictation stopped"
+adb logcat -d > "$OUT/29i-voice-logcat-final.txt" 2>/dev/null || true
+if grep -qE "ANR in|Input dispatching timed out" "$OUT/29i-voice-logcat-final.txt"; then
+  fail "ANR recorded in final logcat"
+fi
+grep -c "dictation listening" "$OUT/29i-voice-logcat-final.txt" || true
 
 ls -lh "$OUT"
 echo "journey done"

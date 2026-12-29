@@ -1108,9 +1108,14 @@ class ImeController(
                     composingShown = false
                     lastPartial = ""
                     clearGuardIdentity()
+                    // notifyEnd=false: already inside the update
+                    // scope; the synchronous discard callback
+                    // would nest updateStateBlocking and deadlock
+                    // the main thread (gate round 10 ANR).
                     OfflineVoiceManager.failCurrentSession(
                         sessionId,
                         "Voice text could not be inserted in this field",
+                        notifyEnd = false,
                     )
                     resetContent(
                         state.content.selection,
@@ -1305,6 +1310,7 @@ class ImeController(
                         OfflineVoiceManager.failCurrentSession(
                             sessionId,
                             "Voice text could not be inserted in this field",
+                            notifyEnd = false,
                         )
                         // Detached failure notice (round 7 low):
                         // a superseded session owns no bar, so
@@ -1445,7 +1451,13 @@ class ImeController(
                     selectionGuard.expectCursor(segmentCursor)
                     state.editor.discardVoiceComposingText()
                 }
-                OfflineVoiceManager.cancelSessionIfCurrent(sessionId)
+                // Partial already committed/discarded in this
+                // scope above: suppress the synchronous end
+                // callback, which would nest updateStateBlocking
+                // and deadlock typing while listening (round 10).
+                OfflineVoiceManager.cancelSessionIfCurrent(
+                    sessionId, notifyEnd = false,
+                )
             }
 
             // Installed by the manager only when the microphone is
@@ -1458,7 +1470,7 @@ class ImeController(
                         )
                     ) {
                         OfflineVoiceManager.cancelSessionIfCurrent(
-                            sessionId,
+                            sessionId, notifyEnd = false,
                         )
                         return@updateStateBlocking
                     }

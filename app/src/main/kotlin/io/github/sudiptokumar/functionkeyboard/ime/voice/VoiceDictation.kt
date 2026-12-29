@@ -593,11 +593,18 @@ internal object VoiceInferencePacing {
             nowMs - lastPublishMs >= PARTIAL_PUBLISH_INTERVAL_MS
 
     /**
-     * Yield after one native push. A push that took most of its
-     * 100 ms audio slice leaves a gap for the UI; a fast push
-     * needs none. Capped so catch-up stays close to real time.
+     * Yield after one native push (gate round 10 M2). Only when
+     * caught up with real time: yielding while audio is still
+     * queued (or more slices of a buffered utterance remain)
+     * makes decoding fall further behind, the queue grows, and
+     * the eventual catch-up burst is worse than no yield. When
+     * caught up, a slow push leaves a short gap for the UI.
      */
-    fun yieldAfterPushMs(pushDurationMs: Long): Long = when {
+    fun yieldAfterPushMs(
+        pushDurationMs: Long,
+        caughtUp: Boolean,
+    ): Long = when {
+        !caughtUp -> 0
         pushDurationMs >= 80 -> 20
         pushDurationMs >= 40 -> 10
         else -> 0
@@ -615,6 +622,96 @@ internal object VoiceInferencePacing {
         sizes.add(remaining)
         return sizes
     }
+}
+
+/**
+ * In-flight native call tracking for the watchdog (gate round
+ * 10 H1/M1, unit-tested). Every TinyASR call (load, language-ID
+ * load/detect, session new/push/finish, frees) registers here
+ * before it runs and unregisters after, by token: a call that
+ * returns late can never clear a newer session's entry, and a
+ * wedged older session returning after recovery can never
+ * overwrite the recovered session's entry (older generations
+ * are not installed over a newer in-flight call). The watchdog
+ * asks only about its own generation, so it can never fire on
+ * (or overwrite) a newer session.
+ */
+internal class VoiceNativeCallTracker {
+    enum class Kind {
+        LOAD, LID_LOAD, DETECT, SESSION_NEW, PUSH, FINISH, FREE,
+    }
+
+    data class InFlight(
+        val generation: Int,
+        val kind: Kind,
+        val sinceMs: Long,
+        val token: Long,
+    )
+
+    private var nextToken = 0L
+    private var inFlight: InFlight? = null
+
+    /** Registers a call; returns its token for [end]. */
+    @Synchronized
+    fun begin(generation: Int, kind: Kind, nowMs: Long): Long {
+        val token = ++nextToken
+        val current = inFlight
+        if (current == null || generation >= current.generation) {
+            inFlight = InFlight(generation, kind, nowMs, token)
+        }
+        return token
+    }
+
+    /** Unregisters only the call that owns [token]. */
+    @Synchronized
+    fun end(token: Long) {
+        if (inFlight?.token == token) inFlight = null
+    }
+
+    @Synchronized
+    fun inFlight(): InFlight? = inFlight
+
+    /**
+     * The in-flight call for [generation] when it has run past
+     * its kind's limit, else null. Other generations' calls
+     * never count as this session's stall.
+     */
+    @Synchronized
+    fun stalled(generation: Int, nowMs: Long): InFlight? {
+        val current = inFlight ?: return null
+        if (current.generation != generation) return null
+        return current.takeIf {
+            nowMs - it.sinceMs > timeoutMs(it.kind)
+        }
+    }
+
+    companion object {
+        /** Generous per-kind limits; only a wedge reaches them. */
+        fun timeoutMs(kind: Kind): Long = when (kind) {
+            Kind.LOAD, Kind.LID_LOAD -> 25_000L
+            Kind.DETECT, Kind.SESSION_NEW,
+            Kind.PUSH, Kind.FINISH -> 20_000L
+            Kind.FREE -> 10_000L
+        }
+    }
+}
+
+/**
+ * Watchdog recovery decisions (gate round 10 H1/M1,
+ * unit-tested). Recovery is claimed exactly once for a session
+ * that has not finished; the plain error is delivered only
+ * when no newer session has started since the claim, so a
+ * watchdog can never overwrite a newer session's bar or commit
+ * the wedged session's partial into its field.
+ */
+internal object VoiceWatchdogRecovery {
+    fun shouldRecover(finished: Boolean, wedged: Boolean): Boolean =
+        !finished && !wedged
+
+    fun shouldDeliverError(
+        currentGeneration: Int,
+        recoveryGeneration: Int,
+    ): Boolean = currentGeneration == recoveryGeneration
 }
 
 /** Recorder buffer sizing (unit-tested): about twelve seconds. */
@@ -1477,6 +1574,13 @@ internal class VoiceSessionRegistry<C> {
         synchronized(lock) {
             detached.entries.removeAll { it.value.isCompleted }
             detached.values.toList()
+        }
+
+    /** Detached control/job pairs, for abandonable joins. */
+    fun detachedEntries(): List<Pair<C, kotlinx.coroutines.Job>> =
+        synchronized(lock) {
+            detached.entries.removeAll { it.value.isCompleted }
+            detached.entries.map { it.key to it.value }
         }
 
     fun detachedControls(): List<C> = synchronized(lock) {

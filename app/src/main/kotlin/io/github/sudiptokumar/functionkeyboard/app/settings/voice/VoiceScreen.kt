@@ -931,6 +931,10 @@ fun VoiceScreen() {
  */
 @Composable
 private fun VoiceRowActions(
+    // Language name for accessibility labels: 73 identical
+    // "Download"/"Delete" buttons are indistinguishable to a
+    // screen reader (gate round 10 low).
+    label: String,
     progress: Float?,
     installed: Boolean,
     showDelete: Boolean,
@@ -947,19 +951,19 @@ private fun VoiceRowActions(
                 IconButton(onClick = onCancel) {
                     androidx.compose.material3.Icon(
                         imageVector = Icons.Default.Close,
-                        contentDescription = "Cancel download",
+                        contentDescription = "Cancel $label voice download",
                     )
                 }
             }
             installed -> {
                 androidx.compose.material3.Icon(
                     imageVector = Icons.Default.Check,
-                    contentDescription = "Installed",
+                    contentDescription = "$label voice installed",
                 )
                 IconButton(onClick = onDelete) {
                     androidx.compose.material3.Icon(
                         imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete",
+                        contentDescription = "Delete $label voice",
                     )
                 }
             }
@@ -967,14 +971,14 @@ private fun VoiceRowActions(
                 FilledIconButton(onClick = onDownload) {
                     androidx.compose.material3.Icon(
                         imageVector = Icons.Default.Download,
-                        contentDescription = "Download",
+                        contentDescription = "Download $label voice",
                     )
                 }
                 if (showDelete) {
                     IconButton(onClick = onDelete) {
                         androidx.compose.material3.Icon(
                             imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete",
+                            contentDescription = "Delete $label voice",
                         )
                     }
                 }
@@ -1057,6 +1061,7 @@ private fun VoiceLanguageRow(
         },
         trailingContent = {
             VoiceRowActions(
+                label = displayTitle ?: model.englishName,
                 progress = progress,
                 installed = installed,
                 showDelete = false,
@@ -1152,6 +1157,7 @@ private fun FeaturedBundleSection(
             },
             trailingContent = {
                 VoiceRowActions(
+                    label = VoiceCatalog.FEATURED_BUNDLE_TITLE,
                     progress = progress,
                     installed = installed,
                     showDelete = partlyInstalled,
