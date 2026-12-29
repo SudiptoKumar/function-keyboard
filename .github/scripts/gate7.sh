@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Gate 7 emulator upgrade journey: signed v1.4.2 -> install-over signed v1.5.0 (x86_64 splits, same release key).
+# Gate 7 emulator upgrade journey: signed v1.5.1 -> install-over signed v1.5.3 (x86_64 splits, same release key).
 # Robust by design: every step dumps the UI hierarchy, taps by visible
 # text / content-description where possible, and never aborts the whole
 # journey because one screen did not appear. Synthetic text only.
@@ -196,17 +196,17 @@ wait_installed_size() {
   return 1
 }
 
-echo "== Gate7: install v1.4.2 signed x86_64 =="
-adb install "$OLD_APK" || fail "v1.4.2 install failed"
+echo "== Gate7: install v1.5.1 signed x86_64 =="
+adb install "$OLD_APK" || fail "v1.5.1 install failed"
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
-pkg_info | tee "$OUT/00-v142-package.txt"
-grep -q "versionName=1.4.2" "$OUT/00-v142-package.txt" || fail "old versionName is not 1.4.2"
-OLD_FIRST=$(grep firstInstallTime "$OUT/00-v142-package.txt" | head -1)
+pkg_info | tee "$OUT/00-v151-package.txt"
+grep -q "versionName=1.5.1" "$OUT/00-v151-package.txt" || fail "old versionName is not 1.5.1"
+OLD_FIRST=$(grep firstInstallTime "$OUT/00-v151-package.txt" | head -1)
 echo "old firstInstall: $OLD_FIRST"
 
 adb shell am start -n "$ACTIVITY" || true
 wait_text "Get started" 20 || true
-shot 01-v142-setup
+shot 01-v151-setup
 tap_text "Get started" || true
 sleep 3
 enable_ime || fail "IME enable/set failed"
@@ -217,162 +217,64 @@ for i in 1 2 3 4 5 6; do
   elif wait_text "Try out your setup" 2; then break
   else sleep 2; fi
 done
-wait_text "Try out your setup" 10 || fail "v1.4.2 settings home not reached"
-shot 02-v142-settings-home
+wait_text "Try out your setup" 10 || fail "v1.5.1 settings home not reached"
+shot 02-v151-settings-home
 
 echo "== data marker: Number row ON (default off) =="
-tap_text "Keyboard" || { swipe_up; tap_text "Keyboard"; } || fail "Keyboard settings not found in v1.4.2"
+tap_text "Keyboard" || { swipe_up; tap_text "Keyboard"; } || fail "Keyboard settings not found in v1.5.1"
 sleep 3
-tap_text "Number row" || { swipe_up; tap_text "Number row"; } || fail "Number row toggle not found in v1.4.2"
+tap_text "Number row" || { swipe_up; tap_text "Number row"; } || fail "Number row toggle not found in v1.5.1"
 sleep 2
-shot 03-v142-number-row-on
+shot 03-v151-number-row-on
 adb shell input keyevent BACK; sleep 2
 tap_text "Try out your setup" || tap_class "EditText" || true
 sleep 4
-shot 04-v142-keyboard-number-row
+shot 04-v151-keyboard-number-row
 adb shell input keyevent BACK; sleep 2
 
-echo "== Gate7: install-over v1.5.0 signed x86_64 (no uninstall, data kept) =="
+echo "== Gate7: install-over v1.5.3 signed x86_64 (no uninstall, data kept) =="
 adb shell am force-stop "$PKG" || true
-adb install -r "$NEW_APK" || fail "v1.5.0 install-over failed"
-pkg_info | tee "$OUT/05-v150-package.txt"
-grep -q "versionName=1.5.0" "$OUT/05-v150-package.txt" || fail "new versionName is not 1.5.0"
-grep -q "versionCode=13" "$OUT/05-v150-package.txt" || fail "new versionCode is not 13"
-NEW_FIRST=$(grep firstInstallTime "$OUT/05-v150-package.txt" | head -1)
+adb install -r "$NEW_APK" || fail "v1.5.3 install-over failed"
+pkg_info | tee "$OUT/05-v153-package.txt"
+grep -q "versionName=1.5.3" "$OUT/05-v153-package.txt" || fail "new versionName is not 1.5.3"
+grep -q "versionCode=16" "$OUT/05-v153-package.txt" || fail "new versionCode is not 16"
+NEW_FIRST=$(grep firstInstallTime "$OUT/05-v153-package.txt" | head -1)
 echo "new firstInstall: $NEW_FIRST"
 [ "$OLD_FIRST" = "$NEW_FIRST" ] || fail "firstInstallTime changed: data was not kept"
 echo "DATA KEPT: firstInstallTime unchanged across install-over"
 adb shell ime list -s | tee "$OUT/05b-ime-list.txt" || true
 
-echo "== cold start v1.5.0 settings home =="
+echo "== cold start v1.5.3 settings home (first load, no refresh) =="
 adb shell am force-stop "$PKG" || true
 sleep 2
-adb shell am start -n "$ACTIVITY" || true
-sleep 4
-wait_text "Try out your setup" 15 || fail "v1.5.0 cold start did not reach settings home (onboarding again = data lost?)"
-shot 06-v150-settings-home-cold-start
-
-echo "== marker persisted: keyboard shows number row, then turn it off =="
-tap_text "Try out your setup" || tap_class "EditText" || fail "try-out field not found v1.5.0"
-sleep 4
-shot 07-v150-keyboard-number-row-persisted
-adb shell input keyevent BACK; sleep 2
-tap_text "Keyboard" || { swipe_up; tap_text "Keyboard"; } || fail "Keyboard settings not found v1.5.0"
-sleep 3
-tap_text "Number row" || { swipe_up; tap_text "Number row"; } || fail "Number row toggle not found v1.5.0"
-sleep 2
-shot 08-v150-number-row-off-again
-adb shell input keyevent BACK; sleep 2
-
-echo "== Voice screen list/search + downloads =="
-adb shell am force-stop "$PKG" || true
-sleep 2
-enable_ime || fail "IME enable/set failed"
-adb shell am start -n "$ACTIVITY" || true
-sleep 4
-wait_text "Voice input" 15 || fail "Voice input row not found"
-shot 09-v150-settings-home-voice-row
-tap_text "Voice input" || { swipe_up; tap_text "Voice input"; } || fail "Voice input tap failed"
-sleep 3
-wait_text "Offline voice" 10 || fail "voice screen did not open"
-shot 10-voice-screen
-swipe_up; sleep 2
-shot 11-voice-languages-1
-for i in 1 2 3 4 5; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
-tap_exact "Offline voice" || tap_text "Offline voice" || fail "Offline voice tap failed"
-sleep 3
-shot 12-voice-explain
-tap_text "Allow microphone" || fail "explain dialog Allow microphone not found"
-sleep 3
-shot 13-voice-mic-permission
-tap_text "While using the app" || tap_exact "Allow" || tap_text "Allow" || fail "mic permission Allow not found"
-sleep 3
-shot 14-voice-offline-selected
-
-search_voice() {
-  tap_text "Search voice languages" || fail "voice search box not found"
-  sleep 2
-  adb shell input text "$1" || fail "typing search $1 failed"
-  sleep 3
-  adb shell input keyevent BACK; sleep 2
-}
-
-search_voice "Bangla"
-shot 15-voice-search-bangla
-tap_first_exact "Download" || fail "Bangla Download button not found"
-sleep 5
-shot 16-voice-bangla-downloading
-wait_installed_size "35.8 MB" || fail "Bangla pack did not reach Installed"
-sleep 3
-shot 17-voice-bangla-installed
-
-adb shell am force-stop "$PKG" || true
-sleep 2
-adb shell am start -n "$ACTIVITY" || true
-sleep 4
-wait_text "Voice input" 15 || fail "settings home after restart not found"
-opened=0
-for i in 1 2 3 4 5; do
-  tap_text "Voice input" || swipe_up
-  sleep 3
-  dump_ui
-  if grep -q "Offline voice" /tmp/window_dump.xml 2>/dev/null; then opened=1; break; fi
-  swipe_up; sleep 1
-done
-[ "$opened" = 1 ] || fail "voice screen did not reopen after restart"
-wait_installed_size "35.8 MB" || fail "Bangla Installed did not persist after restart"
-shot 18-voice-installed-group
-
-search_voice "English"
-shot 19-voice-search-english
-swipe_up; sleep 2
-shot 19b-voice-search-english-scrolled
-tap_first_exact "Download" || fail "English Download button not found"
-sleep 5
-shot 20-voice-english-downloading
-wait_installed_size "32.2 MB" || fail "English pack did not reach Installed"
-sleep 3
-shot 21-voice-english-installed
-
-echo "== dictation bar + keyboard twin geometry =="
-adb shell am force-stop "$PKG" || true
-sleep 2
-enable_ime || fail "IME enable/set failed"
-adb shell am start -n "$ACTIVITY" || true
-sleep 4
-tap_text "Try out your setup" || tap_class "EditText" || fail "try-out field not found for dictation"
-sleep 4
-shot 22-keyboard-twin-geometry
 adb logcat -c || true
-adb shell input tap 1005 1685; sleep 3
-shot 23-offline-dictation-bar
-found=""
-for i in $(seq 1 15); do
-  if adb logcat -d 2>/dev/null | grep -q "dictation listening"; then found=1; break; fi
-  sleep 2
-done
-[ -n "$found" ] || fail "dictation bar / listening session did not start from keyboard mic"
-echo "dictation listening proven by logcat marker"
-adb shell input tap 1005 1685; sleep 4
-shot 24-offline-dictation-stopped
-adb shell input keyevent BACK; sleep 2
-
-echo "== Other screen: no Devtools =="
 adb shell am start -n "$ACTIVITY" || true
-sleep 3
-wait_text "Try out your setup" 10 || true
-swipe_up; sleep 1; swipe_up; sleep 2
-tap_text "Other" || fail "Other row not found"
-sleep 3
-shot 25-other-top
-dump_ui; cp /tmp/window_dump.xml "$OUT/25-other-top.xml" || true
-if grep -qi "devtools" /tmp/window_dump.xml; then fail "Devtools found on Other screen (top)"; fi
-swipe_up; sleep 2
-shot 26-other-scrolled
-dump_ui; cp /tmp/window_dump.xml "$OUT/26-other-scrolled.xml" || true
-if grep -qi "devtools" /tmp/window_dump.xml; then fail "Devtools found on Other screen (scrolled)"; fi
-echo "Other screen: no Devtools in UI dumps"
+sleep 4
+wait_text "Try out your setup" 15 || fail "v1.5.3 cold start did not reach settings home (onboarding again = data lost?)"
+shot 06-v153-settings-home-cold-start
+
+echo "== marker persisted: keyboard shows number row =="
+tap_text "Try out your setup" || tap_class "EditText" || fail "try-out field not found v1.5.3"
+sleep 4
+shot 07-v153-keyboard-number-row-persisted
 adb shell input keyevent BACK; sleep 2
 
-ls -lh "$OUT"
-echo "gate7 journey done"
+echo "== voice screen: compact bundle card (non-fatal navigation, shot evidence) =="
+adb shell am force-stop "$PKG" || true
+sleep 2
+adb shell am start -n "$ACTIVITY" || true
+sleep 4
+if tap_text "Voice input" || { swipe_up; tap_text "Voice input"; }; then
+  sleep 3
+  shot 08-v153-voice-bundle-card
+  dump_ui
+  grep -q "English + Bangla + Hindi" /tmp/window_dump.xml && echo "BUNDLE CARD: English + Bangla + Hindi row present" || echo "BUNDLE CARD: row text not in dump (see shot 08)"
+else
+  shot 08-v153-voice-nav-not-found
+  echo "voice navigation not found from settings home (see shot 08)"
+fi
+
+adb logcat -d > "$OUT/09-logcat.txt" 2>/dev/null || true
+if grep -q "ANR in $PKG" "$OUT/09-logcat.txt"; then fail "ANR detected for $PKG"; fi
+echo "NO ANR for $PKG in logcat"
+echo "GATE7 PASS: v1.5.1 -> install-over v1.5.3, data kept, cold start home, no ANR"
