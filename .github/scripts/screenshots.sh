@@ -676,7 +676,7 @@ if label is None:
 for node in nodes:
     checked = re.search(r'checked="(true|false)"', node)
     b = bounds(node)
-    if checked and b and b[1] < label[3] and b[3] > label[1]:
+    if checked and 'checkable="true"' in node and b and b[1] < label[3] and b[3] > label[1]:
         print(checked.group(1)); sys.exit(0)
 print("unknown")
 WIFIPY
