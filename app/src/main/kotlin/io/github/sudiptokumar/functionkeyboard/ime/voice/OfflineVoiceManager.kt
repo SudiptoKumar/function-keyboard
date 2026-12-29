@@ -524,6 +524,14 @@ object OfflineVoiceManager {
     @Volatile private var currentControl: SessionControl? = null
     @Volatile private var sessionJob: Job? = null
 
+    /**
+     * Session decoding its stopped tail detached after hide/switch.
+     * Repeated cancel calls (finish-input, window-hidden) must not
+     * cancel it: that is exactly the short-utterance loss this
+     * state exists to prevent.
+     */
+    @Volatile private var detachedControl: SessionControl? = null
+
     val isActive: Boolean get() = _state.value !is State.Idle
 
     fun hasMicPermission(context: Context): Boolean =
@@ -696,6 +704,7 @@ object OfflineVoiceManager {
                 }
             } finally {
                 control.finished = true
+                if (detachedControl === control) detachedControl = null
                 // Identity-guarded cleanup (gate 6): a finished or
                 // failed session must never leave a stale control
                 // behind for the next session's typing guard to
@@ -730,6 +739,10 @@ object OfflineVoiceManager {
      */
     fun cancelSession() {
         val control = currentControl
+        if (control == null) {
+            val detached = detachedControl
+            if (detached != null && !detached.finished) return
+        }
         if (control != null && control.stopRequested &&
             !control.cancelled && !control.finished
         ) {
@@ -741,6 +754,7 @@ object OfflineVoiceManager {
             // caller via onFinal and is committed suffix-only, only
             // into the same editor session.
             control.detachedFinalize = true
+            detachedControl = control
             control.notifyEnd()
             if (currentControl === control) currentControl = null
             if (_state.value is State.Listening ||
@@ -900,6 +914,23 @@ object OfflineVoiceManager {
                 var zeroReads = 0
                 try {
                     while (!control.cancelled) {
+                        // Wall-clock cap enforced here too, so a
+                        // long native detect/finish stall in the
+                        // dictation loop cannot keep the microphone
+                        // open past ten minutes or hide the warning.
+                        if (VoiceSessionLimit.shouldWarnElapsed(
+                                elapsedMs(), warned,
+                            )
+                        ) {
+                            warned = true
+                            notice = VoiceSessionLimit.WARNING_TEXT
+                            publishState("")
+                        }
+                        if (VoiceSessionLimit.shouldStopElapsed(elapsedMs()) &&
+                            !control.stopRequested
+                        ) {
+                            control.requestStop()
+                        }
                         val chunk = ShortArray(VoiceRecorderBuffer.CHUNK_SAMPLES)
                         val read = recorder!!.read(chunk, 0, chunk.size)
                         val outcome = VoiceMicRead.classify(
