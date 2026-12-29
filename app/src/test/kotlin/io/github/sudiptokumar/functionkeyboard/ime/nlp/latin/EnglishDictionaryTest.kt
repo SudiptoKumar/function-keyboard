@@ -256,5 +256,32 @@ class EnglishDictionaryTest : FunSpec({
             // In-range distance-2 still works.
             fresh.autocorrectWord("basicly") shouldBe "basically"
         }
+
+        test("distance-1 capped past longest dictionary word") {
+            // Gate 4 final: corrections() applies the same
+            // length cap as distance-2. The shortest edit is
+            // word.length - 1, so past maxWordLength + 1 no
+            // candidate can match and edits1 (O(length^2)
+            // strings on a pasted token) is skipped entirely.
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            // Boundary: maxWordLength + 1 still corrects by
+            // deleting the extra letter.
+            fresh.corrections("basicallyy", 5)
+                .map { it.word } shouldContain "basically"
+            // One past the boundary can never match.
+            fresh.corrections("basicallyyy", 5) shouldBe
+                emptyList()
+            val start = System.nanoTime()
+            fresh.corrections("a".repeat(3000), 5) shouldBe
+                emptyList()
+            val elapsedMs =
+                (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+        }
     }
 })

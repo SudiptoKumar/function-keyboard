@@ -200,7 +200,17 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      * cost so callers can apply evidence rules.
      */
     fun corrections(word: String, maxCount: Int): List<ScoredWord> {
-        if (word.isEmpty() || maxCount <= 0) return emptyList()
+        // Length cap (gate 4 final, same bound as distance-2):
+        // the shortest distance-1 candidate is word.length - 1
+        // (one deletion), so a word more than one character
+        // longer than every dictionary word can never match.
+        // Skipping edits1 keeps a pasted long token from
+        // building O(length^2) edit strings on the strip path.
+        if (word.isEmpty() || maxCount <= 0 ||
+            word.length > maxWordLength + 1
+        ) {
+            return emptyList()
+        }
         return edits1(word, allowApostrophe = true).entries
             .mapNotNull { (candidate, penalty) ->
                 val freq = frequencies[candidate] ?: return@mapNotNull null

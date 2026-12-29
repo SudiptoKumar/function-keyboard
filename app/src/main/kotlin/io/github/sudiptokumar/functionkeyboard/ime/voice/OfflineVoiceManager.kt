@@ -1355,37 +1355,44 @@ object OfflineVoiceManager {
             true
         }
         if (!claimed) return
-        Log.e(
-            "FunctionKeyboardVoice",
-            "voice watchdog recovered wedged session " +
-                "gen=${control.generation} kind=$kind " +
-                "wasCurrent=$wasCurrent",
-        )
         // Recovery first (round 11): flags and job cancel do
         // not touch the recorder, the engine mutex is replaced
         // so the next tap starts fresh, and the plain error
         // reaches the caller while no newer session owns the
         // bar. Only then is the recorder stopped (stop-only,
         // never released under a possibly-reading reader).
-        control.requestCancel(stopRecorder = false)
-        job.cancel()
-        synchronized(engineLock) {
-            if (engine === control.engine) {
-                engine = VoiceEngine()
-            }
-        }
-        clearAnchorProofIfOwned(control.generation)
-        if (wasCurrent) {
-            withContext(Dispatchers.Main) {
-                if (VoiceWatchdogRecovery.shouldDeliverError(
-                        sessions.generation, recoveryGeneration,
-                    )
-                ) {
-                    onError(message)
+        // Gate 4 final: the stop lives in finally, so no
+        // post-claim failure (above all a throwing onError
+        // callback) can leave the mic recording indefinitely;
+        // the callback itself is also runCatching-guarded.
+        try {
+            Log.e(
+                "FunctionKeyboardVoice",
+                "voice watchdog recovered wedged session " +
+                    "gen=${control.generation} kind=$kind " +
+                    "wasCurrent=$wasCurrent",
+            )
+            control.requestCancel(stopRecorder = false)
+            job.cancel()
+            synchronized(engineLock) {
+                if (engine === control.engine) {
+                    engine = VoiceEngine()
                 }
             }
+            clearAnchorProofIfOwned(control.generation)
+            if (wasCurrent) {
+                withContext(Dispatchers.Main) {
+                    if (VoiceWatchdogRecovery.shouldDeliverError(
+                            sessions.generation, recoveryGeneration,
+                        )
+                    ) {
+                        runCatching { onError(message) }
+                    }
+                }
+            }
+        } finally {
+            runCatching { control.recorder?.stop() }
         }
-        runCatching { control.recorder?.stop() }
     }
 
     /**

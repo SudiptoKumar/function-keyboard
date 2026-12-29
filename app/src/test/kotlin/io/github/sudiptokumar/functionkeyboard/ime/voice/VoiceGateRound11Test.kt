@@ -147,6 +147,22 @@ class VoiceGateRound11Test : FunSpec({
         (stopAt > recover.indexOf("onError(message)")) shouldBe true
         recover.contains("requestCancel(stopRecorder = false)") shouldBe
             true
+        // Gate 4 final: post-claim recovery is try-finally with
+        // the recorder stop in finally, and the error callback
+        // is runCatching-guarded, so a throwing onError can
+        // never leave the mic recording indefinitely.
+        val tryAt = recover.indexOf("try {")
+        val finallyAt = recover.indexOf("} finally {")
+        (tryAt > recover.indexOf("if (!claimed) return")) shouldBe
+            true
+        (finallyAt > recover.indexOf("onError(message)")) shouldBe
+            true
+        (stopAt > finallyAt) shouldBe true
+        recover.contains("runCatching { onError(message) }") shouldBe
+            true
+        recover.contains(
+            "runCatching { control.recorder?.stop() }",
+        ) shouldBe true
         // Wedged session retires from joins but stays counted.
         recover.contains("sessions.retireWedged(control, job)") shouldBe
             true
