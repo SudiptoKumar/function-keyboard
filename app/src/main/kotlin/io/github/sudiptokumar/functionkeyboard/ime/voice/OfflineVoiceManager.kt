@@ -373,8 +373,21 @@ internal object VoiceMicRead {
         val exitAfter: Boolean = false,
     )
 
-    /** Final chunks drained after stop before the reader exits. */
-    const val MAX_DRAIN_CHUNKS_AFTER_STOP = 10
+    /**
+     * Final chunks drained after stop before the reader exits
+     * (round 5 low: reduced from 10). The reader drains
+     * continuously, so at stop only the chunk in flight plus a
+     * small recorder tail can still hold pre-stop speech; a
+     * longer drain only captures new speech after the stop tap.
+     */
+    const val MAX_DRAIN_CHUNKS_AFTER_STOP = 3
+
+    /**
+     * A chunk that started more than this long after the stop
+     * tap is new speech, never tail: it is discarded and the
+     * reader exits (round 5 low, timestamp cutoff).
+     */
+    const val POST_STOP_GRACE_MS = 150L
 
     fun classify(
         read: Int,
@@ -383,7 +396,17 @@ internal object VoiceMicRead {
         zeroReads: Int,
         maxZeroReads: Int,
         drainChunksAfterStop: Int = 0,
+        chunkStartedAtMs: Long = 0L,
+        stopRequestedAtMs: Long = 0L,
     ): Outcome = when {
+        // Timestamp cutoff: speech that started after the stop
+        // tap (past a small grace for the chunk in flight) is
+        // not the tail the user stopped; deliver none of it.
+        stopRequested && stopRequestedAtMs > 0L &&
+            chunkStartedAtMs > stopRequestedAtMs + POST_STOP_GRACE_MS ->
+            Outcome(
+                Kind.STOPPED, 0, zeroReads, exitAfter = true,
+            )
         cancelled -> Outcome(
             Kind.CANCELLED, 0, zeroReads, exitAfter = true,
         )
@@ -438,6 +461,8 @@ data class VoiceEditorToken(
     val fieldName: String? = null,
     val privateImeOptions: String? = null,
     val viewIdentity: String? = null,
+    /** IME action/flags identity (gate round 5 H3). */
+    val imeOptions: Int = 0,
     /**
      * Unique editor-session identity, incremented by the IME service
      * on every new start-input (gate round 2). Package + field id +
@@ -460,6 +485,11 @@ data class VoiceEditorToken(
             identityMatches(fieldName, current.fieldName) &&
             identityMatches(
                 privateImeOptions, current.privateImeOptions,
+            ) &&
+            // IME options distinguish same-looking fields
+            // (Send vs Next); orientation/extract flags masked.
+            VoiceImeOptionsIdentity.matches(
+                imeOptions, current.imeOptions,
             )
             // viewIdentity is preservation proof only: rotation
             // recreates the view and legitimately changes it.
@@ -523,6 +553,9 @@ object OfflineVoiceManager {
         val packIds: Set<String> = emptySet(),
     ) {
         @Volatile var stopRequested = false
+
+        /** When stop was first requested, for the drain cutoff. */
+        @Volatile var stopRequestedAtMs = 0L
         @Volatile var cancelled = false
         @Volatile var recorder: AudioRecord? = null
         @Volatile var cancelNotified = false
@@ -540,6 +573,9 @@ object OfflineVoiceManager {
         @Volatile var finished = false
 
         fun requestStop() {
+            if (!stopRequested) {
+                stopRequestedAtMs = SystemClock.elapsedRealtime()
+            }
             stopRequested = true
             // Unblock a recorder.read() parked in native code.
             runCatching { recorder?.stop() }
@@ -547,6 +583,9 @@ object OfflineVoiceManager {
 
         fun requestCancel() {
             cancelled = true
+            if (!stopRequested) {
+                stopRequestedAtMs = SystemClock.elapsedRealtime()
+            }
             stopRequested = true
             runCatching { recorder?.stop() }
         }
@@ -629,23 +668,28 @@ object OfflineVoiceManager {
      * for claimed packs is refused by the download/delete claim,
      * so the waited set only shrinks.
      */
-    suspend fun awaitVoiceIdleFor(packIds: Set<String>) {
-        while (true) {
-            // Controls, not only jobs: a session installed but
-            // whose job is not created yet still counts, closing
-            // the claim/start race (M4).
-            val controls = sessions.controlsUsing(packIds) {
-                it.packIds
-            }.filter { !it.finished }
-            if (controls.isEmpty()) return
-            val jobs = sessions.jobsUsing(packIds) { it.packIds }
-                .filter { !it.isCompleted }
-            if (jobs.isEmpty()) {
-                kotlinx.coroutines.delay(50)
-            } else {
-                jobs.forEach { it.join() }
-            }
-        }
+    suspend fun awaitVoiceIdleFor(
+        packIds: Set<String>,
+        timeoutMs: Long = AWAIT_VOICE_IDLE_TIMEOUT_MS,
+    ) {
+        // Timeout safeguard (round 5): a wedged/leaked session
+        // throws a plain error and the caller aborts its file
+        // work and releases its claim, instead of hanging
+        // forever or touching files under a live tail. The
+        // default sits past the ten-minute cap plus decode.
+        VoiceScopedAwait.awaitIdle(
+            timeoutMs = timeoutMs,
+            isIdle = {
+                // Controls, not only jobs: a session installed
+                // but whose job is not created yet still counts,
+                // closing the claim/start race (M4).
+                sessions.controlsUsing(packIds) { it.packIds }
+                    .none { !it.finished }
+            },
+            jobs = {
+                sessions.jobsUsing(packIds) { it.packIds }
+            },
+        )
     }
 
     /**
@@ -667,20 +711,31 @@ object OfflineVoiceManager {
      * checked by the IME service against a reopened editor's
      * extracted text. Cleared when that session finishes.
      */
-    @Volatile private var anchorProof:
-        Pair<Int, VoiceAnchorProof>? = null
+    private val anchorProofSlot = VoiceAnchorProofSlot()
+
+    private fun activeAnchorProofOwners(): Set<Int> =
+        sessions.activeControls()
+            .filter { !it.finished }
+            .map { it.generation }
+            .toSet() + listOfNotNull(currentControl?.generation)
 
     fun setEditorAnchorProof(sessionId: Int, proof: VoiceAnchorProof) {
-        val known = sessions.activeControls().any {
-            it.generation == sessionId
-        } || currentControl?.generation == sessionId
-        if (known) anchorProof = sessionId to proof
+        // Atomic set with active recheck (round 5 low): a proof
+        // from a session that just finished is refused, never
+        // read back for a later field. Active set computed
+        // before the slot lock: no lock-ordering deadlock with
+        // the session registry.
+        anchorProofSlot.set(
+            sessionId, proof,
+            ownerActive = sessionId in activeAnchorProofOwners(),
+        )
     }
 
-    fun editorAnchorProof(): VoiceAnchorProof? = anchorProof?.second
+    fun editorAnchorProof(): VoiceAnchorProof? =
+        anchorProofSlot.get(activeAnchorProofOwners())
 
     private fun clearAnchorProofIfOwned(sessionId: Int) {
-        if (anchorProof?.first == sessionId) anchorProof = null
+        anchorProofSlot.clearIfOwned(sessionId)
     }
 
     fun hasMicPermission(context: Context): Boolean =
@@ -967,6 +1022,14 @@ object OfflineVoiceManager {
             } catch (e: CancellationException) {
                 if (isCurrent(gen)) _state.value = State.Idle
                 throw e
+            } catch (e: VoiceRecorderWedgedException) {
+                // Plain error, no prefix (round 5): the user can
+                // simply tap voice again once the mic releases.
+                val message = e.message ?: VoiceRecorderWait.WEDGED_TEXT
+                if (isCurrent(gen) && !control.cancelled) {
+                    _state.value = State.Error(message)
+                    withContext(Dispatchers.Main) { onError(message) }
+                }
             } catch (e: Throwable) {
                 if ((isCurrent(gen) || control.detachedFinalize) &&
                     !control.cancelled
@@ -999,15 +1062,30 @@ object OfflineVoiceManager {
      * the session then returns without opening the mic.
      */
     private suspend fun awaitRecorderOwnership(control: SessionControl) {
-        while (true) {
-            val pending = recorderOwnership.pendingOwner() ?: return
-            if (!pending.isReaderAlive()) {
-                pending.forceRelease()
-                recorderOwnership.clearIfDone(pending)
-                return
+        // Bounded wait, plain error, recoverable (round 5): a
+        // wedged reader fails this start plainly instead of
+        // hanging it; ownership stays registered and a later
+        // start recovers once the reader dies. Stop/cancel
+        // abort the wait and the session returns mic-closed.
+        when (
+            VoiceRecorderWait.await(
+                ownership = recorderOwnership,
+                isAborted = {
+                    control.cancelled || control.stopRequested
+                },
+            )
+        ) {
+            VoiceRecorderWait.Result.READY,
+            VoiceRecorderWait.Result.ABORTED -> Unit
+            VoiceRecorderWait.Result.TIMED_OUT -> {
+                Log.e(
+                    "FunctionKeyboardVoice",
+                    "recorder ownership wedged; refusing start",
+                )
+                throw VoiceRecorderWedgedException(
+                    VoiceRecorderWait.WEDGED_TEXT,
+                )
             }
-            if (control.cancelled || control.stopRequested) return
-            kotlinx.coroutines.delay(50)
         }
     }
 
@@ -1056,6 +1134,34 @@ object OfflineVoiceManager {
             val job = sessionJob
             sessions.clearCurrentIfSame(control)
             job?.cancel()
+            if (_state.value is State.Listening ||
+                _state.value is State.Loading
+            ) {
+                _state.value = State.Idle
+            }
+        }
+    }
+
+    /**
+     * Rotation whose field identity could not be proven (gate
+     * round 5 H3): finalize the visible partial synchronously
+     * while the old editor is still current and decode the tail
+     * detached, instead of discarding the partial. The tail
+     * lands only if the editor session is later proven the
+     * same; otherwise it drops with a plain notice, never into
+     * a possibly wrong field.
+     */
+    fun finalizeSessionForEditorChange() {
+        sessions.withLock {
+            val control = currentControl ?: return@withLock
+            if (control.finished || control.cancelled) {
+                return@withLock
+            }
+            control.requestStop()
+            control.detachedFinalize = true
+            registerDetached(control, sessionJob)
+            control.notifyEnd()
+            sessions.clearCurrentIfSame(control)
             if (_state.value is State.Listening ||
                 _state.value is State.Loading
             ) {
@@ -1198,7 +1304,7 @@ object OfflineVoiceManager {
         var session = 0L
         var lid = 0L
         var recorder: AudioRecord? = null
-        var readerThread: Thread? = null
+        val readerThread = AtomicReference<Thread?>(null)
         var labelId = request.labelId
         var notice: String? = null
         var warned = false
@@ -1211,9 +1317,7 @@ object OfflineVoiceManager {
         // for language ID / a segment, kept outside the segment
         // loop so a failure with no native session can still
         // decode it with the fallback pack / best-guess language.
-        var salvageBufferedAudio: FloatArray? = null
-        var salvageDetectedCode: String? = null
-        var salvageFallbackCode: String? = null
+        val salvage = VoiceSalvageState()
         var recorderOwner: VoiceRecorderOwnership.Owner? = null
         val readerStopRequested = AtomicBoolean(false)
 
@@ -1286,7 +1390,7 @@ object OfflineVoiceManager {
             if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return result("")
             val owner = VoiceRecorderOwnership.Owner(
-                isReaderAlive = { readerThread?.isAlive == true },
+                isReaderAlive = { readerThread.get()?.isAlive == true },
                 releaseRecorder = { recorder?.release() },
             )
             check(recorderOwnership.claim(owner)) {
@@ -1335,7 +1439,7 @@ object OfflineVoiceManager {
             val readerError = AtomicReference<String?>(null)
             val readerDone = AtomicBoolean(false)
             val activeRecorder = recorder!!
-            readerThread = Thread({
+            readerThread.set(Thread({
                 var zeroReads = 0
                 var drainChunksAfterStop = 0
                 try {
@@ -1358,6 +1462,8 @@ object OfflineVoiceManager {
                             control.requestStop()
                         }
                         val chunk = ShortArray(VoiceRecorderBuffer.CHUNK_SAMPLES)
+                        val chunkStartedAtMs =
+                            SystemClock.elapsedRealtime()
                         val read = activeRecorder.read(chunk, 0, chunk.size)
                         val stopping = control.stopRequested ||
                             readerStopRequested.get()
@@ -1369,6 +1475,9 @@ object OfflineVoiceManager {
                             zeroReads = zeroReads,
                             maxZeroReads = MAX_ZERO_READS,
                             drainChunksAfterStop = drainChunksAfterStop,
+                            chunkStartedAtMs = chunkStartedAtMs,
+                            stopRequestedAtMs =
+                                control.stopRequestedAtMs,
                         )
                         zeroReads = outcome.zeroReads
                         when (outcome.kind) {
@@ -1402,7 +1511,7 @@ object OfflineVoiceManager {
             }, "FunctionKeyboardVoiceReader").apply {
                 isDaemon = true
                 start()
-            }
+            })
 
             /**
              * Next chunk from the reader queue into [buffer].
@@ -1542,7 +1651,7 @@ object OfflineVoiceManager {
                 fallbackCode: String,
                 firstSegment: Boolean,
             ): Detected? {
-                salvageFallbackCode = fallbackCode
+                salvage.fallbackCode = fallbackCode
                 lid = runCatching {
                     TinyAsrNative.lidLoad(lidPath, vadPath)
                 }.getOrDefault(0L)
@@ -1707,7 +1816,7 @@ object OfflineVoiceManager {
                     if (e !is CancellationException &&
                         bufferedSamples > 0
                     ) {
-                        salvageBufferedAudio = flatten(
+                        salvage.bufferedAudio = flatten(
                             buffered.toList(), bufferedSamples,
                         )
                     }
@@ -1806,6 +1915,10 @@ object OfflineVoiceManager {
                     notice = null
                 }
                 if (deliver && text != null) {
+                    // Delivered (or held detached) exactly once:
+                    // a later error must never re-decode this
+                    // segment's audio into a duplicate (round 5).
+                    salvage.clearAfterDelivery()
                     if (control.detachedFinalize) {
                         detachedSegmentText =
                             listOf(detachedSegmentText, text)
@@ -1868,7 +1981,10 @@ object OfflineVoiceManager {
                         committed = parsed.committed
                         finishSegment(deliver = false)
                     }.getOrNull()
-                    if (!text.isNullOrBlank()) return text
+                    if (!text.isNullOrBlank()) {
+                        salvage.clearAfterDelivery()
+                        return text
+                    }
                     if (session != 0L) {
                         runCatching { TinyAsrNative.sessionFree(session) }
                         session = 0L
@@ -1886,8 +2002,7 @@ object OfflineVoiceManager {
                     val language: String
                     var bufferedAudio: FloatArray? = null
                     var endedWithSilence = false
-                    salvageBufferedAudio = null
-                    salvageDetectedCode = null
+                    salvage.clearAfterDelivery()
                     when (request) {
                         is Request.Single -> {
                             model = request.model
@@ -1898,8 +2013,8 @@ object OfflineVoiceManager {
                             ) {
                                 is VoiceUtterancePlanner.Plan.Direct -> {
                                     language = plan.code
-                                    salvageDetectedCode = plan.code
-                                    salvageFallbackCode = plan.code
+                                    salvage.detectedCode = plan.code
+                                    salvage.fallbackCode = plan.code
                                 }
                                 is VoiceUtterancePlanner.Plan.Detect -> {
                                     val detected = detectLanguage(
@@ -1909,8 +2024,8 @@ object OfflineVoiceManager {
                                     ) ?: return result(detachedSegmentText)
                                     language = detected.code
                                     bufferedAudio = detected.audio
-                                    salvageBufferedAudio = detected.audio
-                                    salvageDetectedCode = detected.code
+                                    salvage.bufferedAudio = detected.audio
+                                    salvage.detectedCode = detected.code
                                     endedWithSilence = detected.endedWithSilence
                                 }
                             }
@@ -1928,8 +2043,8 @@ object OfflineVoiceManager {
                             ) {
                                 is VoiceUtterancePlanner.Plan.Direct -> {
                                     code = plan.code
-                                    salvageDetectedCode = plan.code
-                                    salvageFallbackCode = plan.code
+                                    salvage.detectedCode = plan.code
+                                    salvage.fallbackCode = plan.code
                                 }
                                 is VoiceUtterancePlanner.Plan.Detect -> {
                                     val detected = detectLanguage(
@@ -1942,8 +2057,8 @@ object OfflineVoiceManager {
                                     ) ?: return result(detachedSegmentText)
                                     code = detected.code
                                     bufferedAudio = detected.audio
-                                    salvageBufferedAudio = detected.audio
-                                    salvageDetectedCode = detected.code
+                                    salvage.bufferedAudio = detected.audio
+                                    salvage.detectedCode = detected.code
                                     endedWithSilence = detected.endedWithSilence
                                 }
                             }
@@ -2060,6 +2175,10 @@ object OfflineVoiceManager {
                 )
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: VoiceRecorderWedgedException) {
+                // No recorder ever opened: nothing to salvage,
+                // plain error to the caller (round 5).
+                throw e
             } catch (e: Throwable) {
                 // Error salvage (gate round 3 + round 4 M1):
                 // decode audio still queued, and when no native
@@ -2100,13 +2219,13 @@ object OfflineVoiceManager {
                 // already consumed into it, and the visible
                 // partial is the honest tail.
                 if (salvaged.isNullOrBlank() && !hadNativeSession) {
-                    val buffered = salvageBufferedAudio
+                    val buffered = salvage.bufferedAudio
                     val audio = when {
                         buffered == null -> queuedAudio
                         queuedAudio.isEmpty() -> buffered
                         else -> buffered + queuedAudio
                     }
-                    val fallbackCode = salvageFallbackCode
+                    val fallbackCode = salvage.fallbackCode
                         ?: when (request) {
                             is Request.Single ->
                                 request.model.languageCodes.first()
@@ -2120,7 +2239,7 @@ object OfflineVoiceManager {
                     // LID best guess when detection never ran or
                     // failed before naming a language.
                     var lidBest: String? = null
-                    if (salvageDetectedCode == null &&
+                    if (salvage.detectedCode == null &&
                         audio.isNotEmpty()
                     ) {
                         val candidates = when (request) {
@@ -2159,7 +2278,7 @@ object OfflineVoiceManager {
                         hasNativeSession = hadNativeSession,
                         bufferedSamples = buffered?.size ?: 0,
                         queuedSamples = queuedAudio.size,
-                        detectedCode = salvageDetectedCode,
+                        detectedCode = salvage.detectedCode,
                         fallbackCode = fallbackCode,
                         lidBestGuess = lidBest,
                     )
@@ -2193,7 +2312,7 @@ object OfflineVoiceManager {
             // next session waits in awaitRecorderOwnership under
             // the session mutex instead of opening a second
             // microphone.
-            val reader = readerThread
+            val reader = readerThread.get()
             if (reader != null) {
                 runCatching { reader.join(2_000) }
             }
@@ -2269,4 +2388,11 @@ object OfflineVoiceManager {
         "Some voice audio was missed. Please check the text."
     private const val DROP_NOTICE_TEXT =
         "Some voice audio was missed. Keep speaking or tap stop."
+
+    /**
+     * Scoped download/delete wait ceiling (round 5): past the
+     * ten-minute dictation cap plus final decode, so only a
+     * wedged or leaked session ever reaches it.
+     */
+    private const val AWAIT_VOICE_IDLE_TIMEOUT_MS = 12 * 60_000L
 }

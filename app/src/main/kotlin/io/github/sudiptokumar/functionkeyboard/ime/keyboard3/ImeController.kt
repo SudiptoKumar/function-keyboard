@@ -22,6 +22,7 @@ import android.os.SystemClock
 import android.text.TextUtils
 import android.view.KeyEvent
 import android.view.inputmethod.InputConnection
+import android.widget.Toast
 import androidx.compose.runtime.staticCompositionLocalOf
 import io.github.sudiptokumar.functionkeyboard.FlorisApplication
 import io.github.sudiptokumar.functionkeyboard.FlorisImeService
@@ -1028,12 +1029,15 @@ class ImeController(
                 anchor: String,
                 originalEnd: Int,
                 fieldWasEmpty: Boolean,
+                committedAnchor: String = anchor,
+                committedEnd: Int = originalEnd,
             ) {
                 if (sessionId > 0) {
                     OfflineVoiceManager.setEditorAnchorProof(
                         sessionId,
                         VoiceAnchorProof(
                             anchor, originalEnd, fieldWasEmpty,
+                            committedAnchor, committedEnd,
                         ),
                     )
                 }
@@ -1127,8 +1131,12 @@ class ImeController(
                 return true
             }
 
-            fun commitSegment(text: String) {
-                updateStateBlocking { commitSegmentCore(text) }
+            fun commitSegment(text: String): Boolean {
+                var landed = false
+                updateStateBlocking {
+                    landed = commitSegmentCore(text)
+                }
+                return landed
             }
 
             // Commit the visible partial exactly once (finalize on
@@ -1173,6 +1181,13 @@ class ImeController(
                             state.editor.info.voiceEditorToken,
                         )
                     ) {
+                        // Tail drops rather than landing in a
+                        // possibly wrong field (round 5 H3):
+                        // plain notice where the bar is free.
+                        OfflineVoiceManager.showError(
+                            "Voice text was not inserted " +
+                                "because the field changed",
+                        )
                         return@updateStateBlocking
                     }
                     val originalEnd = when {
@@ -1233,8 +1248,7 @@ class ImeController(
                             userSelection,
                             state.editor.getSurroundingText(50, 10),
                         )
-                        OfflineVoiceManager.showErrorIfCurrent(
-                            sessionId,
+                        OfflineVoiceManager.showError(
                             "Voice text could not be inserted in this field",
                         )
                         return@updateStateBlocking
@@ -1321,7 +1335,18 @@ class ImeController(
                 if (!detachedFinalized && committedVisible == null) {
                     // Normal stop/cap tail: commit it as the final
                     // segment, replacing any composing partial.
-                    if (text.isNotBlank()) commitSegment(text)
+                    if (text.isNotBlank() && !commitSegment(text) &&
+                        !editorToken.canCommitInto(
+                            state.editor.info.voiceEditorToken,
+                        )
+                    ) {
+                        // Field changed under the tail: drop it
+                        // with a plain notice, never wrong-field.
+                        OfflineVoiceManager.showError(
+                            "Voice text was not inserted " +
+                                "because the field changed",
+                        )
+                    }
                     return
                 }
                 // Detached tail: word-level revision of the visible
@@ -1466,6 +1491,11 @@ class ImeController(
                             (prepared?.length ?: 0),
                         fieldWasEmpty = anchorTracker.fieldWasEmpty &&
                             prepared.isNullOrEmpty(),
+                        // Rotation may drop the composing
+                        // partial: committed anchor alone must
+                        // also prove the field (round 5).
+                        committedAnchor = anchorTracker.anchor,
+                        committedEnd = segmentCursor,
                     )
                     if (prepared == null) {
                         if (composingShown) {
@@ -1540,6 +1570,17 @@ class ImeController(
                     onFinalize = ::finalizeStoppedTail,
                     onStarted = onStarted,
                 )
+            }
+            if (sessionId < 0) {
+                // Start refused without disturbing the live or
+                // detached session (round 5 low): plain toast,
+                // because the listening bar belongs to that
+                // session and must not be overwritten.
+                Toast.makeText(
+                    context,
+                    "Voice is busy. Try again in a moment.",
+                    Toast.LENGTH_SHORT,
+                ).show()
             }
         }
 

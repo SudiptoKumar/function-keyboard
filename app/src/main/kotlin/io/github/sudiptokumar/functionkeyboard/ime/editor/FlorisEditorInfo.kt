@@ -90,6 +90,7 @@ class FlorisEditorInfo private constructor(
             fieldName = base.fieldName,
             privateImeOptions = base.privateImeOptions,
             viewIdentity = viewIdentity,
+            imeOptions = base.imeOptions,
             sessionId = sessionId,
         )
 

@@ -314,6 +314,33 @@ class FlorisImeService : LifecycleInputMethodService() {
     private var editorSessionSeq = 0L
     private var editorSessionIdentity: VoiceEditorIdentity? = null
 
+    /**
+     * Identity whose restart preservation was refused in
+     * onStartInput (round 5): onStartInputView for the same
+     * restart must not re-decide against the already-updated
+     * identity and preserve what was just refused/finalized.
+     */
+    private var restartRefusedIdentity: VoiceEditorIdentity? = null
+
+    /**
+     * Ends dictation for an editor change that is not a proven
+     * same field. A restart (rotation) whose identity could
+     * not be proven finalizes the visible partial and decodes
+     * the tail detached instead of discarding it; a genuine
+     * field switch cancels as before.
+     */
+    private fun endVoiceForEditorChange(
+        sameField: Boolean,
+        restarting: Boolean,
+    ) {
+        if (sameField) return
+        if (restarting) {
+            OfflineVoiceManager.finalizeSessionForEditorChange()
+        } else {
+            OfflineVoiceManager.cancelSession()
+        }
+    }
+
     private fun editorIdentity(info: EditorInfo?): VoiceEditorIdentity? =
         info?.let { FlorisEditorInfo.wrap(it).voiceEditorIdentity }
 
@@ -334,10 +361,11 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     /**
      * Extracted-text anchor proof for an ambiguous fieldId-0
-     * editor (gate round 4 H3): the registered anchor must occur
-     * in the new editor's extracted text near the original
-     * position, or the field must still be empty at the original
-     * position. Falls back to the EditorInfo initial text around
+     * editor (gate round 4 H3, round 5 anchor floor): a strong,
+     * unique registered anchor (full or committed alone) must
+     * occur in the new editor's extracted text near the
+     * original position; an empty or short anchor is not
+     * identity. Falls back to the EditorInfo initial text around
      * the cursor when the connection provides no extracted text;
      * no text at all is no proof, never a guess.
      */
@@ -394,8 +422,9 @@ class FlorisImeService : LifecycleInputMethodService() {
      * token still matches and its suffix can land. Gate round 4
      * H3: same-looking fields (same package/input type, fieldId
      * 0) no longer preserve on looks alone; they need strong
-     * identity or extracted-text anchor proof. A different field
-     * never preserves it.
+     * identity or a strong, unique anchor proof, and IME
+     * options must match. A different field never preserves it;
+     * a refused restart finalizes the partial instead.
      */
     private fun shouldPreserveEditorSession(
         info: EditorInfo?,
@@ -529,9 +558,12 @@ class FlorisImeService : LifecycleInputMethodService() {
         // restart of the same field (rotation) preserves dictation
         // and its composing partial instead of cancelling it.
         val sameField = shouldPreserveEditorSession(info, restarting)
-        if (!sameField) {
-            io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+        restartRefusedIdentity = if (restarting && !sameField) {
+            editorIdentity(info)
+        } else {
+            null
         }
+        endVoiceForEditorChange(sameField, restarting)
         sessionIdFor(info, sameField)
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
@@ -539,10 +571,13 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        val sameField = shouldPreserveEditorSession(info, restarting)
-        if (!sameField) {
-            io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
-        }
+        val refusedRestart = restarting &&
+            restartRefusedIdentity != null &&
+            restartRefusedIdentity == editorIdentity(info)
+        if (refusedRestart) restartRefusedIdentity = null
+        val sameField = !refusedRestart &&
+            shouldPreserveEditorSession(info, restarting)
+        endVoiceForEditorChange(sameField, restarting)
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInputView(info, restarting)
         if (info == null) return
@@ -605,6 +640,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        restartRefusedIdentity = null
         // Never keep the microphone open after leaving a field.
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "finishing=$finishingInput" }
@@ -616,6 +652,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
+        restartRefusedIdentity = null
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "(no args)" }
         super.onFinishInput()
@@ -632,6 +669,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onWindowHidden() {
+        restartRefusedIdentity = null
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         super.onWindowHidden()
         if (windowController.onWindowHidden()) {

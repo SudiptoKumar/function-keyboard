@@ -17,8 +17,8 @@ package io.github.sudiptokumar.functionkeyboard.ime.voice
 import android.content.Context
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -110,7 +110,7 @@ object VoiceDownloadManager {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val registry = VoiceDownloadRegistry()
-    private val jobs = mutableMapOf<String, Job>()
+    private val jobs = VoiceJobRegistry<String>()
 
     private val _entries = MutableStateFlow<Map<String, Entry>>(emptyMap())
     val entries: StateFlow<Map<String, Entry>> = _entries
@@ -134,7 +134,7 @@ object VoiceDownloadManager {
     fun isBusy(keys: Set<String>): Boolean = registry.isBusy(keys)
 
     fun cancel(uiKey: String) {
-        synchronized(jobs) { jobs[uiKey] }?.cancel()
+        jobs.get(uiKey)?.cancel()
     }
 
     /**
@@ -208,15 +208,22 @@ object VoiceDownloadManager {
     ): Boolean {
         val appContext = context.applicationContext
         val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
-        // Claim only packs actually missing (gate round 4 M4):
-        // claiming installed bundle packs would block dictation
-        // in them for no file work at all.
-        val missingPackIds = VoiceCatalog.featuredBundleModels()
-            .filter { !VoiceModelStore.isPackInstalled(appContext, it) }
+        // Freeze the missing set at claim time (gate round 5):
+        // claim only packs actually missing (round 4 M4), and
+        // the job downloads exactly that frozen set. A pack
+        // deleted meanwhile (unclaimed, because it was
+        // installed) never expands the job past its claim, and
+        // a pack installed meanwhile is never re-downloaded
+        // under another claim.
+        val bundleModels = VoiceCatalog.featuredBundleModels()
+        val installedPackIds = bundleModels
+            .filter { VoiceModelStore.isPackInstalled(appContext, it) }
             .map { it.packId }
-        val keys = VoiceDownloadRegistry.keysForBundle(
-            missingPackIds, helpersNeeded,
+            .toSet()
+        val plan = VoiceBundleFreeze.freeze(
+            bundleModels, installedPackIds, helpersNeeded,
         )
+        val keys = plan.keys
         if (!registry.tryStartDownload(keys)) return false
         val startSelection = getSelection()
         val uiKey = VoiceCatalog.FEATURED_BUNDLE_ID
@@ -227,19 +234,14 @@ object VoiceDownloadManager {
         }
         launchJob(uiKey, keys) {
             OfflineVoiceManager.awaitVoiceIdleFor(keys)
-            val installedIds = withContext(Dispatchers.IO) {
-                VoiceCatalog.models
-                    .filter { VoiceModelStore.isPackInstalled(appContext, it) }
-                    .map { it.id }
-                    .toSet()
-            }
-            val missing = VoiceCatalog.featuredBundleMissing(installedIds)
+            // Frozen set only (round 5): no recompute, no
+            // expansion past the claim, whatever changed while
+            // waiting for voice to finish.
+            val missing = plan.models
             val totalBytes = VoiceCatalog.featuredBundleTotalBytes(
                 helpersInstalled = !helpersNeeded,
             ).toDouble()
-            var doneBytes = VoiceCatalog.featuredBundleModels()
-                .filter { it.id in installedIds }
-                .sumOf { it.totalBytes }.toDouble()
+            var doneBytes = plan.installedBytesAtClaim.toDouble()
             fun reportBundle(fraction: Float, currentBytes: Long) {
                 setEntry(
                     uiKey,
@@ -329,17 +331,27 @@ object VoiceDownloadManager {
                 "Delete will finish after voice finishes",
             )
         }
-        scope.launch {
+        // Lazy + completion cleanup (round 5): cancelled
+        // before start still releases the delete claim.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 OfflineVoiceManager.awaitVoiceIdleFor(keys)
                 withContext(Dispatchers.IO) {
                     models.forEach { VoiceModelStore.delete(appContext, it) }
                 }
-            } finally {
-                registry.finishDelete(keys)
-                _revision.value++
+            } catch (e: VoiceAwaitTimeoutException) {
+                // Plain error, claim released by cleanup below;
+                // files untouched under a live tail.
+                _events.tryEmit(
+                    e.message ?: VoiceScopedAwait.TIMEOUT_TEXT,
+                )
             }
         }
+        job.invokeOnCompletion {
+            registry.finishDelete(keys)
+            _revision.value++
+        }
+        job.start()
         return true
     }
 
@@ -349,29 +361,38 @@ object VoiceDownloadManager {
         block: suspend () -> Unit,
     ) {
         setEntry(uiKey, Entry(progress = 0f, verifying = false))
-        lateinit var job: Job
-        job = scope.launch {
+        // Lazy, published before start, cleanup on completion
+        // (round 5): a job cancelled before start never runs
+        // its body or finally, yet its registry claim, job-map
+        // entry and progress entry still clean up exactly once,
+        // and a fast job can never publish a stale completed
+        // entry over a restarted download.
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: VoiceAwaitTimeoutException) {
+                val message = e.message ?: VoiceScopedAwait.TIMEOUT_TEXT
+                _error.value = message
+                _events.tryEmit(message)
             } catch (e: Exception) {
                 val message =
                     "Download failed: ${e.message ?: "check connection and retry"}"
                 _error.value = message
                 _events.tryEmit(message)
-            } finally {
-                // Only clean up our own entries: a restarted
-                // download for the same key keeps its state.
-                synchronized(jobs) {
-                    if (jobs[uiKey] === job) jobs.remove(uiKey)
-                }
-                registry.finishDownload(keys)
-                _entries.value = _entries.value - uiKey
-                _revision.value++
             }
         }
-        synchronized(jobs) { jobs[uiKey] = job }
+        jobs.publish(uiKey, job) {
+            registry.finishDownload(keys)
+            // Only our own progress entry: a restarted download
+            // for the same key keeps its entry.
+            if (jobs.get(uiKey) == null) {
+                _entries.value = _entries.value - uiKey
+            }
+            _revision.value++
+        }
+        job.start()
     }
 
     private fun report(

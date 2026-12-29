@@ -76,6 +76,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTestLeaveDecision
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTestSessionGuard
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTranscriptGate
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -104,8 +105,15 @@ private object VoiceTestUiState {
      */
     val gate = VoiceTranscriptGate()
 
+    /**
+     * Session tail guard (round 5 low): a detached tail from
+     * an older test never appends into a newer test.
+     */
+    val sessionGuard = VoiceTestSessionGuard()
+
     fun clearTranscript() {
         gate.clear()
+        sessionGuard.clear()
         text.value = null
         partial.value = ""
         accumulated.value = ""
@@ -641,7 +649,8 @@ fun VoiceScreen() {
                         fun transcriptCurrent(): Boolean =
                             VoiceTestUiState.gate.isCurrent(
                                 transcriptGate,
-                            )
+                            ) && VoiceTestUiState.sessionGuard
+                                .isCurrent(testSessionId)
                         // Segments auto-append while listening continues,
                         // same as dictation into a field; stop appends
                         // the pending tail, cancel keeps finished
@@ -758,6 +767,9 @@ fun VoiceScreen() {
                                 onFinalize = onTestFinalize,
                             )
                         }
+                        VoiceTestUiState.sessionGuard.begin(
+                            testSessionId,
+                        )
                         if (testSessionId == -1) {
                             // Start refused without disturbing the
                             // live/detached session (validation

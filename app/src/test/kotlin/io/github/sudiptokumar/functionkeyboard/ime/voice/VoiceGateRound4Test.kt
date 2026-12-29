@@ -112,11 +112,12 @@ class VoiceGateRound4Test : FunSpec({
             detachedPending = true,
             proof = VoiceAnchorProofCheck.Proof.ANCHOR_MATCH,
         ) shouldBe true
+        // Round 5: an empty field is not identity.
         VoiceEditorPreservation.shouldPreserve(
             previous, sameLooking, restarting = false,
             detachedPending = true,
             proof = VoiceAnchorProofCheck.Proof.EMPTY_FIELD,
-        ) shouldBe true
+        ) shouldBe false
         // Strong identity (view identity, or field name + hint).
         val withView = previous.copy(viewIdentity = "view-7")
         VoiceEditorPreservation.shouldPreserve(
@@ -177,10 +178,17 @@ class VoiceGateRound4Test : FunSpec({
     }
 
     test("H3 anchor proof checks extracted text and empty field") {
-        val proof = VoiceAnchorProof("hello world", 11, false)
+        val anchor = "hello world, this is dictation"
+        val proof = VoiceAnchorProof(anchor, anchor.length, false)
         VoiceAnchorProofCheck.proofFor(
-            proof, "hello world", 0, 11, 11,
+            proof, anchor, 0, anchor.length, anchor.length,
         ) shouldBe VoiceAnchorProofCheck.Proof.ANCHOR_MATCH
+        // Round 5: a short anchor is not identity, exact match
+        // or not.
+        VoiceAnchorProofCheck.proofFor(
+            VoiceAnchorProof("hello world", 11, false),
+            "hello world", 0, 11, 11,
+        ) shouldBe VoiceAnchorProofCheck.Proof.NONE
         // Different field with different text: no proof.
         VoiceAnchorProofCheck.proofFor(
             proof, "search terms", 0, 0, 0,
@@ -189,11 +197,11 @@ class VoiceGateRound4Test : FunSpec({
         VoiceAnchorProofCheck.proofFor(
             proof, null, 0, 11, 11,
         ) shouldBe VoiceAnchorProofCheck.Proof.NONE
-        // Empty anchor: only a still-empty field at position 0.
+        // Round 5: empty anchor / empty field proves nothing.
         val emptyProof = VoiceAnchorProof("", 0, true)
         VoiceAnchorProofCheck.proofFor(
             emptyProof, "", 0, 0, 0,
-        ) shouldBe VoiceAnchorProofCheck.Proof.EMPTY_FIELD
+        ) shouldBe VoiceAnchorProofCheck.Proof.NONE
         VoiceAnchorProofCheck.proofFor(
             emptyProof, "typed meanwhile", 0, 15, 15,
         ) shouldBe VoiceAnchorProofCheck.Proof.NONE
@@ -370,15 +378,24 @@ class VoiceGateRound4Test : FunSpec({
     }
 
     test("low rotation preserves partial, commit lands once") {
-        // Rotation: restarting same field with anchor proof of
-        // the visible partial preserves the session.
+        // Rotation: restarting same field preserves when the
+        // committed anchor alone proves it, even though
+        // rotation dropped the composing partial (round 5).
         val identity = VoiceEditorIdentity(
             packageName = "com.example", fieldId = 0, inputType = 1,
         )
-        val proof = VoiceAnchorProof("hello wor", 9, false)
-        val check = VoiceAnchorProofCheck.proofFor(
-            proof, "hello wor", 0, 9, 9,
+        val committed = "Dear team, the meeting moved"
+        val proof = VoiceAnchorProof(
+            anchor = committed + " hello wor",
+            originalEnd = committed.length + 10,
+            fieldWasEmpty = false,
+            committedAnchor = committed,
+            committedEnd = committed.length,
         )
+        val check = VoiceAnchorProofCheck.proofFor(
+            proof, committed, 0, committed.length, committed.length,
+        )
+        check shouldBe VoiceAnchorProofCheck.Proof.ANCHOR_MATCH
         VoiceEditorPreservation.shouldPreserve(
             identity, identity.copy(), restarting = true,
             detachedPending = false, proof = check,

@@ -769,7 +769,7 @@ internal object VoiceDetachedInsert {
  * keys corrupt the new composing partial.
  */
 internal class VoiceSessionGuardSlot<T> {
-    var current: T? = null
+    @Volatile var current: T? = null
         private set
 
     fun set(handler: T) {
@@ -837,16 +837,97 @@ data class VoiceAnchorProof(
     val anchor: String,
     val originalEnd: Int,
     val fieldWasEmpty: Boolean,
+    /**
+     * Committed-text anchor alone (gate round 5): rotation may
+     * drop the composing partial from the extracted text, so the
+     * proof must also accept the committed anchor by itself at
+     * its own end position. Defaults keep old callers meaning
+     * "the anchor is the committed anchor".
+     */
+    val committedAnchor: String = anchor,
+    val committedEnd: Int = originalEnd,
 )
+
+/**
+ * IME-options identity (gate round 5 H3): the action and flags
+ * distinguish same-looking fields (Send vs Next vs Search), so
+ * preservation and commit compare them. Only the two flags an
+ * app may legitimately flip with orientation / extract UI are
+ * masked out; every other bit must match.
+ */
+internal object VoiceImeOptionsIdentity {
+    // EditorInfo.IME_FLAG_NO_FULLSCREEN / IME_FLAG_NO_EXTRACT_UI.
+    private const val VOLATILE_FLAGS = 0x02000000 or 0x10000000
+
+    fun normalize(imeOptions: Int): Int =
+        imeOptions and VOLATILE_FLAGS.inv()
+
+    fun matches(a: Int, b: Int): Boolean =
+        normalize(a) == normalize(b)
+}
 
 internal object VoiceAnchorProofCheck {
     enum class Proof { ANCHOR_MATCH, EMPTY_FIELD, NONE }
 
     /**
+     * Shortest anchor that can identify a field (gate round 5
+     * H3): an empty or short anchor ("", "hi ") occurs in any
+     * same-looking field and is not identity, however exactly it
+     * matches. Sixteen characters with real variety, occurring
+     * exactly once in the extracted text, is the floor.
+     */
+    const val MIN_ANCHOR_CHARS = 16
+    const val MIN_DISTINCT_CHARS = 6
+
+    /** True when [anchor] is long and varied enough to identify. */
+    fun isStrongAnchor(anchor: String): Boolean {
+        val trimmed = anchor.trim()
+        if (trimmed.length < MIN_ANCHOR_CHARS) return false
+        val distinct = trimmed.filterNot { it.isWhitespace() }
+            .toSet().size
+        return distinct >= MIN_DISTINCT_CHARS
+    }
+
+    private fun strongUniqueMatch(
+        anchor: String,
+        originalEnd: Int,
+        extractedText: String,
+        extractedStartOffset: Int,
+    ): Boolean {
+        if (!isStrongAnchor(anchor)) return false
+        // Unique-ish: exactly one occurrence in the whole
+        // extracted text, near the original position. A repeated
+        // long phrase is ambiguous, never a guess.
+        var occurrences = 0
+        var from = 0
+        while (true) {
+            val index = extractedText.indexOf(anchor, from)
+            if (index < 0) break
+            occurrences++
+            if (occurrences > 1) return false
+            from = index + 1
+        }
+        if (occurrences != 1) return false
+        val end = VoiceDetachedInsert.locateAnchorEnd(
+            textAround = extractedText,
+            aroundStartOffset = extractedStartOffset,
+            anchor = anchor,
+            originalEnd = originalEnd,
+        )
+        return end != null
+    }
+
+    /**
      * [extractedText] is the new editor's extracted text (null
      * when the editor provides none: no proof, never a guess),
      * [extractedStartOffset] its absolute start, and the selection
-     * its absolute selection.
+     * its absolute selection. An empty field is not identity
+     * (round 5): a still-empty same-looking field never proves
+     * itself, so an empty-field tail drops with a plain notice
+     * instead of landing in a possibly wrong field. The full
+     * anchor (committed + visible partial) or the committed
+     * anchor alone (rotation dropped the composing partial)
+     * each prove the field when strong and unique.
      */
     fun proofFor(
         proof: VoiceAnchorProof?,
@@ -856,39 +937,34 @@ internal object VoiceAnchorProofCheck {
         selectionEnd: Int,
     ): Proof {
         if (proof == null || extractedText == null) return Proof.NONE
-        if (proof.anchor.isEmpty()) {
-            return if (proof.fieldWasEmpty &&
-                extractedText.isEmpty() &&
-                proof.originalEnd == 0 &&
-                selectionStart == 0 && selectionEnd == 0
-            ) {
-                Proof.EMPTY_FIELD
-            } else {
-                Proof.NONE
-            }
+        if (strongUniqueMatch(
+                proof.anchor, proof.originalEnd,
+                extractedText, extractedStartOffset,
+            ) || strongUniqueMatch(
+                proof.committedAnchor, proof.committedEnd,
+                extractedText, extractedStartOffset,
+            )
+        ) {
+            return Proof.ANCHOR_MATCH
         }
-        val end = VoiceDetachedInsert.locateAnchorEnd(
-            textAround = extractedText,
-            aroundStartOffset = extractedStartOffset,
-            anchor = proof.anchor,
-            originalEnd = proof.originalEnd,
-        )
-        return if (end != null) Proof.ANCHOR_MATCH else Proof.NONE
+        return Proof.NONE
     }
 }
 
 /**
  * Stronger editor identity for session preservation (unit-tested,
- * gate round 4 H3). Package + fieldId + inputType collide for
- * same-looking fields, and fieldId is 0 for many Compose/web
- * fields. Identity therefore also carries every distinguishing
- * EditorInfo field available (field name, hint, label, private
- * IME options, IME options, and the autofill/view identity where
- * the platform exposes it; EditorInfo has no public window token,
- * so the autofill id is the closest view identity). A fieldId-0
- * editor is preserved only with a strong identity match or with
- * extracted-text anchor proof; otherwise it is a new session and
- * dictation can never land in the wrong field.
+ * gate round 4 H3, round 5 anchor floor). Package + fieldId +
+ * inputType collide for same-looking fields, and fieldId is 0
+ * for many Compose/web fields. Identity therefore also carries
+ * every distinguishing EditorInfo field available (field name,
+ * hint, label, private IME options, IME options, and the
+ * autofill/view identity where the platform exposes it;
+ * EditorInfo has no public window token, so the autofill id is
+ * the closest view identity). A fieldId-0 editor is preserved
+ * only with a strong identity match or with a strong, unique
+ * extracted-text anchor proof; an empty or short anchor is not
+ * identity. Otherwise it is a new session and dictation can
+ * never land in the wrong field.
  */
 data class VoiceEditorIdentity(
     val packageName: String?,
@@ -930,7 +1006,8 @@ internal object VoiceEditorPreservation {
      * True only when [current] is provably the same field as
      * [previous] and preservation is wanted at all: a restart of
      * the same field, or a reopen while a detached tail decodes.
-     * A normal reopen is always a new session.
+     * A normal reopen is always a new session. IME options must
+     * match for every field, real id or not (round 5).
      */
     fun shouldPreserve(
         previous: VoiceEditorIdentity?,
@@ -943,6 +1020,12 @@ internal object VoiceEditorPreservation {
         if (!restarting && !detachedPending) return false
         if (previous.packageName != current.packageName) return false
         if (previous.inputType != current.inputType) return false
+        if (!VoiceImeOptionsIdentity.matches(
+                previous.imeOptions, current.imeOptions,
+            )
+        ) {
+            return false
+        }
         if (conflicting(previous.fieldName, current.fieldName) ||
             conflicting(previous.hintText, current.hintText) ||
             conflicting(previous.label, current.label) ||
@@ -958,11 +1041,11 @@ internal object VoiceEditorPreservation {
             return previous.fieldId != 0 &&
                 previous.fieldId == current.fieldId
         }
-        // Ambiguous fieldId 0: strong identity, a non-empty anchor
-        // match in the extracted text, or a still-empty field at
-        // the original position. Anything else refuses.
+        // Ambiguous fieldId 0: strong identity or a strong,
+        // unique anchor match. An empty field, a short anchor
+        // and looks alone all refuse (round 5).
         return strongMatch(previous, current) ||
-            proof != VoiceAnchorProofCheck.Proof.NONE
+            proof == VoiceAnchorProofCheck.Proof.ANCHOR_MATCH
     }
 }
 
@@ -977,11 +1060,14 @@ internal object VoiceEditorPreservation {
 internal class VoiceSessionRegistry<C> {
     private val lock = Object()
 
-    var generation: Int = 0
+    // Volatile (round 5 low): generation/current/job are read
+    // outside the lock on main and reader threads; the lock
+    // orders mutation, volatility orders visibility.
+    @Volatile var generation: Int = 0
         private set
-    var current: C? = null
+    @Volatile var current: C? = null
         private set
-    var currentJob: kotlinx.coroutines.Job? = null
+    @Volatile var currentJob: kotlinx.coroutines.Job? = null
         private set
 
     private val detached = mutableMapOf<C, kotlinx.coroutines.Job>()
@@ -1009,6 +1095,13 @@ internal class VoiceSessionRegistry<C> {
             if (current === control) currentJob = job
             active[control] = job
         }
+        // Cancelled-before-start cleanup (round 5): a LAZY job
+        // cancelled before start() never runs its body, so its
+        // finally never cleans the registry and the control
+        // would leak in active/detached forever, wedging every
+        // scoped download/delete wait. Completion cleanup runs
+        // for every ending, started or not, exactly once.
+        job.invokeOnCompletion { finish(control, job) }
     }
 
     fun clearCurrentIfSame(control: C) {
@@ -1023,6 +1116,9 @@ internal class VoiceSessionRegistry<C> {
     fun registerDetached(control: C, job: kotlinx.coroutines.Job?) {
         if (job == null || job.isCompleted) return
         synchronized(lock) { detached[control] = job }
+        // Same cancelled-before-start guard as setCurrentJob:
+        // a detached lazy job that never starts still cleans up.
+        job.invokeOnCompletion { finish(control, job) }
     }
 
     fun detachedJobs(): List<kotlinx.coroutines.Job> =
@@ -1161,6 +1257,7 @@ internal class VoiceTranscriptGate {
     fun isCurrent(captured: Int): Boolean = captured == generation
 
     /** Leaving for good: old callbacks can never repopulate it. */
+    @Synchronized
     fun clear() {
         generation++
     }
@@ -1239,5 +1336,249 @@ internal object VoiceSalvagePlanner {
             detectedCode, lidBestGuess, fallbackCode,
         ).distinct()
         return Plan.Decode(samples, candidates)
+    }
+}
+
+/**
+ * Scoped voice-idle wait with a timeout safeguard (unit-tested,
+ * gate round 5). Download/delete wait only for sessions using
+ * their claimed packs; a wedged or leaked session must not
+ * wedge that wait forever. On timeout the wait throws a plain
+ * error and the caller aborts its file work and releases its
+ * claim, instead of touching model files under a live tail or
+ * hanging silently. The default timeout in the manager sits
+ * past the ten-minute dictation cap plus final decode, so a
+ * legitimate live session is never cut off.
+ */
+internal class VoiceAwaitTimeoutException(message: String) :
+    IllegalStateException(message)
+
+internal object VoiceScopedAwait {
+    const val TIMEOUT_TEXT =
+        "Voice is still finishing. Try again in a moment."
+
+    suspend fun awaitIdle(
+        timeoutMs: Long,
+        pollMs: Long = 50L,
+        isIdle: () -> Boolean,
+        jobs: () -> List<kotlinx.coroutines.Job>,
+    ) {
+        val done = kotlinx.coroutines.withTimeoutOrNull(timeoutMs) {
+            while (!isIdle()) {
+                val pending = jobs().filter { !it.isCompleted }
+                if (pending.isEmpty()) {
+                    kotlinx.coroutines.delay(pollMs)
+                } else {
+                    pending.forEach { it.join() }
+                }
+            }
+            true
+        }
+        if (done != true) {
+            throw VoiceAwaitTimeoutException(TIMEOUT_TEXT)
+        }
+    }
+}
+
+/**
+ * Bounded wedged-recorder wait (unit-tested, gate round 5). A
+ * reader wedged in native read keeps recorder ownership; the
+ * next session waits a bounded time, then fails with a plain
+ * error instead of hanging with the microphone state unknown.
+ * Ownership stays registered, so a later start recovers by
+ * itself once the reader finally dies: the wait then
+ * force-releases and clears it before claiming.
+ */
+internal class VoiceRecorderWedgedException(message: String) :
+    IllegalStateException(message)
+
+internal object VoiceRecorderWait {
+    const val MAX_WAIT_MS = 5_000L
+    const val POLL_MS = 50L
+    const val WEDGED_TEXT =
+        "Microphone is still releasing. Try voice again in a moment."
+
+    enum class Result { READY, ABORTED, TIMED_OUT }
+
+    suspend fun await(
+        ownership: VoiceRecorderOwnership,
+        isAborted: () -> Boolean,
+        timeoutMs: Long = MAX_WAIT_MS,
+        pollMs: Long = POLL_MS,
+    ): Result {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (true) {
+            val pending = ownership.pendingOwner()
+                ?: return Result.READY
+            if (!pending.isReaderAlive()) {
+                pending.forceRelease()
+                ownership.clearIfDone(pending)
+                return Result.READY
+            }
+            if (isAborted()) return Result.ABORTED
+            if (System.currentTimeMillis() >= deadline) {
+                return Result.TIMED_OUT
+            }
+            kotlinx.coroutines.delay(pollMs)
+        }
+    }
+}
+
+/**
+ * Anchor-proof slot (unit-tested, gate round 5 low). Set, get
+ * and clear are atomic under one lock and recheck that the
+ * owning session is still active, so a proof registered by a
+ * session that just finished can never be read back for a
+ * later field, and a stale clear never removes a newer proof.
+ */
+internal class VoiceAnchorProofSlot {
+    private var entry: Pair<Int, VoiceAnchorProof>? = null
+
+    /**
+     * [ownerActive] is computed by the caller before taking
+     * this lock, so lock ordering with the session registry
+     * can never deadlock; a proof that goes stale between the
+     * check and the set is still refused by [get]'s recheck.
+     */
+    @Synchronized
+    fun set(
+        sessionId: Int,
+        proof: VoiceAnchorProof,
+        ownerActive: Boolean,
+    ): Boolean {
+        if (!ownerActive) return false
+        entry = sessionId to proof
+        return true
+    }
+
+    @Synchronized
+    fun get(activeSessionIds: Set<Int>): VoiceAnchorProof? {
+        val current = entry ?: return null
+        if (current.first !in activeSessionIds) {
+            entry = null
+            return null
+        }
+        return current.second
+    }
+
+    @Synchronized
+    fun clearIfOwned(sessionId: Int) {
+        if (entry?.first == sessionId) entry = null
+    }
+}
+
+/**
+ * Published-job registry (unit-tested, gate round 5). A job is
+ * published before it starts and its cleanup is registered
+ * with invokeOnCompletion, so a job cancelled before start
+ * (whose body and finally never run) still removes itself and
+ * runs its cleanup exactly once, and a job that already
+ * completed before publication never lingers in the map.
+ */
+internal class VoiceJobRegistry<K> {
+    private val jobs = mutableMapOf<K, kotlinx.coroutines.Job>()
+
+    fun publish(
+        key: K,
+        job: kotlinx.coroutines.Job,
+        onComplete: () -> Unit,
+    ) {
+        synchronized(jobs) { jobs[key] = job }
+        job.invokeOnCompletion {
+            synchronized(jobs) {
+                if (jobs[key] === job) jobs.remove(key)
+            }
+            onComplete()
+        }
+    }
+
+    fun get(key: K): kotlinx.coroutines.Job? =
+        synchronized(jobs) { jobs[key] }
+
+    fun contains(key: K): Boolean =
+        synchronized(jobs) { key in jobs }
+}
+
+/**
+ * Frozen bundle-download plan (unit-tested, gate round 5). The
+ * missing-pack set is frozen at claim time and the claim covers
+ * exactly those packs; the job downloads exactly the frozen
+ * set and never expands to a pack that became missing later
+ * (deleted meanwhile, unclaimed) or shrinks around file work
+ * another claim owns.
+ */
+internal data class VoiceBundleDownloadPlan(
+    val models: List<VoiceLanguageModel>,
+    val helpersNeeded: Boolean,
+    val keys: Set<String>,
+    val installedBytesAtClaim: Long,
+)
+
+internal object VoiceBundleFreeze {
+    fun freeze(
+        bundleModels: List<VoiceLanguageModel>,
+        installedPackIds: Set<String>,
+        helpersNeeded: Boolean,
+    ): VoiceBundleDownloadPlan {
+        val missing = bundleModels.filter {
+            it.packId !in installedPackIds
+        }
+        return VoiceBundleDownloadPlan(
+            models = missing,
+            helpersNeeded = helpersNeeded,
+            keys = VoiceDownloadRegistry.keysForBundle(
+                missing.map { it.packId }, helpersNeeded,
+            ),
+            installedBytesAtClaim = bundleModels
+                .filter { it.packId in installedPackIds }
+                .sumOf { it.totalBytes },
+        )
+    }
+}
+
+/**
+ * Error-salvage state (unit-tested, gate round 5 low). Buffered
+ * audio and its language candidates live here so delivery can
+ * clear them in one place: once a segment has been delivered,
+ * a later error must never re-decode the same audio and
+ * deliver the words a second time.
+ */
+internal class VoiceSalvageState {
+    var bufferedAudio: FloatArray? = null
+    var detectedCode: String? = null
+    var fallbackCode: String? = null
+
+    /** After delivery: nothing left to salvage, no duplicate. */
+    fun clearAfterDelivery() {
+        bufferedAudio = null
+        detectedCode = null
+        fallbackCode = null
+    }
+
+    val hasAudio: Boolean
+        get() = (bufferedAudio?.size ?: 0) > 0
+}
+
+/**
+ * Test-voice session tail guard (unit-tested, gate round 5
+ * low). A detached tail belongs to the test session that
+ * produced it: once a newer test starts, the old session's
+ * final/error callbacks are dropped instead of appending into
+ * the new transcript. Synchronous start errors (no session id
+ * yet) are the starting session by definition.
+ */
+internal class VoiceTestSessionGuard {
+    @Volatile var activeSessionId: Int = -1
+        private set
+
+    fun begin(sessionId: Int) {
+        if (sessionId > 0) activeSessionId = sessionId
+    }
+
+    fun isCurrent(sessionId: Int): Boolean =
+        sessionId < 0 || sessionId == activeSessionId
+
+    fun clear() {
+        activeSessionId = -1
     }
 }
