@@ -509,7 +509,7 @@ class ImeController(
          * Runs the typing-while-listening guard once, unless the
          * key is the mic (stop) or hide, which keep their meaning.
          */
-        private fun interruptVoiceForTyping(isMicOrHide: Boolean = false) {
+        fun interruptVoiceForTyping(isMicOrHide: Boolean = false) {
             val handler = voiceGuardSlot.current ?: return
             val action = VoiceTypingInterrupt.decide(
                 voiceActive = true, isMicOrHide = isMicOrHide,
