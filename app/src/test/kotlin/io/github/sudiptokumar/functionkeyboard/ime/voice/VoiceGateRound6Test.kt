@@ -257,13 +257,23 @@ class VoiceGateRound6Test : FunSpec({
         val jobs = VoiceJobRegistry<String>()
         var cleanups = 0
         var bodyRan = false
+        // Deterministic start (round 11 CI flake): cancel only
+        // after the body is actually running, otherwise cancel
+        // can win the race on the Default pool and the body
+        // never runs.
+        val bodyStarted =
+            java.util.concurrent.CountDownLatch(1)
         val waiting = scope.launch(start = CoroutineStart.LAZY) {
             bodyRan = true
+            bodyStarted.countDown()
             kotlinx.coroutines.delay(60_000)
         }
         jobs.publish("bn-pack", waiting) { cleanups++ }
         jobs.contains("bn-pack") shouldBe true
         waiting.start()
+        bodyStarted.await(
+            5, java.util.concurrent.TimeUnit.SECONDS,
+        ) shouldBe true
         jobs.get("bn-pack")?.cancel()
         runBlocking { waiting.join() }
         jobs.contains("bn-pack") shouldBe false
