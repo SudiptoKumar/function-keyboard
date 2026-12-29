@@ -418,10 +418,14 @@ object OfflineVoiceManager {
     private val sessionMutex = Mutex()
     private val generation = AtomicInteger(0)
 
-    private class SessionControl(val generation: Int) {
+    private class SessionControl(
+        val generation: Int,
+        val onCancelled: () -> Unit = {},
+    ) {
         @Volatile var stopRequested = false
         @Volatile var cancelled = false
         @Volatile var recorder: AudioRecord? = null
+        @Volatile var cancelNotified = false
 
         fun requestStop() {
             stopRequested = true
@@ -445,41 +449,117 @@ object OfflineVoiceManager {
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    /** What one dictation session listens with. */
+    private sealed interface Request {
+        val labelId: String
+
+        data class Single(val model: VoiceLanguageModel) : Request {
+            override val labelId: String get() = model.id
+        }
+
+        /**
+         * Featured English + Bangla + Hindi bundle. The spoken
+         * language is picked on-device per session: a Bangla or
+         * Hindi keyboard subtype starts that pack directly, anything
+         * else (including the default English keyboard) runs language
+         * ID over the first seconds among the three languages.
+         */
+        data class Bundle(val preferredLanguage: String?) : Request {
+            override val labelId: String
+                get() = VoiceCatalog.FEATURED_BUNDLE_ID
+        }
+    }
+
+    /**
+     * Starts continuous dictation. Partial text arrives via
+     * [onPartial] as composing text for the field, each finished
+     * segment via [onSegment] while listening continues, and the
+     * pending tail via [onFinal] when the session ends (stop tap,
+     * long silence before any speech, or the session cap).
+     * [onCancelled] fires when the session is cancelled (keyboard
+     * hidden, field switched) so the caller can discard composing
+     * text; segments already delivered stay.
+     */
     fun start(
         context: Context,
         model: VoiceLanguageModel,
         onPartial: (String) -> Unit = {},
+        onSegment: (String) -> Unit = {},
         onFinal: (String) -> Unit,
+        onCancelled: () -> Unit = {},
+        onError: (String) -> Unit,
+    ) = startInternal(
+        context, Request.Single(model),
+        onPartial, onSegment, onFinal, onCancelled, onError,
+    )
+
+    /** Continuous dictation with the featured three-language bundle. */
+    fun startBundle(
+        context: Context,
+        preferredLanguage: String?,
+        onPartial: (String) -> Unit = {},
+        onSegment: (String) -> Unit = {},
+        onFinal: (String) -> Unit,
+        onCancelled: () -> Unit = {},
+        onError: (String) -> Unit,
+    ) = startInternal(
+        context, Request.Bundle(preferredLanguage),
+        onPartial, onSegment, onFinal, onCancelled, onError,
+    )
+
+    private fun startInternal(
+        context: Context,
+        request: Request,
+        onPartial: (String) -> Unit,
+        onSegment: (String) -> Unit,
+        onFinal: (String) -> Unit,
+        onCancelled: () -> Unit,
         onError: (String) -> Unit,
     ) {
         val gen = generation.incrementAndGet()
-        currentControl?.requestCancel()
-        val control = SessionControl(gen)
+        val previousControl = currentControl
+        previousControl?.requestCancel()
+        val control = SessionControl(gen, onCancelled)
         currentControl = control
         val previousJob = sessionJob
         previousJob?.cancel()
+        // A superseded session discards its composing text.
+        if (previousControl != null && !previousControl.cancelNotified) {
+            previousControl.cancelNotified = true
+            runCatching { previousControl.onCancelled() }
+        }
         val appContext = context.applicationContext
         if (!hasMicPermission(appContext)) {
             _state.value = State.Error("Microphone permission is off")
             onError("Microphone permission is off. Turn on Offline voice in Settings > Voice input.")
             return
         }
-        if (!VoiceModelStore.isInstalled(appContext, model)) {
+        val missing = when (request) {
+            is Request.Single ->
+                if (VoiceModelStore.isInstalled(appContext, request.model)) {
+                    null
+                } else {
+                    request.model
+                }
+            is Request.Bundle -> VoiceCatalog.featuredBundleModels()
+                .firstOrNull { !VoiceModelStore.isInstalled(appContext, it) }
+        }
+        if (missing != null) {
             _state.value = State.Error("Voice language not downloaded")
             onError(
-                "${model.englishName} voice is not downloaded yet. " +
+                "${missing.englishName} voice is not downloaded yet. " +
                     "Open Settings > Voice input to download it.",
             )
             return
         }
-        _state.value = State.Loading(model.id)
+        _state.value = State.Loading(request.labelId)
         sessionJob = scope.launch {
             try {
                 // Serialize: never two recorders / two loaded models.
                 previousJob?.join()
                 currentCoroutineContext().ensureActive()
                 val finalText = sessionMutex.withLock {
-                    runSession(appContext, model, control, onPartial)
+                    runSession(appContext, request, control, onPartial, onSegment)
                 }
                 if (isCurrent(gen) && !control.cancelled) {
                     _state.value = State.Idle
@@ -516,12 +596,20 @@ object OfflineVoiceManager {
     /** Cancels without delivering text (keyboard hidden, field changed). */
     fun cancelSession() {
         generation.incrementAndGet()
-        currentControl?.requestCancel()
+        val control = currentControl
+        control?.requestCancel()
         currentControl = null
         sessionJob?.cancel()
         sessionJob = null
         if (_state.value is State.Listening || _state.value is State.Loading) {
             _state.value = State.Idle
+        }
+        // Discard composing text in the field dictation started in.
+        // Segments already auto-committed stay. Called synchronously
+        // while that editor is still current (hide / field switch).
+        if (control != null && !control.cancelNotified) {
+            control.cancelNotified = true
+            runCatching { control.onCancelled() }
         }
     }
 
@@ -535,15 +623,28 @@ object OfflineVoiceManager {
     internal fun normalize(raw: String): String =
         raw.replace(Regex(" *\n *"), "\n").trim()
 
+    /**
+     * One continuous dictation session. Returns only the pending tail
+     * that was not already delivered as a segment.
+     *
+     * Gboard-like flow (v1.5.1): partial text is composing text in
+     * the field, a segment auto-commits on a silence endpoint (about
+     * one second of quiet with stable text, sooner on model
+     * end-of-turn) and listening continues for the next sentence
+     * until stop, hide, field switch, or the session cap. Each
+     * segment gets a fresh native session after its finish pass, so
+     * a later paragraph replace can never rewrite or duplicate text
+     * already committed into the field; the recorder keeps buffering
+     * during the finish pass so the next sentence is not clipped.
+     */
     private suspend fun CoroutineScope.runSession(
         context: Context,
-        model: VoiceLanguageModel,
+        request: Request,
         control: SessionControl,
         onPartial: (String) -> Unit,
+        onSegment: (String) -> Unit,
     ): String {
-        val packDir = VoiceModelStore.modelDir(context, model)
         val helpersDir = VoiceModelStore.helpersDir(context)
-        val asrPath = File(packDir, model.file.installedName).absolutePath
         val vadPath = File(helpersDir, "silero_vad.onnx").absolutePath
         val lidPath = File(helpersDir, "tinylid.bin").absolutePath
         val paraPath = File(helpersDir, "tinypar.tpar").absolutePath
@@ -552,47 +653,17 @@ object OfflineVoiceManager {
         var session = 0L
         var lid = 0L
         var recorder: AudioRecord? = null
+        var labelId = request.labelId
 
         fun publishState(text: String) {
             if (isCurrent(control.generation) && !control.cancelled) {
-                _state.value = State.Listening(model.id, text)
+                _state.value = State.Listening(labelId, text)
             }
         }
 
         try {
             ensureActive()
             check(!control.cancelled) { throw CancellationException() }
-            models = TinyAsrNative.loadModels(asrPath, vadPath, paraPath)
-            check(models != 0L) {
-                "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
-                    "Delete it in Settings > Voice input and download again"
-            }
-            // Validate catalog codes against the loaded model and resolve
-            // script variants explicitly (ku -> ku-Kurmanji etc.). One
-            // catalog code the model does not name is warned about and
-            // skipped, not fatal: the pack's other languages still work.
-            // Only a pack where nothing resolves is an error.
-            val modelLanguages = (0 until TinyAsrNative.langCount(models))
-                .mapNotNull { TinyAsrNative.lang(models, it) }
-            val resolution = VoiceLanguageResolver.resolveAll(
-                model.languageCodes, modelLanguages,
-            )
-            if (resolution.skipped.isNotEmpty()) {
-                Log.w(
-                    "FunctionKeyboardVoice",
-                    "pack ${model.id}: model does not name " +
-                        "${resolution.skipped}, skipping those languages",
-                )
-            }
-            val resolvedCodes = resolution.codes.ifEmpty {
-                throw IllegalStateException(
-                    "voice pack does not cover language " +
-                        "${model.languageCodes.firstOrNull()}. " +
-                        "Delete it in Settings > Voice input and download again",
-                )
-            }
-            ensureActive()
-            if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return ""
             recorder = createRecorder()
             control.recorder = recorder
@@ -602,13 +673,15 @@ object OfflineVoiceManager {
             }
             if (control.cancelled) throw CancellationException()
             // Marker for emulator journey proof (no audio/text content).
-            Log.i("FunctionKeyboardVoice", "dictation listening pack=${model.id}")
-            publishState("Listening…")
+            Log.i("FunctionKeyboardVoice", "dictation listening pack=$labelId")
+            publishState("")
 
             val buffer = ShortArray(1600) // 0.1 s at 16 kHz
+            val tracker = VoiceSegmentTracker()
+            val endpoint = VoiceSilenceEndpoint()
             var committed = emptyList<TinyAsrEvents.Word>()
-            var lastPartial = ""
             var totalSamples = 0L
+            var segmentSamples = 0L
             var zeroReads = 0
 
             // Returns samples read; negative AudioRecord codes are errors,
@@ -638,14 +711,12 @@ object OfflineVoiceManager {
                 val text = normalize(
                     TinyAsrEvents.joinWords(committed + partialWords),
                 ).removeSuffix("...").trim()
-                if (text != lastPartial && isCurrent(control.generation) &&
-                    !control.cancelled
-                ) {
-                    lastPartial = text
-                    publishState(text)
+                val composing = tracker.onPartial(text) ?: return
+                if (isCurrent(control.generation) && !control.cancelled) {
+                    publishState(composing)
                     withContext(Dispatchers.Main) {
                         if (isCurrent(control.generation) && !control.cancelled) {
-                            onPartial(text)
+                            onPartial(composing)
                         }
                     }
                 }
@@ -659,10 +730,16 @@ object OfflineVoiceManager {
                 return TinyAsrEvents.apply(json, committed)
             }
 
-            if (model.isMultiLanguage) {
-                // Buffer, detect with probability, and keep listening /
-                // re-detecting while unsure. Never silently lock to the
-                // pack's first language.
+            /**
+             * Buffers speech and detects the spoken language with
+             * probability, re-detecting while unsure. Never silently
+             * locks to the first candidate. Returns the detected code
+             * and the buffered audio, or null when the user stopped
+             * before anything was recognized.
+             */
+            suspend fun detectLanguage(
+                candidates: List<String>,
+            ): Pair<String, FloatArray>? {
                 lid = TinyAsrNative.lidLoad(lidPath, vadPath)
                 check(lid != 0L) {
                     "language detection could not start (${TinyAsrNative.lastError()}). " +
@@ -683,70 +760,216 @@ object OfflineVoiceManager {
                         val audio = flatten(buffered, bufferedSamples)
                         val result = LidResult.parse(
                             TinyAsrNative.lidDetect(
-                                lid, audio, resolvedCodes.joinToString(","),
+                                lid, audio, candidates.joinToString(","),
                             ),
                         )
-                        language = LidResult.trusted(result, resolvedCodes)
+                        language = LidResult.trusted(result, candidates)
                         if (language != null) break
-                        publishState("Listening… detecting language")
+                        publishState("")
                         nextDetectAt += SAMPLE_RATE // re-detect each second
                     }
                 }
                 if (control.cancelled) throw CancellationException()
+                // Language decided or not, free the LID model.
+                TinyAsrNative.lidFree(lid)
+                lid = 0L
                 if (language == null) {
-                    if (control.stopRequested) return "" // user stopped: nothing heard
+                    if (control.stopRequested) return null
                     throw IllegalStateException(
                         "Could not tell which language you spoke. " +
                             "Speak a little longer, or download a single-language pack",
                     )
                 }
-                publishState("Listening…")
-                session = TinyAsrNative.sessionNew(models, language)
-                check(session != 0L) {
-                    "voice session could not start (${TinyAsrNative.lastError()})"
+                return language to flatten(buffered, bufferedSamples)
+            }
+
+            /** Loads one pack and resolves its catalog codes. */
+            fun loadPack(model: VoiceLanguageModel): List<String> {
+                val packDir = VoiceModelStore.modelDir(context, model)
+                val asrPath = File(packDir, model.file.installedName).absolutePath
+                models = TinyAsrNative.loadModels(asrPath, vadPath, paraPath)
+                check(models != 0L) {
+                    "voice model could not be loaded (${TinyAsrNative.lastError()}). " +
+                        "Delete it in Settings > Voice input and download again"
                 }
-                val parsed = push(flatten(buffered, bufferedSamples))
-                committed = parsed.committed
-                publish(parsed.partial)
-                totalSamples += bufferedSamples
-                // Language is decided; free the LID model for the session.
-                TinyAsrNative.lidFree(lid)
-                lid = 0L
-            } else {
-                session = TinyAsrNative.sessionNew(models, resolvedCodes.first())
-                check(session != 0L) {
-                    "voice session could not start (${TinyAsrNative.lastError()})"
+                // Validate catalog codes against the loaded model and
+                // resolve script variants explicitly (ku -> ku-Kurmanji
+                // etc.). One catalog code the model does not name is
+                // warned about and skipped, not fatal: the pack's
+                // other languages still work. Only a pack where
+                // nothing resolves is an error.
+                val modelLanguages = (0 until TinyAsrNative.langCount(models))
+                    .mapNotNull { TinyAsrNative.lang(models, it) }
+                val resolution = VoiceLanguageResolver.resolveAll(
+                    model.languageCodes, modelLanguages,
+                )
+                if (resolution.skipped.isNotEmpty()) {
+                    Log.w(
+                        "FunctionKeyboardVoice",
+                        "pack ${model.id}: model does not name " +
+                            "${resolution.skipped}, skipping those languages",
+                    )
+                }
+                return resolution.codes.ifEmpty {
+                    throw IllegalStateException(
+                        "voice pack does not cover language " +
+                            "${model.languageCodes.firstOrNull()}. " +
+                            "Delete it in Settings > Voice input and download again",
+                    )
                 }
             }
 
-            var endOfTurn = false
-            while (isActive && !endOfTurn && !control.stopRequested &&
-                totalSamples < MAX_SAMPLES
-            ) {
-                // No speech at all: do not hold the mic open for 120 s.
-                if (committed.isEmpty() && lastPartial.isBlank() &&
+            val model: VoiceLanguageModel
+            val language: String
+            var bufferedAudio: FloatArray? = null
+            when (request) {
+                is Request.Single -> {
+                    model = request.model
+                    val resolvedCodes = loadPack(model)
+                    if (model.isMultiLanguage) {
+                        val detected = detectLanguage(resolvedCodes)
+                            ?: return ""
+                        language = detected.first
+                        bufferedAudio = detected.second
+                    } else {
+                        language = resolvedCodes.first()
+                    }
+                }
+                is Request.Bundle -> {
+                    // A Bangla/Hindi keyboard starts that pack at
+                    // once; the default English keyboard still gets
+                    // language ID, so speaking Bangla with an English
+                    // keyboard works without switching first.
+                    val preferred = request.preferredLanguage
+                        ?.lowercase()
+                        ?.takeIf {
+                            it in VoiceCatalog.featuredBundleLanguages &&
+                                it != "en"
+                        }
+                    val code: String
+                    if (preferred != null) {
+                        code = preferred
+                    } else {
+                        val detected = detectLanguage(
+                            VoiceCatalog.featuredBundleLanguages,
+                        ) ?: return ""
+                        code = detected.first
+                        bufferedAudio = detected.second
+                    }
+                    model = VoiceCatalog.featuredBundlePackFor(code)
+                        ?: throw IllegalStateException(
+                            "voice pack does not cover language $code",
+                        )
+                    val resolvedCodes = loadPack(model)
+                    language = VoiceLanguageResolver.resolve(
+                        code, resolvedCodes,
+                    ) ?: resolvedCodes.first()
+                }
+            }
+            labelId = model.id
+            ensureActive()
+            if (control.cancelled) throw CancellationException()
+            if (control.stopRequested) return ""
+            publishState("")
+            session = TinyAsrNative.sessionNew(models, language)
+            check(session != 0L) {
+                "voice session could not start (${TinyAsrNative.lastError()})"
+            }
+            bufferedAudio?.let { audio ->
+                val parsed = push(audio)
+                committed = parsed.committed
+                publish(parsed.partial)
+                totalSamples += audio.size
+                segmentSamples += audio.size
+            }
+
+            /**
+             * Finish pass for the current segment. With [deliver] the
+             * segment auto-commits via onSegment and listening
+             * continues; without it the text is the session's pending
+             * tail for onFinal. The tracker guarantees each segment
+             * is delivered exactly once.
+             */
+            suspend fun finishSegment(deliver: Boolean): String? {
+                val finishJson = TinyAsrNative.sessionFinish(session)
+                    ?: throw IllegalStateException(
+                        "voice recognition stopped (${TinyAsrNative.lastError()})",
+                    )
+                val finished = TinyAsrEvents.apply(finishJson, committed)
+                committed = finished.committed
+                val finalText = normalize(TinyAsrEvents.joinWords(committed))
+                TinyAsrNative.sessionFree(session)
+                session = 0L
+                committed = emptyList()
+                segmentSamples = 0L
+                endpoint.reset()
+                val text = if (deliver) {
+                    tracker.onEndpoint(finalText)
+                } else {
+                    tracker.onStop(finalText)
+                }
+                if (deliver && text != null) {
+                    withContext(Dispatchers.Main) {
+                        if (isCurrent(control.generation) &&
+                            !control.cancelled
+                        ) {
+                            onSegment(text)
+                        }
+                    }
+                }
+                return text
+            }
+
+            while (isActive && !control.stopRequested) {
+                // No speech at all yet: do not hold the mic open.
+                // After the first segment, keep listening for the
+                // next sentence until stop/hide/field switch.
+                if (tracker.deliveredSegments == 0 &&
+                    tracker.currentPartial.isBlank() &&
+                    committed.isEmpty() &&
                     totalSamples > SILENCE_TIMEOUT_SAMPLES
                 ) {
                     break
                 }
+                if (totalSamples > MAX_SESSION_SAMPLES) break
                 val read = readChunk()
                 if (read <= 0) continue
                 totalSamples += read
+                segmentSamples += read
                 val parsed = push(FloatArray(read) { buffer[it] / 32768f })
                 committed = parsed.committed
-                endOfTurn = parsed.endOfTurn
+                val partialBefore = tracker.currentPartial
                 publish(parsed.partial)
+                val hasText = tracker.currentPartial.isNotBlank() ||
+                    committed.isNotEmpty()
+                val endpointHit = endpoint.feed(
+                    rms = VoiceSilenceEndpoint.rms(buffer, read),
+                    hasText = hasText,
+                    textChanged = tracker.currentPartial != partialBefore,
+                    endOfTurn = parsed.endOfTurn,
+                )
+                if (hasText && (endpointHit ||
+                        segmentSamples > MAX_SEGMENT_SAMPLES)
+                ) {
+                    finishSegment(deliver = true)
+                    if (control.cancelled) throw CancellationException()
+                    if (control.stopRequested) break
+                    session = TinyAsrNative.sessionNew(models, language)
+                    check(session != 0L) {
+                        "voice session could not start (${TinyAsrNative.lastError()})"
+                    }
+                    publishState("")
+                }
             }
             if (control.cancelled) throw CancellationException()
             runCatching { recorder.stop() }
-            val finishJson = TinyAsrNative.sessionFinish(session)
-                ?: throw IllegalStateException(
-                    "voice recognition stopped (${TinyAsrNative.lastError()})",
-                )
-            val finished = TinyAsrEvents.apply(finishJson, committed)
-            committed = finished.committed
-            val finalText = normalize(TinyAsrEvents.joinWords(committed))
-            return finalText.ifBlank { lastPartial }
+            // Stop tap (or cap/timeout) commits the pending tail; a
+            // segment the endpoint already delivered returns null.
+            return if (session != 0L) {
+                finishSegment(deliver = false) ?: ""
+            } else {
+                ""
+            }
         } finally {
             runCatching { recorder?.stop() }
             recorder?.release()
@@ -793,6 +1016,7 @@ object OfflineVoiceManager {
     private const val LID_BUFFER_SAMPLES = SAMPLE_RATE * 3
     private const val LID_MAX_BUFFER_SAMPLES = SAMPLE_RATE * 10
     private const val SILENCE_TIMEOUT_SAMPLES = SAMPLE_RATE * 20L
-    private const val MAX_SAMPLES = SAMPLE_RATE * 120L
+    private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 120L
+    private const val MAX_SESSION_SAMPLES = SAMPLE_RATE * 600L
     private const val MAX_ZERO_READS = 50
 }

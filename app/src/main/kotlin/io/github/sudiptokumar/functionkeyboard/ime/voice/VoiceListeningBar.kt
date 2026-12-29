@@ -78,8 +78,15 @@ fun VoiceListeningBar(
             }
             is OfflineVoiceManager.State.Listening -> {
                 PulsingDot()
-                val languageName = VoiceCatalog.models
-                    .firstOrNull { it.id == state.languageId }?.nativeName ?: ""
+                val languageName = if (
+                    state.languageId == VoiceCatalog.FEATURED_BUNDLE_ID
+                ) {
+                    "English · বাংলা · हिन्दी"
+                } else {
+                    VoiceCatalog.models
+                        .firstOrNull { it.id == state.languageId }
+                        ?.nativeName ?: ""
+                }
                 SnyggText(
                     elementName = FlorisImeUi.SmartbarCandidateWordText.elementName,
                     text = state.partialText.ifBlank { "Listening… $languageName" },

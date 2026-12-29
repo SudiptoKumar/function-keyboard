@@ -820,11 +820,14 @@ class ImeController(
         }
 
         /**
-         * Offline voice mic tap (v1.4.0): start dictation, or stop it if
-         * already listening. Live partial text shows in the Smartbar
-         * listening bar; the final sentence is committed with the same
-         * spacing rule as system voice. Password fields are refused and
-         * every failure is shown plainly, never silent.
+         * Offline voice mic tap: start continuous dictation, or stop
+         * it if already listening. Gboard-like (v1.5.1): partial text
+         * composes live in the field, each segment auto-commits on a
+         * silence endpoint while listening continues for the next
+         * sentence, stop commits the pending tail, and cancel
+         * (keyboard hidden, field switched) discards only the
+         * composing partial. Password fields are refused and every
+         * failure is shown plainly, never silent.
          */
         fun toggleOfflineVoice() {
             when (OfflineVoiceManager.state.value) {
@@ -850,53 +853,126 @@ class ImeController(
                 return
             }
             // Map a pre-1.5.0 selected language to its TinyASR pack.
-            // The selected pack is the only pack used: if it is not
-            // downloaded, prompt for it instead of silently dictating
-            // with some other installed language.
+            // The selected pack (or the featured bundle) is the only
+            // voice used: if it is not downloaded, prompt for it
+            // instead of silently dictating with some other language.
             val selectedId = VoiceCatalog.migrateSelectedId(prefs.voice.language.get())
                 ?: prefs.voice.language.get()
+            val isBundle = selectedId == VoiceCatalog.FEATURED_BUNDLE_ID
             val selected = VoiceCatalog.models.firstOrNull { it.id == selectedId }
-            val model = selected?.takeIf { VoiceModelStore.isInstalled(context, it) }
-            if (model == null) {
+            val installed = if (isBundle) {
+                VoiceCatalog.featuredBundleModels().all {
+                    VoiceModelStore.isInstalled(context, it)
+                }
+            } else {
+                selected != null && VoiceModelStore.isInstalled(context, selected)
+            }
+            if (!installed) {
                 OfflineVoiceManager.showError(
-                    if (selected != null) {
-                        "${selected.englishName} voice is not downloaded yet. " +
-                            "Download it in Settings > Voice input"
-                    } else {
-                        "Download a voice language in Settings > Voice input"
+                    when {
+                        isBundle ->
+                            "English + Bangla + Hindi voice is not " +
+                                "downloaded yet. Download it in " +
+                                "Settings > Voice input"
+                        selected != null ->
+                            "${selected.englishName} voice is not downloaded yet. " +
+                                "Download it in Settings > Voice input"
+                        else ->
+                            "Download a voice language in Settings > Voice input"
                     },
                 )
                 FlorisImeService.launchSettings()
                 return
             }
             val editorToken = state.editor.info.voiceEditorToken
-            OfflineVoiceManager.start(
-                context = context,
-                model = model,
-                onFinal = { text ->
-                    if (text.isNotBlank()) {
-                        updateStateBlocking {
-                            // Commit only into the exact field dictation
-                            // started in, never a switched-to/password field.
-                            if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
-                                return@updateStateBlocking
-                            }
-                            val charBefore = state.editor
-                                .getSurroundingText(1, 0).textBefore.lastOrNull()
-                            val prepared = VoiceText.prepare(listOf(text), charBefore)
-                            if (prepared != null) {
-                                state.editor.replaceSelection(prepared, null)
-                                val newCursor = state.content.selection.min + prepared.length
-                                resetContent(
-                                    K3TextRange(newCursor, newCursor),
-                                    state.editor.getSurroundingText(50, 10),
-                                )
-                            }
-                        }
+            // Composing-segment bookkeeping: where this segment
+            // started and what sits before it, for spacing and for
+            // resyncing the content model after each auto-commit.
+            var segmentCursor = state.content.selection.min
+            var segmentCharBefore = state.editor
+                .getSurroundingText(1, 0).textBefore.lastOrNull()
+            var composingShown = false
+
+            fun discardComposing() {
+                if (!composingShown) return
+                composingShown = false
+                updateStateBlocking {
+                    state.editor.discardVoiceComposingText()
+                }
+            }
+
+            fun commitSegment(text: String) {
+                if (text.isBlank()) {
+                    discardComposing()
+                    return
+                }
+                updateStateBlocking {
+                    // Commit only into the exact field dictation
+                    // started in, never a switched-to/password field.
+                    if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
+                        return@updateStateBlocking
                     }
-                },
-                onError = { message -> OfflineVoiceManager.showError(message) },
-            )
+                    val prepared = VoiceText.prepare(
+                        listOf(text), segmentCharBefore,
+                    ) ?: return@updateStateBlocking
+                    // commitText replaces the composing partial, so
+                    // the segment lands exactly once.
+                    state.editor.commitVoiceText(prepared)
+                    composingShown = false
+                    segmentCursor += prepared.length
+                    segmentCharBefore = prepared.lastOrNull()
+                    resetContent(
+                        K3TextRange(segmentCursor, segmentCursor),
+                        state.editor.getSurroundingText(50, 10),
+                    )
+                }
+            }
+
+            val onPartial: (String) -> Unit = { text ->
+                updateStateBlocking {
+                    if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
+                        return@updateStateBlocking
+                    }
+                    val prepared = VoiceText.prepare(
+                        listOf(text), segmentCharBefore,
+                    )
+                    if (prepared == null) {
+                        if (composingShown) {
+                            composingShown = false
+                            state.editor.discardVoiceComposingText()
+                        }
+                    } else {
+                        state.editor.setVoiceComposingText(prepared)
+                        composingShown = true
+                    }
+                }
+            }
+            val onError: (String) -> Unit = { message ->
+                discardComposing()
+                OfflineVoiceManager.showError(message)
+            }
+            if (isBundle) {
+                OfflineVoiceManager.startBundle(
+                    context = context,
+                    preferredLanguage = subtypeManager?.activeSubtype
+                        ?.primaryLocale?.base?.language,
+                    onPartial = onPartial,
+                    onSegment = ::commitSegment,
+                    onFinal = ::commitSegment,
+                    onCancelled = ::discardComposing,
+                    onError = onError,
+                )
+            } else {
+                OfflineVoiceManager.start(
+                    context = context,
+                    model = selected!!,
+                    onPartial = onPartial,
+                    onSegment = ::commitSegment,
+                    onFinal = ::commitSegment,
+                    onCancelled = ::discardComposing,
+                    onError = onError,
+                )
+            }
         }
 
         override fun emitDescriptor(descriptor: K3Descriptor) {

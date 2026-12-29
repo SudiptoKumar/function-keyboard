@@ -37,4 +37,18 @@ class VoiceTextTest : FunSpec({
         VoiceText.prepare(listOf("world"), '(') shouldBe "world"
         VoiceText.prepare(listOf("world"), null) shouldBe "world"
     }
+
+    test("Bangla segment spacing between sentences") {
+        // After the Bangla danda the next sentence gets one space.
+        VoiceText.prepare(listOf("এখন ঠিক আছে।"), '।') shouldBe
+            " এখন ঠিক আছে।"
+        // After a Bangla word character too.
+        VoiceText.prepare(listOf("হচ্ছে।"), 'জ') shouldBe " হচ্ছে।"
+        // A segment starting with the danda attaches, no space.
+        VoiceText.prepare(listOf("।"), 'ে') shouldBe "।"
+        VoiceText.prepare(listOf("."), 'd') shouldBe "."
+        // English after Bangla and Bangla after English.
+        VoiceText.prepare(listOf("It works."), '।') shouldBe " It works."
+        VoiceText.prepare(listOf("কাজ হচ্ছে।"), '.') shouldBe " কাজ হচ্ছে।"
+    }
 })

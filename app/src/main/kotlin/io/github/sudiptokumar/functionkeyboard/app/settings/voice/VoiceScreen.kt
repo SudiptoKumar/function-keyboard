@@ -73,6 +73,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceLanguageModel
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.CancellationException
@@ -106,8 +107,12 @@ fun VoiceScreen() {
     var downloadError by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<VoiceLanguageModel?>(null) }
+    var deleteBundleModels by remember {
+        mutableStateOf<List<VoiceLanguageModel>?>(null)
+    }
     var testText by remember { mutableStateOf<String?>(null) }
     var testPartial by remember { mutableStateOf("") }
+    var testAccumulated by remember { mutableStateOf("") }
 
     val downloadJobs = remember { mutableStateMapOf<String, Job>() }
     val downloadProgress = remember { mutableStateMapOf<String, Float>() }
@@ -240,6 +245,110 @@ fun VoiceScreen() {
         downloadJobs[model.packId]?.cancel()
     }
 
+    // Featured bundle: one Download button fetches the helpers (once)
+    // and every missing bundle pack in order, with one overall
+    // progress bar weighted by size. Already-installed packs are
+    // skipped, so a partly installed bundle only downloads the rest.
+    val onDownloadBundle: (Set<String>) -> Unit = downloadBundle@{ installedIds ->
+        val bundleKey = VoiceCatalog.FEATURED_BUNDLE_ID
+        if (downloadJobs.containsKey(bundleKey)) return@downloadBundle
+        if (wifiOnly && !VoiceModelDownloader.isOnWifi(context)) {
+            Toast.makeText(
+                context,
+                "Wi-Fi only is on. Connect to Wi-Fi or turn it off below.",
+                Toast.LENGTH_LONG,
+            ).show()
+            return@downloadBundle
+        }
+        val missing = VoiceCatalog.featuredBundleMissing(installedIds)
+        if (missing.isEmpty()) return@downloadBundle
+        downloadProgress[bundleKey] =
+            VoiceCatalog.featuredBundleProgress(installedIds, emptyMap())
+        lateinit var job: Job
+        job = scope.launch {
+            try {
+                val helpersMissing = !VoiceModelStore.helpersInstalled(context)
+                val totalBytes = VoiceCatalog.featuredBundleTotalBytes(
+                    helpersInstalled = !helpersMissing,
+                ).toDouble()
+                var doneBytes = VoiceCatalog.featuredBundleModels()
+                    .filter { it.id in installedIds }
+                    .sumOf { it.totalBytes }.toDouble()
+                fun report(fraction: Float, currentBytes: Long) {
+                    verifying[bundleKey] = false
+                    downloadProgress[bundleKey] =
+                        ((doneBytes + fraction * currentBytes) / totalBytes)
+                            .toFloat().coerceIn(0f, 1f)
+                }
+                if (helpersMissing) {
+                    val helperBytes =
+                        VoiceCatalog.helperFiles.sumOf { it.sizeBytes }
+                    VoiceModelDownloader.downloadFiles(
+                        files = VoiceCatalog.helperFiles,
+                        targetDir = VoiceModelStore.helpersDir(context),
+                        shouldContinue = {
+                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
+                        },
+                    ) { progress ->
+                        when (progress) {
+                            is VoiceModelDownloader.Progress.Downloading ->
+                                report(progress.fraction, helperBytes)
+                            VoiceModelDownloader.Progress.Verifying ->
+                                verifying[bundleKey] = true
+                        }
+                    }
+                    doneBytes += helperBytes
+                }
+                for (model in missing) {
+                    VoiceModelDownloader.download(
+                        model = model,
+                        targetDir = VoiceModelStore.modelDir(context, model),
+                        shouldContinue = {
+                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
+                        },
+                    ) { progress ->
+                        when (progress) {
+                            is VoiceModelDownloader.Progress.Downloading ->
+                                report(progress.fraction, model.totalBytes)
+                            VoiceModelDownloader.Progress.Verifying ->
+                                verifying[bundleKey] = true
+                        }
+                    }
+                    doneBytes += model.totalBytes
+                    downloadProgress[bundleKey] =
+                        (doneBytes / totalBytes).toFloat().coerceIn(0f, 1f)
+                }
+                prefs.voice.language.set(VoiceCatalog.FEATURED_BUNDLE_ID)
+                Toast.makeText(
+                    context,
+                    "English + Bangla + Hindi voice installed",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                downloadError =
+                    "Download failed: ${e.message ?: "check connection and retry"}"
+                Toast.makeText(
+                    context,
+                    "Download failed: ${e.message ?: "check connection and retry"}",
+                    Toast.LENGTH_LONG,
+                ).show()
+            } finally {
+                if (downloadJobs[bundleKey] === job) {
+                    downloadProgress.remove(bundleKey)
+                    verifying.remove(bundleKey)
+                    downloadJobs.remove(bundleKey)
+                }
+                refreshTick++
+            }
+        }
+        downloadJobs[bundleKey] = job
+    }
+    val onCancelBundleDownload: () -> Unit = {
+        downloadJobs[VoiceCatalog.FEATURED_BUNDLE_ID]?.cancel()
+    }
+
     deleteTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -264,6 +373,36 @@ fun VoiceScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    deleteBundleModels?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { deleteBundleModels = null },
+            title = { Text("Delete English + Bangla + Hindi voice?") },
+            text = {
+                Text(
+                    "The downloaded English, Bangla and Hindi models " +
+                        "will be removed from this phone together.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = {
+                    OfflineVoiceManager.cancelSession()
+                    deleteBundleModels = null
+                    scope.launch {
+                        withContext(Dispatchers.IO) {
+                            targets.forEach { VoiceModelStore.delete(context, it) }
+                        }
+                        refreshTick++
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteBundleModels = null }) {
+                    Text("Cancel")
+                }
             },
         )
     }
@@ -342,17 +481,53 @@ fun VoiceScreen() {
             // Install state is file IO: read it off the main thread,
             // refreshed after install/delete, never in composition.
             var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+            var helpersInstalled by remember { mutableStateOf(false) }
             LaunchedEffect(refreshTick) {
-                installedIds = withContext(Dispatchers.IO) {
+                val (ids, helpers) = withContext(Dispatchers.IO) {
                     VoiceCatalog.models
                         .filter { VoiceModelStore.isInstalled(context, it) }
                         .map { it.id }
-                        .toSet()
+                        .toSet() to VoiceModelStore.helpersInstalled(context)
                 }
+                installedIds = ids
+                helpersInstalled = helpers
             }
+            // Bundle member packs live only in the featured section
+            // above, never as separate messy rows below.
             val ordered = VoiceCatalog.displayOrder(installedIds, searchQuery)
+                .filter { it.id !in VoiceCatalog.featuredBundlePackIds }
             val installedModels = ordered.filter { it.id in installedIds }
             val availableModels = ordered.filter { it.id !in installedIds }
+
+            if (VoiceCatalog.featuredBundleMatches(searchQuery)) {
+                FeaturedBundleSection(
+                    installedIds = installedIds,
+                    selected = selectedLanguage ==
+                        VoiceCatalog.FEATURED_BUNDLE_ID,
+                    progress = downloadProgress[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ],
+                    verifying = verifying[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true,
+                    helpersInstalled = helpersInstalled,
+                    onSelect = {
+                        scope.launch {
+                            prefs.voice.language.set(
+                                VoiceCatalog.FEATURED_BUNDLE_ID,
+                            )
+                        }
+                    },
+                    onDownload = { onDownloadBundle(installedIds) },
+                    onCancel = onCancelBundleDownload,
+                    onDelete = {
+                        deleteBundleModels =
+                            VoiceCatalog.featuredBundleDeleteModels(
+                                installedIds,
+                            )
+                    },
+                )
+            }
 
             TextField(
                 modifier = Modifier.fillMaxWidth(),
@@ -410,7 +585,9 @@ fun VoiceScreen() {
                     onDelete = { model -> deleteTarget = model },
                 )
             }
-            if (ordered.isEmpty()) {
+            if (ordered.isEmpty() &&
+                !VoiceCatalog.featuredBundleMatches(searchQuery)
+            ) {
                 SegmentedListColumn {
                     Preference(
                         shapes = ListItemDefaults.segmentedShapes(0, 1),
@@ -470,16 +647,24 @@ fun VoiceScreen() {
                             OfflineVoiceManager.stop()
                             return@Preference
                         }
+                        val isBundle = selectedLanguage ==
+                            VoiceCatalog.FEATURED_BUNDLE_ID
                         val selected = VoiceCatalog.models
                             .firstOrNull { it.id == selectedLanguage }
                         val model = selected?.takeIf { it.id in installedIds }
-                        if (model == null) {
+                        val bundleReady = isBundle &&
+                            VoiceCatalog.featuredBundleInstalled(installedIds)
+                        if (!bundleReady && model == null) {
                             Toast.makeText(
                                 context,
-                                if (selected != null) {
-                                    "Download ${selected.englishName} voice first"
-                                } else {
-                                    "Download a voice language first"
+                                when {
+                                    isBundle ->
+                                        "Download English + Bangla + Hindi " +
+                                            "voice first"
+                                    selected != null ->
+                                        "Download ${selected.englishName} voice first"
+                                    else ->
+                                        "Download a voice language first"
                                 },
                                 Toast.LENGTH_LONG,
                             ).show()
@@ -491,19 +676,65 @@ fun VoiceScreen() {
                         }
                         testText = null
                         testPartial = ""
-                        OfflineVoiceManager.start(
-                            context = context,
-                            model = model,
-                            onPartial = { testPartial = it },
-                            onFinal = { text ->
-                                testText = text.ifBlank { "(nothing heard)" }
-                                testPartial = ""
-                            },
-                            onError = { message ->
-                                testText = message
-                                testPartial = ""
-                            },
-                        )
+                        testAccumulated = ""
+                        // Segments auto-append while listening continues,
+                        // same as dictation into a field; stop appends
+                        // the pending tail, cancel keeps finished
+                        // segments and drops only the partial.
+                        fun appendTest(segment: String) {
+                            val prepared = VoiceText.prepare(
+                                listOf(segment),
+                                testAccumulated.lastOrNull(),
+                            ) ?: return
+                            testAccumulated += prepared
+                            testPartial = testAccumulated
+                        }
+                        val onTestPartial: (String) -> Unit = { partial ->
+                            val prepared = VoiceText.prepare(
+                                listOf(partial),
+                                testAccumulated.lastOrNull(),
+                            )
+                            testPartial = if (prepared == null) {
+                                testAccumulated
+                            } else {
+                                testAccumulated + prepared
+                            }
+                        }
+                        val onTestFinal: (String) -> Unit = { text ->
+                            appendTest(text)
+                            testText = testAccumulated
+                                .ifBlank { "(nothing heard)" }
+                            testPartial = ""
+                        }
+                        val onTestError: (String) -> Unit = { message ->
+                            testText = message
+                            testPartial = ""
+                        }
+                        if (bundleReady) {
+                            OfflineVoiceManager.startBundle(
+                                context = context,
+                                preferredLanguage = null,
+                                onPartial = onTestPartial,
+                                onSegment = ::appendTest,
+                                onFinal = onTestFinal,
+                                onCancelled = {
+                                    testPartial = testAccumulated
+                                },
+                                onError = onTestError,
+                            )
+                        } else {
+                            OfflineVoiceManager.start(
+                                context = context,
+                                model = model!!,
+                                onPartial = onTestPartial,
+                                onSegment = ::appendTest,
+                                onFinal = onTestFinal,
+                                onCancelled = {
+                                    testPartial = testAccumulated
+                                },
+                                onError = onTestError,
+                            )
+                        }
                     },
                 )
             }
@@ -544,21 +775,11 @@ private fun VoiceLanguageRow(
                     when {
                         verifying -> "Verifying…"
                         progress != null -> "Downloading ${(progress * 100).toInt()}%"
-                        installed ->
-                            "Installed · ${model.sizeLabel} · " +
-                                "${model.modeLabel} · ${model.qualityLabel}"
-                        else ->
-                            "${model.sizeLabel} · ${model.modeLabel} · " +
-                                model.qualityLabel
+                        installed -> "Installed · ${model.sizeLabel}"
+                        else -> model.sizeLabel
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (model.isMultiLanguage) {
-                    Text(
-                        "One download, auto language detection on this phone",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
                 if (progress != null) {
                     LinearProgressIndicator(
                         progress = { progress.coerceIn(0f, 1f) },
@@ -636,5 +857,113 @@ private fun VoiceLanguageGroup(
                 onDelete = { onDelete(model) },
             )
         }
+    }
+}
+
+/**
+ * Featured "English + Bangla + Hindi" section, pinned at the top of
+ * the voice list (Karn v1.5.1). One row, one Download button for all
+ * three packs together, total size, one overall progress bar, and
+ * Installed/Delete together. Same segmented design as every row.
+ */
+@Composable
+private fun FeaturedBundleSection(
+    installedIds: Set<String>,
+    selected: Boolean,
+    progress: Float?,
+    verifying: Boolean,
+    helpersInstalled: Boolean,
+    onSelect: () -> Unit,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val installed = VoiceCatalog.featuredBundleInstalled(installedIds)
+    val partlyInstalled = !installed &&
+        VoiceCatalog.featuredBundleDeleteModels(installedIds).isNotEmpty()
+    val sizeLabel = VoiceCatalog.featuredBundleSizeLabel(helpersInstalled)
+    SegmentedListColumn(title = "Recommended") {
+        SegmentedListItem(
+            onClick = { if (installed) onSelect() },
+            shapes = ListItemDefaults.segmentedShapes(0, 1),
+            verticalAlignment = Alignment.CenterVertically,
+            leadingContent = {
+                androidx.compose.material3.RadioButton(
+                    selected = installed && selected,
+                    onClick = if (installed) onSelect else null,
+                    enabled = installed,
+                )
+            },
+            content = {
+                Text(VoiceCatalog.FEATURED_BUNDLE_TITLE)
+            },
+            supportingContent = {
+                Column {
+                    Text(
+                        when {
+                            verifying -> "Verifying…"
+                            progress != null ->
+                                "Downloading ${(progress * 100).toInt()}%"
+                            installed -> "Installed · $sizeLabel"
+                            partlyInstalled -> "Partly installed · $sizeLabel"
+                            else -> sizeLabel
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress.coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                        )
+                    }
+                }
+            },
+            trailingContent = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    when {
+                        progress != null -> {
+                            TextButton(onClick = onCancel) { Text("Cancel") }
+                        }
+                        installed -> {
+                            androidx.compose.material3.Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Installed",
+                            )
+                            TextButton(onClick = onDelete) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Delete",
+                                )
+                            }
+                        }
+                        else -> {
+                            Button(onClick = onDownload) {
+                                androidx.compose.material3.Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = null,
+                                )
+                                Text(
+                                    text = "Download",
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                            }
+                            if (partlyInstalled) {
+                                TextButton(onClick = onDelete) {
+                                    androidx.compose.material3.Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "Delete",
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        )
     }
 }

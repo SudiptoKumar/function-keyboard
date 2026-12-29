@@ -39,9 +39,13 @@ object VoiceText {
         // Space after a word character or closing punctuation, so
         // dictating after "end." gives "end. Start", never "end.Start".
         // No space after whitespace or opening punctuation.
+        // A segment that itself starts with closing punctuation
+        // (including the Bangla danda) attaches to the text before
+        // it, never after a space: "কাজ হচ্ছে।" stays one sentence.
+        if (text.first() in ".,!?;:%)]}।") return text
         val needsSpace = charBeforeCursor != null && (
             charBeforeCursor.isLetterOrDigit() ||
-                charBeforeCursor in ".,!?;:%)]}" ||
+                charBeforeCursor in ".,!?;:%)]}।" ||
                 charBeforeCursor.category == CharCategory.SURROGATE
             )
         return if (needsSpace) " $text" else text

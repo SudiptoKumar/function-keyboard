@@ -149,6 +149,32 @@ open class ImeEditor(
         ic.setSelection(start, end)
     }
 
+    /**
+     * Live dictation partial as composing text in the field itself
+     * (Gboard-like), replacing the previous composing partial.
+     */
+    fun setVoiceComposingText(text: String) {
+        val ic = ic.get() ?: return
+        ic.setComposingText(text, 1)
+    }
+
+    /**
+     * Commits a finished dictation segment, replacing the composing
+     * partial. Deliberately no finishComposingText first: finishing
+     * would keep the partial and then duplicate it with the segment.
+     */
+    fun commitVoiceText(text: String) {
+        val ic = ic.get() ?: return
+        ic.commitText(text, 1)
+    }
+
+    /** Discards only the composing partial (dictation cancelled). */
+    fun discardVoiceComposingText() {
+        val ic = ic.get() ?: return
+        ic.setComposingText("", 1)
+        ic.finishComposingText()
+    }
+
     fun finishComposingText() {
         val ic = ic.get() ?: return
         ic.finishComposingText()

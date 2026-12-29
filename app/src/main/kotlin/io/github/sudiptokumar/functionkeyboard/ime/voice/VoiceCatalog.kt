@@ -698,6 +698,89 @@ object VoiceCatalog {
     fun byId(id: String): VoiceLanguageModel? = models.firstOrNull { it.id == id }
 
     /**
+     * Featured bundle (Karn v1.5.1): "English + Bangla + Hindi" as one
+     * section. No single TinyASR pack covers all three, so the bundle
+     * is the main English pack, the Bangla pack and the Hindi pack,
+     * downloaded, shown and deleted together. Dictation with the
+     * bundle selected picks the spoken language on-device.
+     */
+    const val FEATURED_BUNDLE_ID = "en-bn-hi"
+    const val FEATURED_BUNDLE_TITLE = "English + Bangla + Hindi"
+    val featuredBundleLanguages: List<String> = listOf("en", "bn", "hi")
+    val featuredBundlePackIds: List<String> =
+        listOf("en-es-it-pt", "bn", "hi-mr-ur")
+
+    fun featuredBundleModels(): List<VoiceLanguageModel> =
+        featuredBundlePackIds.mapNotNull { byId(it) }
+
+    /** Pack that speaks [code] inside the bundle, or null. */
+    fun featuredBundlePackFor(code: String): VoiceLanguageModel? {
+        val index = featuredBundleLanguages.indexOf(code.lowercase())
+        if (index < 0) return null
+        return byId(featuredBundlePackIds[index])
+    }
+
+    /** Total download size; helpers count only when not installed. */
+    fun featuredBundleTotalBytes(helpersInstalled: Boolean): Long =
+        featuredBundleModels().sumOf { it.totalBytes } +
+            if (helpersInstalled) 0L else helperFiles.sumOf { it.sizeBytes }
+
+    fun featuredBundleSizeLabel(helpersInstalled: Boolean): String =
+        String.format(
+            Locale.US, "%.1f MB",
+            featuredBundleTotalBytes(helpersInstalled) / 1_000_000.0,
+        )
+
+    fun featuredBundleMissing(installedIds: Set<String>): List<VoiceLanguageModel> =
+        featuredBundleModels().filter { it.id !in installedIds }
+
+    fun featuredBundleInstalled(installedIds: Set<String>): Boolean =
+        featuredBundleMissing(installedIds).isEmpty()
+
+    /** Installed bundle packs, deleted together from the one section. */
+    fun featuredBundleDeleteModels(
+        installedIds: Set<String>,
+    ): List<VoiceLanguageModel> =
+        featuredBundleModels().filter { it.id in installedIds }
+
+    /**
+     * Overall bundle download progress, weighted by pack size so the
+     * one progress bar moves evenly across all three packs. Installed
+     * packs count as complete; [progressByPackId] holds the live
+     * fraction of each pack still downloading.
+     */
+    fun featuredBundleProgress(
+        installedIds: Set<String>,
+        progressByPackId: Map<String, Float>,
+    ): Float {
+        val packs = featuredBundleModels()
+        val total = packs.sumOf { it.totalBytes }
+        if (total <= 0L) return 0f
+        var done = 0.0
+        for (pack in packs) {
+            val fraction = when {
+                pack.id in installedIds -> 1.0
+                else -> (progressByPackId[pack.packId] ?: 0f)
+                    .coerceIn(0f, 1f).toDouble()
+            }
+            done += pack.totalBytes * fraction
+        }
+        return (done / total).toFloat().coerceIn(0f, 1f)
+    }
+
+    /** The featured section answers searches for its three languages. */
+    fun featuredBundleMatches(query: String): Boolean {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) return true
+        val haystacks = listOf(
+            FEATURED_BUNDLE_TITLE.lowercase(),
+            "english", "bangla", "bengali", "hindi",
+            "বাংলা", "हिन्दी", "हिंदी",
+        ) + featuredBundleLanguages
+        return haystacks.any { it.contains(q) || q == it }
+    }
+
+    /**
      * Maps a v1.4.2 selected language id (for example "hi", "en") to the
      * TinyASR pack that covers it, preferring the Bangla pack for "bn"
      * and the English + Spanish + Italian + Portuguese pack for "en".
