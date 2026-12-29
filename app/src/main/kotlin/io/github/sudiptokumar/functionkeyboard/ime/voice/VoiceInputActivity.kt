@@ -67,8 +67,8 @@ object VoiceText {
 /** Bangla/Hindi vowel signs, virama, nukta and other combining marks. */
 internal fun Char.isCombiningMark(): Boolean =
     category == CharCategory.NON_SPACING_MARK ||
-        category == CharCategory.SPACING_MARK ||
-        category == CharCategory.COMBINING_SPACING_MARK
+        category == CharCategory.COMBINING_SPACING_MARK ||
+        category == CharCategory.ENCLOSING_MARK
 
 /**
  * Karn v1.2.3: "Voice not working it's ok?" — it was not.
