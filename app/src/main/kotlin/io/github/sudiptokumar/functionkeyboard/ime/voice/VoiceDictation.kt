@@ -323,17 +323,18 @@ internal class VoiceSpeechOnset {
      */
     fun feed(rms: Double): Boolean {
         if (rms > maxRms) maxRms = rms
-        val speechLike = rms > threshold
-        if (speechLike) {
-            speechSeen = true
+        // The floor is the quietest level heard so far, learned
+        // before judging this chunk: a loud room's constant noise
+        // establishes its own floor instead of reading as speech,
+        // and speech itself (louder than the floor) never raises it.
+        val floor = noiseFloor
+        noiseFloor = if (floor == null) {
+            rms
         } else {
-            val floor = noiseFloor
-            noiseFloor = if (floor == null) {
-                rms
-            } else {
-                minOf(rms, floor * 1.02 + 1.0)
-            }
+            minOf(rms, floor * 1.02 + 1.0)
         }
+        val speechLike = rms > threshold
+        if (speechLike) speechSeen = true
         return speechLike
     }
 
