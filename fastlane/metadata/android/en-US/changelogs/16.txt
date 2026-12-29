@@ -1,0 +1,1 @@
+1.5.3: Recommended voice card is compact again, same size as other voice rows. Offline voice runs lighter so listening does not freeze the keyboard, and typing suggestions are faster and smoother.

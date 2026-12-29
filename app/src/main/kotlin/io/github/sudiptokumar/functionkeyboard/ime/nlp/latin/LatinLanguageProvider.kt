@@ -31,6 +31,9 @@ import io.github.sudiptokumar.functionkeyboard.lib.android.readText
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -157,7 +160,14 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
         if (typedWord.any { !it.isLetter() && it != '\'' }) return emptyList()
         val dict = ensureDictionaryLoaded() ?: return emptyList()
         applyLearningGate(dict)
-        return dict.suggestWords(typedWord.lowercase(), maxCandidateCount)
+        // Cooperative cancellation (round 10 M6): a superseded
+        // keystroke search aborts inside the dictionary loops.
+        val searchContext = currentCoroutineContext()
+        searchContext.ensureActive()
+        return dict.suggestWords(
+            typedWord.lowercase(), maxCandidateCount,
+            isCancelled = { !searchContext.isActive },
+        )
             .filter { suggestion ->
                 suggestion.word !in removedWords &&
                     (allowPossiblyOffensive ||
@@ -217,7 +227,11 @@ class LatinLanguageProvider(context: Context) : SpellingProvider, SuggestionProv
     fun autocorrect(typedWord: String, isPrivateSession: Boolean = false): String? {
         val dict = dictionary ?: return null
         applyLearningGate(dict)
-        val correction = AutocorrectRules.correctionFor(typedWord, dict)
+        // Separator path, main thread: cache/distance-1 only,
+        // never the quadratic distance-2 search (round 10 M6).
+        val correction = AutocorrectRules.correctionFor(
+            typedWord, dict, allowDistance2 = false,
+        )
         if (correction == null && !isPrivateSession && learningEnabled()) {
             val lower = typedWord.lowercase()
             // Only words the dictionary does not already know well need

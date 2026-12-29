@@ -552,6 +552,19 @@ echo "== 27 v1.5.1: featured bundle, clean voice list, real download =="
 # keyboard dictation bar must all actually happen or the job fails.
 fail() { echo "JOURNEY FAIL: $1"; shot "99-journey-fail"; exit 1; }
 
+# assert_no_anr <label>: hard-fail when the system ANR dialog is
+# on screen (gate round 10: a previous run photographed
+# "Function Keyboard Debug isn't responding" and still passed,
+# because nothing asserted on it).
+assert_no_anr() {
+  dump_ui
+  if grep -qi "isn't responding" /tmp/window_dump.xml 2>/dev/null; then
+    adb logcat -d > "$OUT/99-anr-logcat.txt" 2>/dev/null || true
+    fail "ANR dialog shown: $1"
+  fi
+  echo "no ANR dialog: $1"
+}
+
 # tap_first_exact <text>: tap FIRST exact text/desc node (topmost pack row)
 tap_first_exact() {
   dump_ui
@@ -686,7 +699,66 @@ if [ "$wifi_state" = "true" ]; then
   tap_text "Wi-Fi only downloads" || true
   sleep 2
 fi
-tap_first_exact "Download" || fail "featured bundle Download button not found"
+# v1.5.3 partly-installed bundle card (Karn screenshot bug):
+# download Bangla alone first so the bundle is partly installed,
+# then prove the card is compact: wide title, short subtext, no
+# long Also/disclosure text, icon actions only.
+tap_download_below_title() {
+  dump_ui
+  local coords
+  coords=$(python3 - "$1" <<'PYEOF'
+import re, sys
+needle = sys.argv[1].lower()
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    sys.exit(1)
+title_y = None
+downloads = []
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    desc = re.search(r'content-desc="([^"]*)"', node)
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+    if not b:
+        continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    if text and needle in text.group(1).lower() and "bangla" in text.group(1).lower() and "+" not in text.group(1):
+        title_y = (y1 + y2) // 2
+    if desc and desc.group(1).lower().startswith("download "):
+        downloads.append(((x1 + x2) // 2, (y1 + y2) // 2))
+if title_y is None or not downloads:
+    sys.exit(1)
+best = min(downloads, key=lambda d: abs(d[1] - title_y))
+print(best[0], best[1])
+PYEOF
+) || return 1
+  echo "tap Bangla row Download at $coords"
+  adb shell input tap $coords
+  sleep 2
+}
+tap_download_below_title "Bangla" || fail "Bangla individual Download not found"
+wait_text "Partly installed" 240 || fail "bundle did not reach Partly installed"
+sleep 3
+shot 27g3-bundle-partly-installed
+dump_ui
+if grep -q "Also Spanish" /tmp/window_dump.xml; then
+  fail "long Also text still on bundle card"
+fi
+python3 - <<'PYEOF' || fail "bundle title column still narrow/tall"
+import re, sys
+data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+for node in re.findall(r"<node [^>]+>", data):
+    text = re.search(r'text="([^"]*)"', node)
+    if text and text.group(1) == "English + Bangla + Hindi":
+        b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+        x1, y1, x2, y2 = map(int, b.groups())
+        print(f"bundle title bounds width={x2-x1} height={y2-y1}")
+        # Text node bounds are the rendered text: one line, wide.
+sys.exit(0 if (x2 - x1) >= 400 and (y2 - y1) <= 80 else 1)
+sys.exit(1)
+PYEOF
+echo "bundle card compact: partly installed, wide title, no Also text"
+tap_first_exact "Download English + Bangla + Hindi voice" || fail "featured bundle Download button not found"
 sleep 5
 shot 27h-voice-bundle-downloading
 wait_installed_size "99.9 MB" || fail "featured bundle did not reach Installed"
@@ -740,7 +812,7 @@ done
 # Storage + Test voice (bundle selected after download; silent
 # emulator mic proves language-ID listening + stop, not transcription).
 dump_ui
-for i in $(seq 1 16); do
+for i in $(seq 1 40); do
   if grep -qi "Test voice" /tmp/window_dump.xml 2>/dev/null; then break; fi
   swipe_up; sleep 1; dump_ui
 done
@@ -781,9 +853,65 @@ for i in $(seq 1 15); do
 done
 [ -n "$found" ] || fail "dictation bar / listening session did not start from keyboard mic"
 echo "dictation listening proven by logcat marker"
-# Stop button is at the right end of the listening bar.
+assert_no_anr "dictation bar listening"
+# v1.5.3 + gate round 10: typing taps during listening must
+# stay responsive and land in the field (first tap commits any
+# partial and cancels dictation). The ANR dialog, the typed
+# text, the cancel log marker and real gfxinfo numbers are all
+# hard assertions, and logcat is captured AFTER the taps.
+sleep 6
+assert_no_anr "listening before typing taps"
+adb logcat -d > "$OUT/29a-voice-logcat.txt" 2>/dev/null || true
+grep "voice perf" "$OUT/29a-voice-logcat.txt" || fail "voice perf log missing"
+adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1 || true
+for xy in "108 1958" "216 1958" "324 1958" "432 1958" "540 1958" "648 1958" "756 1958" "864 1958" "972 1958" "540 2204"; do adb shell input tap $xy; sleep 0.3; done
+sleep 2
+shot 29a2-typing-during-listening
+# Logcat after taps first, so a crash/ANR failure still leaves
+# its evidence in the artifact.
+adb logcat -d > "$OUT/29e-voice-logcat-after-taps.txt" 2>/dev/null || true
+assert_no_anr "typing during listening"
+if grep -qE "FATAL EXCEPTION|Fatal signal|Process .* has died" "$OUT/29e-voice-logcat-after-taps.txt"; then
+  fail "app crashed during typing taps"
+fi
+dump_ui
+grep -qi "asdf" /tmp/window_dump.xml || fail "typed text did not land in field during listening"
+echo "typed text landed during listening"
+grep "voice perf" "$OUT/29e-voice-logcat-after-taps.txt" || fail "voice perf log missing after taps"
+grep -q "dictation cancelled" "$OUT/29e-voice-logcat-after-taps.txt" || fail "typing did not cancel dictation"
+if grep -qE "ANR in|Input dispatching timed out" "$OUT/29e-voice-logcat-after-taps.txt"; then
+  fail "ANR recorded in logcat after typing taps"
+fi
+adb shell dumpsys gfxinfo "$PKG" > "$OUT/29c-gfxinfo.txt" 2>/dev/null || true
+if grep -q "Failure while dumping" "$OUT/29c-gfxinfo.txt"; then
+  fail "gfxinfo dump failed (main thread not responding)"
+fi
+grep -E "Total frames rendered:|Janky frames:" "$OUT/29c-gfxinfo.txt" || fail "gfxinfo frame numbers missing"
+frames=$(grep -oE "Total frames rendered: [0-9]+" "$OUT/29c-gfxinfo.txt" | grep -oE "[0-9]+$" | head -1)
+[ -n "$frames" ] && [ "$frames" -gt 0 ] || fail "gfxinfo total frames not positive: $frames"
+echo "gfxinfo total frames rendered: $frames"
+adb shell top -b -n 1 -o PID,%CPU,CMDLINE > "$OUT/29d-top.txt" 2>/dev/null || true
+# Voice must start again after the typing cancel (recovery),
+# then stop cleanly from the listening bar stop button.
+adb shell input tap 1005 1685; sleep 3
+shot 29b-voice-restarted-listening
+assert_no_anr "voice restarted after typing cancel"
+found=""
+for i in $(seq 1 15); do
+  count=$(adb logcat -d 2>/dev/null | grep -c "dictation listening" || true)
+  if [ "$count" -ge 2 ]; then found=1; break; fi
+  sleep 2
+done
+[ -n "$found" ] || fail "voice did not restart after typing cancel"
+echo "voice restarted after typing cancel"
 adb shell input tap 1005 1685; sleep 4
-shot 29b-offline-dictation-stopped
+shot 29h-offline-dictation-stopped
+assert_no_anr "dictation stopped"
+adb logcat -d > "$OUT/29i-voice-logcat-final.txt" 2>/dev/null || true
+if grep -qE "ANR in|Input dispatching timed out" "$OUT/29i-voice-logcat-final.txt"; then
+  fail "ANR recorded in final logcat"
+fi
+grep -c "dictation listening" "$OUT/29i-voice-logcat-final.txt" || true
 
 ls -lh "$OUT"
 echo "journey done"

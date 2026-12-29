@@ -1,0 +1,1 @@
+1.5.2: Single language voice options: English, Bangla or Hindi each alone, beside the combined section. Fixed a freeze when starting bundle voice: only one voice pack loads at a time, chosen by your keyboard language, never blocking typing.

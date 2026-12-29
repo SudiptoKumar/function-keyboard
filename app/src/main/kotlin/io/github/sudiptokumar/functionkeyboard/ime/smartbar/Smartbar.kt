@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +71,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceListeningBar
 import io.github.sudiptokumar.functionkeyboard.nlpManager
 import dev.patrickgold.jetpref.datastore.model.collectAsState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import io.github.sudiptokumar.functionkeyboard.lib.android.AndroidVersion
 import io.github.sudiptokumar.functionkeyboard.lib.compose.horizontalTween
@@ -162,7 +165,13 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
     val nlpManager by context.nlpManager()
     val scope = rememberCoroutineScope()
 
-    val imeState by imeController.activeState.collectAsState()
+    // Only incognito is read here (v1.5.3): collecting the whole
+    // IME state recomposed the Smartbar on every keystroke.
+    val isIncognitoMode by remember {
+        imeController.activeState
+            .map { it.flags.isIncognitoMode }
+            .distinctUntilChanged()
+    }.collectAsState(initial = false)
     val inlineSuggestions by NlpInlineAutofill.suggestions.collectAsState()
     LaunchedEffect(inlineSuggestions) {
         nlpManager.autoExpandCollapseSmartbarActions(null, inlineSuggestions)
@@ -212,7 +221,6 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
             }
             val incognitoIcon = ImageVector.vectorResource(id = R.drawable.ic_incognito)
             val incognitoDisplayMode = prefs.keyboard.incognitoDisplayMode.collectAsState()
-            val isIncognitoMode = imeState.flags.isIncognitoMode
             val icon = if (isIncognitoMode) {
                 when (incognitoDisplayMode.value) {
                     IncognitoDisplayMode.REPLACE_SHARED_ACTIONS_TOGGLE -> incognitoIcon

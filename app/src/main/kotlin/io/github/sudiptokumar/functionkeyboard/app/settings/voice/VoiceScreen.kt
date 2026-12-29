@@ -28,12 +28,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.KeyboardVoice
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.patrickgold.jetpref.datastore.model.collectAsState
 import dev.patrickgold.jetpref.datastore.ui.Preference
@@ -243,7 +247,8 @@ fun VoiceScreen() {
         refreshTick++
     }
 
-    val onDownload: (VoiceLanguageModel) -> Unit = download@{ model ->
+    val onDownload: (VoiceLanguageModel, String) -> Unit =
+        download@{ model, selectionId ->
         if (wifiOnly && !VoiceModelDownloader.isOnWifi(context)) {
             Toast.makeText(
                 context,
@@ -258,6 +263,7 @@ fun VoiceScreen() {
             wifiOnly = { prefs.voice.downloadWifiOnly.get() },
             getSelection = { prefs.voice.language.get() },
             setSelection = { prefs.voice.language.set(it) },
+            selectionId = selectionId,
         )
         if (!started) {
             Toast.makeText(
@@ -455,11 +461,6 @@ fun VoiceScreen() {
             // above, never as separate messy rows below, except a
             // search for an extra pack language (Spanish, Urdu...)
             // shows that pack row so nothing is hidden.
-            val ordered = VoiceCatalog.visibleModels(
-                installedIds, searchQuery,
-            )
-            val installedModels = ordered.filter { it.id in installedIds }
-            val availableModels = ordered.filter { it.id !in installedIds }
 
             if (VoiceCatalog.featuredBundleMatches(searchQuery)) {
                 FeaturedBundleSection(
@@ -468,10 +469,13 @@ fun VoiceScreen() {
                         VoiceCatalog.FEATURED_BUNDLE_ID,
                     progress = downloadProgress[
                         VoiceCatalog.FEATURED_BUNDLE_ID
-                    ],
+                    ] ?: VoiceCatalog.featuredBundlePackIds
+                        .mapNotNull { downloadProgress[it] }
+                        .maxOrNull(),
                     verifying = verifying[
                         VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true,
+                    ] == true || VoiceCatalog.featuredBundlePackIds
+                        .any { verifying[it] == true },
                     // Cross-row (round 8 low): a member pack
                     // deleting blocks bundle select too, and
                     // the bundle row shows the delete.
@@ -527,53 +531,139 @@ fun VoiceScreen() {
                 ),
             )
 
-            if (installedModels.isNotEmpty()) {
-                VoiceLanguageGroup(
-                    title = "Installed",
-                    models = installedModels,
-                    installedIds = installedIds,
-                    selectedLanguage = selectedLanguage,
-                    downloadProgress = downloadProgress,
-                    verifying = verifying,
-                    deleting = deleting,
-                    deleteWaiting = deleteWaiting,
-                    bundleDeleteWaiting = deleteWaiting[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true,
-                    onSelect = { model ->
-                        scope.launch { prefs.voice.language.set(model.id) }
-                    },
-                    onDownload = onDownload,
-                    onCancel = onCancelDownload,
-                    onDelete = { model -> deleteTarget = model },
-                )
+            // Every language individual (Karn v1.5.2): all 73
+            // languages as their own row under the bundle.
+            // Underlying pack shared/deduped, Installed syncs
+            // across every language in the same pack and with
+            // the bundle. English, Bangla, Hindi first.
+            val singleOptions = VoiceCatalog.singleLanguageOptions
+                .filter {
+                    VoiceCatalog.singleLanguageMatches(it, searchQuery)
+                }
+            val installedOptions = singleOptions.filter { option ->
+                VoiceCatalog.singleLanguageModel(option)
+                    ?.id in installedIds
             }
-            if (availableModels.isNotEmpty()) {
-                VoiceLanguageGroup(
-                    title = if (installedModels.isEmpty()) {
-                        stringRes(R.string.pref__voice__languages__title)
+            val availableOptions = singleOptions.filter { option ->
+                VoiceCatalog.singleLanguageModel(option)
+                    ?.id !in installedIds
+            }
+            @Composable
+            fun IndividualGroup(
+                title: String,
+                options: List<VoiceCatalog.SingleLanguageOption>,
+            ) {
+                SegmentedListColumn(title = title) {
+                    options.forEachIndexed { index, option ->
+                        val model =
+                            VoiceCatalog.singleLanguageModel(option)
+                        if (model != null) {
+                            VoiceLanguageRow(
+                                model = model,
+                                shapes = ListItemDefaults
+                                    .segmentedShapes(
+                                        index, options.size,
+                                    ),
+                                installed = model.id in installedIds,
+                                selected = selectedLanguage ==
+                                    VoiceCatalog
+                                        .selectionIdFor(option.code),
+                                progress =
+                                    downloadProgress[model.packId]
+                                        ?: if (model.packId in
+                                            VoiceCatalog
+                                                .featuredBundlePackIds
+                                        ) {
+                                            downloadProgress[
+                                                VoiceCatalog
+                                                    .FEATURED_BUNDLE_ID
+                                            ]
+                                        } else {
+                                            null
+                                        },
+                                verifying =
+                                    verifying[model.packId] == true ||
+                                        (model.packId in VoiceCatalog
+                                            .featuredBundlePackIds &&
+                                            verifying[
+                                                VoiceCatalog
+                                                    .FEATURED_BUNDLE_ID
+                                            ] == true),
+                                deleting = VoiceSelectGate
+                                    .memberSelectBlocked(
+                                        deletingKeys = deleting
+                                            .filterValues { it }.keys,
+                                        packId = model.packId,
+                                        bundleId = VoiceCatalog
+                                            .FEATURED_BUNDLE_ID,
+                                        bundlePackIds = VoiceCatalog
+                                            .featuredBundlePackIds,
+                                    ),
+                                deleteWaiting =
+                                    deleteWaiting[model.packId] ==
+                                        true ||
+                                        (deleteWaiting[
+                                            VoiceCatalog
+                                                .FEATURED_BUNDLE_ID
+                                        ] == true &&
+                                            model.packId in VoiceCatalog
+                                                .featuredBundlePackIds),
+                                displayTitle = option.title,
+                                onSelect = {
+                                    scope.launch {
+                                        prefs.voice.language.set(
+                                            VoiceCatalog
+                                                .selectionIdFor(
+                                                    option.code,
+                                                ),
+                                        )
+                                    }
+                                },
+                                onDownload = {
+                                    onDownload(
+                                        model,
+                                        VoiceCatalog
+                                            .selectionIdFor(
+                                                option.code,
+                                            ),
+                                    )
+                                },
+                                onCancel = {
+                                    if (downloadProgress[
+                                            model.packId
+                                        ] == null &&
+                                        downloadProgress[
+                                            VoiceCatalog
+                                                .FEATURED_BUNDLE_ID
+                                        ] != null
+                                    ) {
+                                        onCancelBundleDownload()
+                                    } else {
+                                        onCancelDownload(model)
+                                    }
+                                },
+                                onDelete = {
+                                    deleteTarget = model
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (installedOptions.isNotEmpty()) {
+                IndividualGroup("Installed", installedOptions)
+            }
+            if (availableOptions.isNotEmpty()) {
+                IndividualGroup(
+                    if (installedOptions.isEmpty()) {
+                        "All languages"
                     } else {
                         "Available to download"
                     },
-                    models = availableModels,
-                    installedIds = installedIds,
-                    selectedLanguage = selectedLanguage,
-                    downloadProgress = downloadProgress,
-                    verifying = verifying,
-                    deleting = deleting,
-                    deleteWaiting = deleteWaiting,
-                    bundleDeleteWaiting = deleteWaiting[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true,
-                    onSelect = { model ->
-                        scope.launch { prefs.voice.language.set(model.id) }
-                    },
-                    onDownload = onDownload,
-                    onCancel = onCancelDownload,
-                    onDelete = { model -> deleteTarget = model },
+                    availableOptions,
                 )
             }
-            if (ordered.isEmpty() &&
+            if (singleOptions.isEmpty() &&
                 !VoiceCatalog.featuredBundleMatches(searchQuery)
             ) {
                 SegmentedListColumn {
@@ -639,8 +729,12 @@ fun VoiceScreen() {
                         }
                         val isBundle = selectedLanguage ==
                             VoiceCatalog.FEATURED_BUNDLE_ID
-                        val selected = VoiceCatalog.models
-                            .firstOrNull { it.id == selectedLanguage }
+                        val selectedOption = VoiceCatalog
+                            .individualOptionForSelection(
+                                selectedLanguage,
+                            )
+                        val selected = VoiceCatalog
+                            .modelForSelection(selectedLanguage)
                         val model = selected?.takeIf { it.id in installedIds }
                         val bundleReady = isBundle &&
                             VoiceCatalog.featuredBundleInstalled(installedIds)
@@ -652,7 +746,11 @@ fun VoiceScreen() {
                                         "Download English + Bangla + Hindi " +
                                             "voice first"
                                     selected != null ->
-                                        "Download ${selected.englishName} voice first"
+                                        "Download " +
+                                            (selectedOption
+                                                ?.englishName
+                                                ?: selected.englishName) +
+                                            " voice first"
                                     else ->
                                         "Download a voice language first"
                                 },
@@ -790,6 +888,8 @@ fun VoiceScreen() {
                             OfflineVoiceManager.start(
                                 context = context,
                                 model = model!!,
+                                preferredLanguage =
+                                    selectedOption?.code,
                                 onPartial = onTestPartial,
                                 onSegment = ::appendTest,
                                 onFinal = onTestFinal,
@@ -823,6 +923,70 @@ fun VoiceScreen() {
     }
 }
 
+/**
+ * Compact row actions (Karn v1.5.3): icon buttons only, the same
+ * 48 dp targets on the bundle card and every language row. The old
+ * wide Download pill plus a wide delete button squeezed the text
+ * column on phone width until each word sat on its own line.
+ */
+@Composable
+private fun VoiceRowActions(
+    // Language name for accessibility labels: 73 identical
+    // "Download"/"Delete" buttons are indistinguishable to a
+    // screen reader (gate round 10 low).
+    label: String,
+    progress: Float?,
+    installed: Boolean,
+    showDelete: Boolean,
+    onDownload: () -> Unit,
+    onCancel: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        when {
+            progress != null -> {
+                IconButton(onClick = onCancel) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Cancel $label voice download",
+                    )
+                }
+            }
+            installed -> {
+                androidx.compose.material3.Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = "$label voice installed",
+                )
+                IconButton(onClick = onDelete) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = "Delete $label voice",
+                    )
+                }
+            }
+            else -> {
+                FilledIconButton(onClick = onDownload) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Default.Download,
+                        contentDescription = "Download $label voice",
+                    )
+                }
+                if (showDelete) {
+                    IconButton(onClick = onDelete) {
+                        androidx.compose.material3.Icon(
+                            imageVector = Icons.Default.Delete,
+                            contentDescription = "Delete $label voice",
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun VoiceLanguageRow(
     model: VoiceLanguageModel,
@@ -833,6 +997,7 @@ private fun VoiceLanguageRow(
     verifying: Boolean,
     deleting: Boolean = false,
     deleteWaiting: Boolean = false,
+    displayTitle: String? = null,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
@@ -856,7 +1021,12 @@ private fun VoiceLanguageRow(
             )
         },
         content = {
-            Text("${model.nativeName} · ${model.englishName}")
+            Text(
+                displayTitle
+                    ?: "${model.nativeName} · ${model.englishName}",
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
         },
         supportingContent = {
             Column {
@@ -870,6 +1040,8 @@ private fun VoiceLanguageRow(
                         else -> model.sizeLabel
                     },
                     style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (deleting) {
                     LinearProgressIndicator(
@@ -888,90 +1060,17 @@ private fun VoiceLanguageRow(
             }
         },
         trailingContent = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                when {
-                    progress != null -> {
-                        TextButton(onClick = onCancel) { Text("Cancel") }
-                    }
-                    installed -> {
-                        androidx.compose.material3.Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Installed",
-                        )
-                        TextButton(onClick = onDelete) {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete",
-                            )
-                        }
-                    }
-                    else -> {
-                        Button(onClick = onDownload) {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Default.Download,
-                                contentDescription = null,
-                            )
-                            Text(
-                                text = "Download",
-                                modifier = Modifier.padding(start = 6.dp),
-                            )
-                        }
-                    }
-                }
-            }
+            VoiceRowActions(
+                label = displayTitle ?: model.englishName,
+                progress = progress,
+                installed = installed,
+                showDelete = false,
+                onDownload = onDownload,
+                onCancel = onCancel,
+                onDelete = onDelete,
+            )
         },
     )
-}
-
-@Composable
-private fun VoiceLanguageGroup(
-    title: String,
-    models: List<VoiceLanguageModel>,
-    installedIds: Set<String>,
-    selectedLanguage: String,
-    downloadProgress: Map<String, Float>,
-    verifying: Map<String, Boolean>,
-    deleting: Map<String, Boolean> = emptyMap(),
-    deleteWaiting: Map<String, Boolean> = emptyMap(),
-    bundleDeleteWaiting: Boolean = false,
-    onSelect: (VoiceLanguageModel) -> Unit,
-    onDownload: (VoiceLanguageModel) -> Unit,
-    onCancel: (VoiceLanguageModel) -> Unit,
-    onDelete: (VoiceLanguageModel) -> Unit,
-) {
-    SegmentedListColumn(title = title) {
-        models.forEachIndexed { index, model ->
-            VoiceLanguageRow(
-                model = model,
-                shapes = ListItemDefaults.segmentedShapes(index, models.size),
-                installed = model.id in installedIds,
-                selected = selectedLanguage == model.id,
-                progress = downloadProgress[model.packId],
-                verifying = verifying[model.packId] == true,
-                // Cross-row (round 8 low): the bundle
-                // deleting blocks member-pack select too.
-                deleting = VoiceSelectGate.memberSelectBlocked(
-                    deletingKeys = deleting
-                        .filterValues { it }.keys,
-                    packId = model.packId,
-                    bundleId = VoiceCatalog.FEATURED_BUNDLE_ID,
-                    bundlePackIds =
-                        VoiceCatalog.featuredBundlePackIds,
-                ),
-                deleteWaiting = deleteWaiting[model.packId] == true ||
-                    (bundleDeleteWaiting &&
-                        model.packId in
-                        VoiceCatalog.featuredBundlePackIds),
-                onSelect = { onSelect(model) },
-                onDownload = { onDownload(model) },
-                onCancel = { onCancel(model) },
-                onDelete = { onDelete(model) },
-            )
-        }
-    }
 }
 
 /**
@@ -1016,7 +1115,11 @@ private fun FeaturedBundleSection(
                 )
             },
             content = {
-                Text(VoiceCatalog.FEATURED_BUNDLE_TITLE)
+                Text(
+                    VoiceCatalog.FEATURED_BUNDLE_TITLE,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             },
             supportingContent = {
                 Column {
@@ -1033,10 +1136,8 @@ private fun FeaturedBundleSection(
                             else -> sizeLabel
                         },
                         style = MaterialTheme.typography.bodySmall,
-                    )
-                    Text(
-                        VoiceCatalog.FEATURED_BUNDLE_ALSO_TEXT,
-                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     if (deleting) {
                         LinearProgressIndicator(
@@ -1055,48 +1156,15 @@ private fun FeaturedBundleSection(
                 }
             },
             trailingContent = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    when {
-                        progress != null -> {
-                            TextButton(onClick = onCancel) { Text("Cancel") }
-                        }
-                        installed -> {
-                            androidx.compose.material3.Icon(
-                                imageVector = Icons.Default.Check,
-                                contentDescription = "Installed",
-                            )
-                            TextButton(onClick = onDelete) {
-                                androidx.compose.material3.Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "Delete",
-                                )
-                            }
-                        }
-                        else -> {
-                            Button(onClick = onDownload) {
-                                androidx.compose.material3.Icon(
-                                    imageVector = Icons.Default.Download,
-                                    contentDescription = null,
-                                )
-                                Text(
-                                    text = "Download",
-                                    modifier = Modifier.padding(start = 6.dp),
-                                )
-                            }
-                            if (partlyInstalled) {
-                                TextButton(onClick = onDelete) {
-                                    androidx.compose.material3.Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = "Delete",
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
+                VoiceRowActions(
+                    label = VoiceCatalog.FEATURED_BUNDLE_TITLE,
+                    progress = progress,
+                    installed = installed,
+                    showDelete = partlyInstalled,
+                    onDownload = onDownload,
+                    onCancel = onCancel,
+                    onDelete = onDelete,
+                )
             },
         )
     }

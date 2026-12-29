@@ -213,7 +213,10 @@ class VoiceGateRound5Test : FunSpec({
                 releaseRecorder = { releases++ },
             )
             ownership.claim(wedged) shouldBe true
-            wedged.forceRelease()
+            // Stop-only watchdog (round 11): recorder stopped,
+            // never released while the reader lives.
+            wedged.releaseIfReaderDead() shouldBe false
+            releases shouldBe 0
             // Bounded: times out instead of hanging forever.
             VoiceRecorderWait.await(
                 ownership, isAborted = { false },

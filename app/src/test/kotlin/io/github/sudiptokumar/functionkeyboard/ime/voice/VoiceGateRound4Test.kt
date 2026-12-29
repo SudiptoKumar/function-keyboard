@@ -365,14 +365,19 @@ class VoiceGateRound4Test : FunSpec({
         // Next recorder cannot claim while wedged reader lives.
         ownership.claim(next) shouldBe false
         ownership.pendingOwner() shouldBe wedged
-        // Force release is exactly once.
-        wedged.forceRelease()
-        wedged.forceRelease()
-        releases shouldBe 1
+        // No release-while-read (round 11): refused while the
+        // reader lives, nothing released.
+        wedged.releaseIfReaderDead() shouldBe false
+        releases shouldBe 0
+        wedged.released shouldBe false
         // Still pending until the reader actually dies.
         ownership.pendingOwner() shouldBe wedged
         ownership.claim(next) shouldBe false
         readerAlive = false
+        // Exactly once after the reader dies.
+        wedged.releaseIfReaderDead() shouldBe true
+        wedged.releaseIfReaderDead() shouldBe true
+        releases shouldBe 1
         ownership.clearIfDone(wedged) shouldBe true
         ownership.pendingOwner() shouldBe null
         ownership.claim(next) shouldBe true

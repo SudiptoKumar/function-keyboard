@@ -44,8 +44,13 @@ class VoiceGateRound3Test : FunSpec({
         // Start consults the detached registry, joins every
         // detached job, and only cancels a merely-listening
         // superseded session.
-        manager.contains("detachedJobSnapshot()") shouldBe true
-        manager.contains("joinJobs.forEach { it.join() }") shouldBe true
+        manager.contains("detachedEntrySnapshot()") shouldBe true
+        // Abandonable join (round 10 H1): queues behind every
+        // detached tail, skipping only a watchdog-wedged one.
+        manager.contains(
+            "for ((joinControl, joinJob) in joinJobs)",
+        ) shouldBe true
+        manager.contains("!joinControl.wedged") shouldBe true
         manager.contains("registerDetached(previousControl") shouldBe true
         manager.contains("previousControl.stopRequested") shouldBe true
         // The old bug: cancelling the previous job whenever the
@@ -230,11 +235,14 @@ class VoiceGateRound3Test : FunSpec({
         queue.offer(shortArrayOf(2))
         queue.offer(shortArrayOf(3))
         queue.droppedChunks shouldBe 1
-        // Reader joined before recorder release (round 4 M5:
-        // release goes through the ownership record).
+        // Reader joined before recorder release (round 4 M5;
+        // round 11 release is reader-dead-only, never under a
+        // live reader).
         manager.contains("reader.join(2_000)") shouldBe true
         (manager.indexOf("reader.join(2_000)") <
-            manager.indexOf("owner?.forceRelease()")) shouldBe true
+            manager.indexOf("owner?.releaseIfReaderDead()")) shouldBe
+            true
+        manager.contains("forceRelease") shouldBe false
     }
 
     test("medium download and delete wait for detached dictation") {

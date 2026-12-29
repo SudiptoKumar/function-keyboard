@@ -16,6 +16,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.nlp.latin
 
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 /**
@@ -51,6 +52,10 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
 
     /** Sorted word list used as the prefix index (binary search, no trie needed at this size). */
     private val sortedWords: List<String> = wordFrequencies.keys.sorted()
+
+    /** Longest dictionary word; bounds the distance-2 pass below. */
+    private val maxWordLength: Int =
+        wordFrequencies.keys.maxOfOrNull { it.length } ?: 0
 
     /** Words the user taught the keyboard; never autocorrected again. */
     private val learnedWords = mutableSetOf<String>()
@@ -141,28 +146,52 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      */
     fun prefixCompletions(prefix: String, maxCount: Int): List<String> {
         if (prefix.isEmpty() || maxCount <= 0) return emptyList()
+        // Typing smoothness (v1.5.3): a short prefix matches
+        // thousands of words. Score each match once (the old sort
+        // re-read frequency and took the learned-words lock on
+        // every comparison) and keep only the best maxCount in a
+        // bounded heap instead of sorting every match per key.
+        val learned = if (useLearnedWords) {
+            synchronized(learnedWords) { learnedWords.toSet() }
+        } else {
+            emptySet()
+        }
+        fun scoreOf(word: String): Int =
+            if (word in learned) LEARNED_FREQUENCY else frequency(word)
+        // Min-heap by (score, shorter, alphabetical): head is the
+        // worst kept word, evicted when a better match arrives.
+        val worstFirst = compareBy<Pair<String, Int>> { it.second }
+            .thenByDescending { it.first.length }
+            .thenByDescending { it.first }
+        val best = java.util.PriorityQueue(worstFirst)
+        fun offer(word: String) {
+            val entry = word to scoreOf(word)
+            if (best.size < maxCount) {
+                best.add(entry)
+            } else if (worstFirst.compare(entry, best.peek()) > 0) {
+                best.poll()
+                best.add(entry)
+            }
+        }
         var index = sortedWords.binarySearch(prefix)
         if (index < 0) index = -index - 1
-        val matches = mutableListOf<String>()
         while (index < sortedWords.size) {
             val word = sortedWords[index]
             if (!word.startsWith(prefix)) break
-            if (word != prefix) matches.add(word)
+            if (word != prefix) offer(word)
             index++
         }
-        if (useLearnedWords) {
-            synchronized(learnedWords) {
-                for (word in learnedWords) {
-                    if (word != prefix && word.startsWith(prefix) && word !in matches) matches.add(word)
-                }
+        for (word in learned) {
+            if (word != prefix && word.startsWith(prefix) &&
+                word !in frequencies
+            ) {
+                offer(word)
             }
         }
-        return matches
-            .sortedWith(
-                compareByDescending<String> { if (isLearned(it)) LEARNED_FREQUENCY else frequency(it) }
-                    .thenBy { it.length }.thenBy { it },
-            )
-            .take(maxCount)
+        return best.sortedWith(
+            compareByDescending<Pair<String, Int>> { it.second }
+                .thenBy { it.first.length }.thenBy { it.first },
+        ).map { it.first }
     }
 
     /**
@@ -171,7 +200,17 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      * cost so callers can apply evidence rules.
      */
     fun corrections(word: String, maxCount: Int): List<ScoredWord> {
-        if (word.isEmpty() || maxCount <= 0) return emptyList()
+        // Length cap (gate 4 final, same bound as distance-2):
+        // the shortest distance-1 candidate is word.length - 1
+        // (one deletion), so a word more than one character
+        // longer than every dictionary word can never match.
+        // Skipping edits1 keeps a pasted long token from
+        // building O(length^2) edit strings on the strip path.
+        if (word.isEmpty() || maxCount <= 0 ||
+            word.length > maxWordLength + 1
+        ) {
+            return emptyList()
+        }
         return edits1(word, allowApostrophe = true).entries
             .mapNotNull { (candidate, penalty) ->
                 val freq = frequencies[candidate] ?: return@mapNotNull null
@@ -189,9 +228,21 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      * auto-commit eligible. A known/learned word leads itself; otherwise the
      * best completion/correction leads.
      */
-    fun suggestWords(word: String, maxCount: Int): List<Suggestion> {
+    fun suggestWords(
+        word: String,
+        maxCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): List<Suggestion> {
         if (word.isEmpty() || maxCount <= 0) return emptyList()
-        val correction = autocorrectWord(word)
+        // Strip path (per keystroke, background pool): the full
+        // distance-2 decision runs here and is cached, so the
+        // separator path on the main thread is a cache hit and
+        // never runs quadratic edit generation while typing
+        // (gate round 10 M6). A cancelled search aborts inside
+        // the edit loops instead of finishing stale work.
+        val correction = autocorrectDetail(
+            word, allowDistance2 = true, isCancelled = isCancelled,
+        )?.word
         val scored = mutableMapOf<String, Int>()
         if (word.length >= MIN_CORRECTION_LENGTH) {
             for (candidate in corrections(word, maxCount * 3)) {
@@ -247,17 +298,31 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
      */
     fun autocorrectWord(word: String): String? = autocorrectDetail(word)?.word
 
-    fun autocorrectDetail(word: String): Autocorrection? {
+    fun autocorrectDetail(
+        word: String,
+        allowDistance2: Boolean = true,
+        isCancelled: () -> Boolean = { false },
+    ): Autocorrection? {
         if (word.isEmpty()) return null
         synchronized(autocorrectCache) {
             if (autocorrectCache.containsKey(word)) return autocorrectCache[word]
         }
-        val result = computeAutocorrection(word)
-        synchronized(autocorrectCache) { autocorrectCache[word] = result }
+        val result = computeAutocorrection(
+            word, allowDistance2, isCancelled,
+        )
+        // A distance-1-only null must not poison the cache: the
+        // separator path may still find a distance-2 correction.
+        if (allowDistance2 || result != null) {
+            synchronized(autocorrectCache) { autocorrectCache[word] = result }
+        }
         return result
     }
 
-    private fun computeAutocorrection(word: String): Autocorrection? {
+    private fun computeAutocorrection(
+        word: String,
+        allowDistance2: Boolean = true,
+        isCancelled: () -> Boolean = { false },
+    ): Autocorrection? {
         if (isLearned(word)) return null
         if (word == "i") return Autocorrection("I", Int.MAX_VALUE / 2, Int.MAX_VALUE / 2, 0)
         if (word.length < MIN_CORRECTION_LENGTH) return null
@@ -277,8 +342,17 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
         // hard: same first letter, similar length, cheap edits only, and for
         // known words only long ones with a large frequency gap, so names
         // ("rahim", "priya", "dhaka") are never rewritten by two edits.
-        if (word.length >= MIN_DISTANCE2_LENGTH) {
-            val candidates2 = corrections2(word, 8).filter { candidate ->
+        // Length cap (round 11): distance-2 generation is
+        // quadratic in word length, and a candidate must be at
+        // least word.length - 1 long, so a word more than one
+        // character longer than every dictionary word can never
+        // match. Pasted URLs / long tokens skip the pass
+        // entirely instead of stalling the strip search.
+        if (allowDistance2 && word.length >= MIN_DISTANCE2_LENGTH &&
+            word.length <= maxWordLength + 1
+        ) {
+            val candidates2 = corrections2(word, 8, isCancelled)
+                .filter { candidate ->
                 candidate.penalty <= MAX_DISTANCE2_PENALTY &&
                     candidate.word.length in (word.length - 1)..(word.length + 2) &&
                     (candidate.word.first() == word.first() ||
@@ -438,9 +512,17 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     }
 
     /** Distance-2 candidates via edits of edits, with an extra distance penalty. */
-    private fun corrections2(word: String, maxCount: Int): List<ScoredWord> {
+    private fun corrections2(
+        word: String,
+        maxCount: Int,
+        isCancelled: () -> Boolean = { false },
+    ): List<ScoredWord> {
         val best = mutableMapOf<String, Int>()
         for ((mid, penalty1) in edits1(word, allowApostrophe = false)) {
+            // Cooperative cancellation (round 10 M6): a stale
+            // per-keystroke search stops here instead of running
+            // the full quadratic generation on the shared pool.
+            if (isCancelled()) throw CancellationException()
             // The final candidate must keep the first letter (or transpose the
             // first two), so intermediate forms starting with another letter
             // can only waste time.

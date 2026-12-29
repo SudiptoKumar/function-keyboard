@@ -155,4 +155,133 @@ class EnglishDictionaryTest : FunSpec({
             (unknown as EnglishDictionary.SpellVerdict.Typo).suggestions shouldContain "keyboard"
         }
     }
+
+    context("typing smoothness v1.5.3") {
+        test("prefix top-K keeps exact ranking with many matches") {
+            val many = EnglishDictionary(
+                (0 until 5000).associate { i ->
+                    "th" + i.toString().padStart(4, '0') to (128 + i % 100)
+                } + mapOf("the" to 255, "that" to 254, "they" to 253),
+            )
+            many.prefixCompletions("th", 3) shouldBe
+                listOf("the", "that", "they")
+            many.prefixCompletions("th", 24).size shouldBe 24
+        }
+
+        test("strip suggestions stay fast on long unknown words") {
+            // Distance-2 runs once in the async strip search and
+            // is cached; repeats are cache hits (round 10 M6).
+            val start = System.nanoTime()
+            repeat(50) { dictionary.suggestWords("basiclyy", 8) }
+            val elapsedMs = (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+        }
+
+        test("strip search warms separator distance-2 cache") {
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            fresh.suggestWords("basicly", 5)
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+            // Separator path (distance-2 disallowed) still gets
+            // the warmed full decision from cache, while a cold
+            // dictionary makes no distance-2 correction there.
+            fresh.autocorrectDetail(
+                "basicly", allowDistance2 = false,
+            )?.word shouldBe "basically"
+            val cold = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            cold.autocorrectDetail(
+                "basicly", allowDistance2 = false,
+            ) shouldBe null
+        }
+
+        test("cancelled distance-2 search aborts and does not cache") {
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            var cancelled = false
+            try {
+                fresh.autocorrectDetail(
+                    "basicly", isCancelled = { true },
+                )
+            } catch (e: kotlin.coroutines.cancellation
+                .CancellationException
+            ) {
+                cancelled = true
+            }
+            cancelled shouldBe true
+            // Nothing poisoned the cache: a live search still
+            // finds the correction.
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+        }
+
+        test("distance-2 capped past longest dictionary word") {
+            // Round 11: a word more than one character longer
+            // than every dictionary word can never match a
+            // distance-2 candidate (candidates are at least
+            // word.length - 1), so the quadratic pass is skipped
+            // entirely. Proof: even a cancelled search returns
+            // instead of aborting inside distance-2 generation,
+            // and a pasted long token stays fast.
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            val overlong = "basicallyyyyyyyyyyyyyyyyyyyyyyyyy"
+            fresh.autocorrectDetail(
+                overlong, isCancelled = { true },
+            ) shouldBe null
+            val start = System.nanoTime()
+            repeat(20) {
+                fresh.suggestWords(
+                    "httpswwwexamplecomaverylongpastedtoken", 8,
+                )
+            }
+            val elapsedMs =
+                (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+            // In-range distance-2 still works.
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+        }
+
+        test("distance-1 capped past longest dictionary word") {
+            // Gate 4 final: corrections() applies the same
+            // length cap as distance-2. The shortest edit is
+            // word.length - 1, so past maxWordLength + 1 no
+            // candidate can match and edits1 (O(length^2)
+            // strings on a pasted token) is skipped entirely.
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            // Boundary: maxWordLength + 1 still corrects by
+            // deleting the extra letter.
+            fresh.corrections("basicallyy", 5)
+                .map { it.word } shouldContain "basically"
+            // One past the boundary can never match.
+            fresh.corrections("basicallyyy", 5) shouldBe
+                emptyList()
+            val start = System.nanoTime()
+            fresh.corrections("a".repeat(3000), 5) shouldBe
+                emptyList()
+            val elapsedMs =
+                (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+        }
+    }
 })

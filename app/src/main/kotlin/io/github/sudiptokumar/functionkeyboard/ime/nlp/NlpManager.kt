@@ -17,7 +17,6 @@
 package io.github.sudiptokumar.functionkeyboard.ime.nlp
 
 import android.content.Context
-import android.os.SystemClock
 import android.util.LruCache
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.clipboardManager
@@ -31,6 +30,9 @@ import io.github.sudiptokumar.functionkeyboard.inferFlorisApplication
 import io.github.sudiptokumar.functionkeyboard.lib.util.NetworkUtils
 import io.github.sudiptokumar.functionkeyboard.subtypeManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,9 +47,9 @@ import io.github.sudiptokumar.functionkeyboard.lib.kotlin.collectLatestIn
 import org.k3lp.runtime.K3Content
 import org.k3lp.runtime.K3TextRange
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.properties.Delegates
 
 private const val BLANK_STR_PATTERN = "^\\s*$"
+private const val SUGGEST_COALESCE_MS = 30L
 
 class NlpManager(context: Context) {
     private val blankStrRegex = Regex(BLANK_STR_PATTERN)
@@ -94,9 +96,18 @@ class NlpManager(context: Context) {
     private val providersForceSuggestionOn = mutableMapOf<String, Boolean>()
 
     private val internalSuggestionsGuard = Mutex()
-    private var internalSuggestions by Delegates.observable(SystemClock.uptimeMillis() to listOf<SuggestionCandidate>()) { _, _, _ ->
-        scope.launch { assembleCandidates() }
-    }
+
+    /** Request sequence to candidates; guarded by the mutex. */
+    private var internalSuggestions =
+        0L to listOf<SuggestionCandidate>()
+
+    /**
+     * Latest-wins ordering (gate round 10 M7, atomic round
+     * 11): a clear beats every earlier suggest, however fast
+     * the search finishes, and the strip stays cleared until
+     * a newer request's results actually apply.
+     */
+    private val suggestionGate = SuggestionRequestGate()
 
     private val _activeCandidatesFlow = MutableStateFlow(listOf<SuggestionCandidate>())
     val activeCandidatesFlow = _activeCandidatesFlow.asStateFlow()
@@ -221,13 +232,23 @@ class NlpManager(context: Context) {
             || prefs.emoji.suggestionEnabled.get()
             || providerForcesSuggestionOn(subtypeManager.activeSubtype)
 
+    // Latest-wins (v1.5.3 typing smoothness): fast typing used
+    // to queue one full dictionary search per keystroke on the
+    // shared Default pool, all competing with the UI. Now a new
+    // keystroke cancels the stale search and coalesces bursts
+    // for 30 ms, so only the newest word is ever searched.
+    @Volatile private var suggestJob: Job? = null
+
     fun suggest(subtype: Subtype, content: K3Content) {
         if (isTerminalSession) {
             clearSuggestions()
             return
         }
-        val reqTime = SystemClock.uptimeMillis()
-        scope.launch {
+        val requestSeq = suggestionGate.beginRequest()
+        suggestJob?.cancel()
+        suggestJob = scope.launch {
+            delay(SUGGEST_COALESCE_MS)
+            ensureActive()
             val emojiSuggestions = when {
                 prefs.emoji.suggestionEnabled.get() -> {
                     emojiSuggestionProvider.suggest(
@@ -259,28 +280,63 @@ class NlpManager(context: Context) {
                     )
                 }
             }
-            internalSuggestionsGuard.withLock {
-                if (internalSuggestions.first < reqTime) {
-                    internalSuggestions = reqTime to buildList {
+            ensureActive()
+            // Publication is atomic with clear (round 11): the
+            // gate lock decides latest-vs-cleared and reopens a
+            // cleared strip in the same transition that stores
+            // the results, so a clear can never be overwritten
+            // by this search landing afterwards.
+            val applied = internalSuggestionsGuard.withLock {
+                suggestionGate.publishIfLatest(requestSeq) {
+                    internalSuggestions = requestSeq to buildList {
                         addAll(emojiSuggestions)
                         addAll(suggestions)
                     }
                 }
             }
+            if (applied) assembleCandidates()
         }
     }
 
     fun suggestDirectly(suggestions: List<SuggestionCandidate>) {
-        val reqTime = SystemClock.uptimeMillis()
-        runBlocking {
-            internalSuggestions = reqTime to suggestions
+        val requestSeq = suggestionGate.beginRequest()
+        suggestJob?.cancel()
+        scope.launch {
+            val applied = internalSuggestionsGuard.withLock {
+                suggestionGate.publishIfLatest(requestSeq) {
+                    internalSuggestions = requestSeq to suggestions
+                }
+            }
+            if (applied) assembleCandidates()
         }
     }
 
     fun clearSuggestions() {
-        val reqTime = SystemClock.uptimeMillis()
-        runBlocking {
-            internalSuggestions = reqTime to emptyList()
+        // Synchronous visible clear (gate round 10 M7): the
+        // strip empties now, on the caller's thread, instead of
+        // after a queued coroutine wins the mutex from a running
+        // dictionary search. In a password field that async
+        // window showed the previous field's suggestions. The
+        // gate makes every earlier search stale, and assembly
+        // stays empty until a newer request's results actually
+        // apply. The visible clear publishes under the gate
+        // lock (round 11), atomic with candidate publication:
+        // an in-flight assembly either landed before this
+        // clear (and is emptied here) or is refused after it.
+        val clearSeq = suggestionGate.clear {
+            activeCandidates = emptyList()
+        }
+        suggestJob?.cancel()
+        scope.launch {
+            internalSuggestionsGuard.withLock {
+                if (internalSuggestions.first < clearSeq) {
+                    internalSuggestions = clearSeq to emptyList()
+                }
+            }
+            autoExpandCollapseSmartbarActions(
+                emptyList<SuggestionCandidate>(),
+                NlpInlineAutofill.suggestions.value,
+            )
         }
     }
 
@@ -348,8 +404,18 @@ class NlpManager(context: Context) {
         return runBlocking { getSuggestionProvider(subtype).getFrequencyForWord(subtype, word) }
     }
 
-    private fun assembleCandidates() {
-        runBlocking {
+    private suspend fun assembleCandidates() {
+        // Snapshot the sequence this assembly belongs to: if a
+        // newer request or a clear lands while candidates are
+        // computed, this assembly must not publish over it.
+        val assemblySeq = suggestionGate.currentSequence()
+        if (suggestionGate.isCleared()) {
+            // The clear already emptied the strip atomically;
+            // writing empty again here could overwrite a newer
+            // request that applied in between.
+            return
+        }
+        run {
             val candidates = when {
                 isSuggestionOn() -> {
                     clipboardSuggestionProvider.suggest(
@@ -368,7 +434,29 @@ class NlpManager(context: Context) {
                 }
                 else -> emptyList()
             }
-            activeCandidates = candidates
+            // Atomic publication (round 11): refused when a
+            // clear (or a newer request) landed during assembly,
+            // so stale candidates can never refill a cleared
+            // strip; a clear landing after this publish empties
+            // it under the same gate lock.
+            val published =
+                suggestionGate.publishIfCurrentAndNotCleared(
+                    assemblySeq,
+                ) {
+                    // Same strip, no recomposition (v1.5.3).
+                    if (candidates.map {
+                            it.text.toString() to
+                                it.isEligibleForAutoCommit
+                        } !=
+                        activeCandidates.map {
+                            it.text.toString() to
+                                it.isEligibleForAutoCommit
+                        }
+                    ) {
+                        activeCandidates = candidates
+                    }
+                }
+            if (!published) return
             autoExpandCollapseSmartbarActions(candidates, NlpInlineAutofill.suggestions.value)
         }
     }

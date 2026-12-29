@@ -207,12 +207,11 @@ internal object VoiceTypingInterrupt {
 }
 
 /**
- * Per-utterance language choice (unit-tested). The featured bundle
- * is not locked to the first language spoken: a Bangla/Hindi
- * keyboard starts its first utterance directly, and every later
- * utterance is language-detected again among all bundle languages,
- * so switching English to Bangla to Hindi mid-session works.
- * Multi-language single packs re-detect every utterance too.
+ * Per-utterance language choice (unit-tested). ANR fix v1.5.2:
+ * the bundle loads one pack only, chosen by keyboard language /
+ * last spoken language, with no per-utterance language ID.
+ * Switching language is by keyboard subtype or single-language
+ * selection, applied async with a loading state.
  */
 internal object VoiceUtterancePlanner {
     sealed interface Plan {
@@ -224,18 +223,49 @@ internal object VoiceUtterancePlanner {
         segmentIndex: Int,
         preferredLanguage: String?,
         candidates: List<String>,
+        lastSpokenLanguage: String? = null,
     ): Plan {
+        // ANR fix (Karn v1.5.2 phone freeze): never language-ID
+        // every utterance and never load packs speculatively.
+        // One pack only, chosen by the current keyboard language
+        // first (English US -> English pack), then by the last
+        // language actually spoken. Language ID runs only when
+        // neither is known (for example Test voice).
+        val last = lastSpokenLanguage?.lowercase()
+            ?.takeIf { it in candidates }
         val preferred = preferredLanguage?.lowercase()
-            ?.takeIf { it in candidates && it != "en" }
-        return if (segmentIndex == 0 && preferred != null) {
-            Plan.Direct(preferred)
+            ?.takeIf { it in candidates }
+        val direct = if (segmentIndex == 0) {
+            preferred ?: last
+        } else {
+            last ?: preferred
+        }
+        return if (direct != null) {
+            Plan.Direct(direct)
         } else {
             Plan.Detect(candidates)
         }
     }
 
-    fun singlePlan(codes: List<String>): Plan =
-        if (codes.size > 1) Plan.Detect(codes) else Plan.Direct(codes.first())
+    fun singlePlan(
+        codes: List<String>,
+        packId: String? = null,
+        preferredCode: String? = null,
+    ): Plan =
+        when {
+            // Individual language row selected: decode directly
+            // in exactly that language, no language ID.
+            preferredCode != null &&
+                preferredCode.lowercase() in codes ->
+                Plan.Direct(preferredCode.lowercase())
+            codes.size <= 1 -> Plan.Direct(codes.first())
+            // Featured single-language rows (English alone,
+            // Hindi alone): decode directly in that language,
+            // no per-utterance language ID (ANR fix v1.5.2).
+            packId in VoiceCatalog.featuredBundlePackIds ->
+                Plan.Direct(codes.first())
+            else -> Plan.Detect(codes)
+        }
 }
 
 /**
@@ -534,6 +564,155 @@ internal class VoiceChunkQueue(private val capacityChunks: Int) {
     }
 
     fun isEmpty(): Boolean = synchronized(lock) { chunks.isEmpty() }
+}
+
+/**
+ * Inference pacing (Karn v1.5.3, listening hang): native voice
+ * work must never saturate the phone. One native thread, partial
+ * text to the main thread at most about three times a second, no
+ * single native push longer than half a second of audio, and a
+ * short yield after a slow push so typing and the listening bar
+ * always get CPU. Unit-tested.
+ */
+internal object VoiceInferencePacing {
+    /** Native TinyASR/LID threads: 1 (was 2 + spinning pool). */
+    const val NATIVE_THREADS = 1
+
+    /** Partial publish to main thread: at most every 300 ms. */
+    const val PARTIAL_PUBLISH_INTERVAL_MS = 300L
+
+    /** Largest audio slice in one native sessionPush (0.5 s). */
+    const val MAX_PUSH_SAMPLES = 8000
+
+    fun shouldPublishPartial(
+        nowMs: Long,
+        lastPublishMs: Long,
+        force: Boolean,
+    ): Boolean =
+        force || lastPublishMs == 0L ||
+            nowMs - lastPublishMs >= PARTIAL_PUBLISH_INTERVAL_MS
+
+    /**
+     * Yield after one native push (gate round 10 M2). Only when
+     * caught up with real time: yielding while audio is still
+     * queued (or more slices of a buffered utterance remain)
+     * makes decoding fall further behind, the queue grows, and
+     * the eventual catch-up burst is worse than no yield. When
+     * caught up, a slow push leaves a short gap for the UI.
+     */
+    fun yieldAfterPushMs(
+        pushDurationMs: Long,
+        caughtUp: Boolean,
+    ): Long = when {
+        !caughtUp -> 0
+        pushDurationMs >= 80 -> 20
+        pushDurationMs >= 40 -> 10
+        else -> 0
+    }
+
+    /** Slice sizes for pushing [totalSamples] in bounded slices. */
+    fun pushSliceSizes(totalSamples: Int): List<Int> {
+        if (totalSamples <= 0) return emptyList()
+        val sizes = mutableListOf<Int>()
+        var remaining = totalSamples
+        while (remaining > MAX_PUSH_SAMPLES) {
+            sizes.add(MAX_PUSH_SAMPLES)
+            remaining -= MAX_PUSH_SAMPLES
+        }
+        sizes.add(remaining)
+        return sizes
+    }
+}
+
+/**
+ * In-flight native call tracking for the watchdog (gate round
+ * 10 H1/M1, unit-tested). The long TinyASR calls (load,
+ * language-ID load/detect, session new/push/finish, frees)
+ * register here before they run and unregister after, by
+ * token; cheap getters (lastError, language list) do not.
+ * A call that returns late can never clear a newer session's entry, and a
+ * wedged older session returning after recovery can never
+ * overwrite the recovered session's entry (older generations
+ * are not installed over a newer in-flight call). The watchdog
+ * asks only about its own generation, so it can never fire on
+ * (or overwrite) a newer session.
+ */
+internal class VoiceNativeCallTracker {
+    enum class Kind {
+        LOAD, LID_LOAD, DETECT, SESSION_NEW, PUSH, FINISH, FREE,
+    }
+
+    data class InFlight(
+        val generation: Int,
+        val kind: Kind,
+        val sinceMs: Long,
+        val token: Long,
+    )
+
+    private var nextToken = 0L
+    private var inFlight: InFlight? = null
+
+    /** Registers a call; returns its token for [end]. */
+    @Synchronized
+    fun begin(generation: Int, kind: Kind, nowMs: Long): Long {
+        val token = ++nextToken
+        val current = inFlight
+        if (current == null || generation >= current.generation) {
+            inFlight = InFlight(generation, kind, nowMs, token)
+        }
+        return token
+    }
+
+    /** Unregisters only the call that owns [token]. */
+    @Synchronized
+    fun end(token: Long) {
+        if (inFlight?.token == token) inFlight = null
+    }
+
+    @Synchronized
+    fun inFlight(): InFlight? = inFlight
+
+    /**
+     * The in-flight call for [generation] when it has run past
+     * its kind's limit, else null. Other generations' calls
+     * never count as this session's stall.
+     */
+    @Synchronized
+    fun stalled(generation: Int, nowMs: Long): InFlight? {
+        val current = inFlight ?: return null
+        if (current.generation != generation) return null
+        return current.takeIf {
+            nowMs - it.sinceMs > timeoutMs(it.kind)
+        }
+    }
+
+    companion object {
+        /** Generous per-kind limits; only a wedge reaches them. */
+        fun timeoutMs(kind: Kind): Long = when (kind) {
+            Kind.LOAD, Kind.LID_LOAD -> 25_000L
+            Kind.DETECT, Kind.SESSION_NEW,
+            Kind.PUSH, Kind.FINISH -> 20_000L
+            Kind.FREE -> 10_000L
+        }
+    }
+}
+
+/**
+ * Watchdog recovery decisions (gate round 10 H1/M1,
+ * unit-tested). Recovery is claimed exactly once for a session
+ * that has not finished; the plain error is delivered only
+ * when no newer session has started since the claim, so a
+ * watchdog can never overwrite a newer session's bar or commit
+ * the wedged session's partial into its field.
+ */
+internal object VoiceWatchdogRecovery {
+    fun shouldRecover(finished: Boolean, wedged: Boolean): Boolean =
+        !finished && !wedged
+
+    fun shouldDeliverError(
+        currentGeneration: Int,
+        recoveryGeneration: Int,
+    ): Boolean = currentGeneration == recoveryGeneration
 }
 
 /** Recorder buffer sizing (unit-tested): about twelve seconds. */
@@ -1398,6 +1577,13 @@ internal class VoiceSessionRegistry<C> {
             detached.values.toList()
         }
 
+    /** Detached control/job pairs, for abandonable joins. */
+    fun detachedEntries(): List<Pair<C, kotlinx.coroutines.Job>> =
+        synchronized(lock) {
+            detached.entries.removeAll { it.value.isCompleted }
+            detached.entries.map { it.key to it.value }
+        }
+
     fun detachedControls(): List<C> = synchronized(lock) {
         detached.entries.removeAll { it.value.isCompleted }
         detached.keys.toList()
@@ -1438,6 +1624,32 @@ internal class VoiceSessionRegistry<C> {
         }
     }
 
+    /**
+     * Watchdog retirement of a wedged session (round 11): the
+     * session leaves current/detached at once, so the next tap
+     * starts fresh and no join waits on it, but it stays in
+     * the active set until its job actually completes. A
+     * wedged native call may still be decoding with its model
+     * files, so scoped download/delete waits must keep
+     * counting it (see awaitVoiceIdleFor); the completion
+     * cleanup registered in [setCurrentJob] removes it when
+     * the wedged thread finally returns, and the scoped wait's
+     * timeout bounds the never-returns case.
+     */
+    fun retireWedged(control: C, job: kotlinx.coroutines.Job) {
+        synchronized(lock) {
+            detached.remove(control)
+            if (current === control) {
+                current = null
+                currentJob = null
+            }
+            // Kept on purpose: active[control] / activeControlSet
+            // membership is what download/delete waits count.
+            activeControlSet.add(control)
+            if (active[control] == null) active[control] = job
+        }
+    }
+
     /** Cleanup for one finished session; identity-guarded. */
     fun finish(control: C, job: kotlinx.coroutines.Job) {
         synchronized(lock) {
@@ -1456,8 +1668,12 @@ internal class VoiceSessionRegistry<C> {
  * Recorder ownership (unit-tested, gate round 4 M5). Exactly one
  * recorder may be unreleased at a time: a wedged reader keeps its
  * ownership registered, the next session waits for it instead of
- * opening a second microphone, and force-release is idempotent
- * and only ever releases the owner's own recorder.
+ * opening a second microphone, and release is idempotent, only
+ * ever releases the owner's own recorder, and never happens
+ * while that owner's reader thread is alive (round 11):
+ * releasing an AudioRecord under a thread parked in read() is
+ * a native use-after-release race, so a live reader is only
+ * ever stopped, and release waits for it to die.
  */
 internal class VoiceRecorderOwnership {
     class Owner(
@@ -1467,13 +1683,21 @@ internal class VoiceRecorderOwnership {
         @Volatile var released: Boolean = false
             private set
 
-        /** Releases this owner's recorder exactly once. */
-        fun forceRelease() {
+        /**
+         * Releases this owner's recorder exactly once, but only
+         * once its reader thread is dead. Returns false and
+         * releases nothing while the reader is alive; the
+         * ownership stays registered so a later wait can
+         * release it after the reader dies.
+         */
+        fun releaseIfReaderDead(): Boolean {
             synchronized(this) {
-                if (released) return
+                if (released) return true
+                if (isReaderAlive()) return false
                 released = true
             }
             runCatching { releaseRecorder() }
+            return true
         }
     }
 
@@ -1764,7 +1988,8 @@ internal object VoiceScopedAwait {
  * error instead of hanging with the microphone state unknown.
  * Ownership stays registered, so a later start recovers by
  * itself once the reader finally dies: the wait then
- * force-releases and clears it before claiming.
+ * releases (reader dead, never while it reads) and clears it
+ * before claiming.
  */
 internal class VoiceRecorderWedgedException(message: String) :
     IllegalStateException(message)
@@ -1788,7 +2013,7 @@ internal object VoiceRecorderWait {
             val pending = ownership.pendingOwner()
                 ?: return Result.READY
             if (!pending.isReaderAlive()) {
-                pending.forceRelease()
+                pending.releaseIfReaderDead()
                 ownership.clearIfDone(pending)
                 return Result.READY
             }
