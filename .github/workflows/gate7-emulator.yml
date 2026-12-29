@@ -8,26 +8,26 @@ permissions:
 
 jobs:
   source-zip:
-    name: Upload v1.5.0 source zip to release
+    name: Upload v1.5.3 source zip to release
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Check out v1.5.0 tag
+      - name: Check out v1.5.3 tag
         uses: actions/checkout@v4
         with:
-          ref: v1.5.0
+          ref: v1.5.3
       - name: Archive and upload source zip
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          git archive --format=zip --prefix=function-keyboard-v1.5.0/ -o function-keyboard-v1.5.0-source.zip HEAD
-          ls -lh function-keyboard-v1.5.0-source.zip
-          sha256sum function-keyboard-v1.5.0-source.zip
-          gh release upload v1.5.0 function-keyboard-v1.5.0-source.zip --clobber
-          gh release view v1.5.0 --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          git archive --format=zip --prefix=function-keyboard-v1.5.3/ -o function-keyboard-v1.5.3-source.zip HEAD
+          ls -lh function-keyboard-v1.5.3-source.zip
+          sha256sum function-keyboard-v1.5.3-source.zip
+          gh release upload v1.5.3 function-keyboard-v1.5.3-source.zip --clobber
+          gh release view v1.5.3 --json assets --jq '.assets[] | "\(.name) \(.size)"'
   gate7:
-    name: Signed v1.4.2 install, install-over v1.5.0, screenshot journey
+    name: Signed v1.5.1 install, install-over v1.5.3, screenshot journey
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -36,15 +36,14 @@ jobs:
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
-      - name: Check out v1.5.0 (main)
+      - name: Check out v1.5.3 (main)
         uses: actions/checkout@v4
 
-      - name: Check out v1.4.2 tag into old/
+      - name: Check out v1.5.1 tag into old/
         uses: actions/checkout@v4
         with:
-          ref: v1.4.2
+          ref: v1.5.1
           path: old
-          lfs: true
 
       - name: Cache signed release APKs
         id: apk-cache
@@ -53,7 +52,7 @@ jobs:
           path: |
             app/build/outputs/apk/release
             old/app/build/outputs/apk/release
-          key: gate7-apks-${{ hashFiles('app/src/main/**', 'lib/**', 'gradle.properties', 'app/build.gradle.kts') }}-v142
+          key: gate7-apks-${{ hashFiles('app/src/main/**', 'lib/**', 'gradle.properties', 'app/build.gradle.kts') }}-v151-v153
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -89,16 +88,11 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$keystore"
           echo "ANDROID_KEYSTORE_FILE=${keystore}" >> "$GITHUB_ENV"
 
-      - name: Build signed v1.5.0 release APKs
+      - name: Build signed v1.5.3 release APKs
         if: steps.apk-cache.outputs.cache-hit != 'true'
         run: ./gradlew assembleRelease
 
-      - name: Fetch sherpa-onnx AAR for v1.4.2
-        if: steps.apk-cache.outputs.cache-hit != 'true'
-        working-directory: old
-        run: bash .github/scripts/fetch-sherpa.sh
-
-      - name: Build signed v1.4.2 release APKs
+      - name: Build signed v1.5.1 release APKs
         if: steps.apk-cache.outputs.cache-hit != 'true'
         working-directory: old
         run: ./gradlew assembleRelease
