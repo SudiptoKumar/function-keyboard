@@ -867,11 +867,16 @@ adb shell dumpsys gfxinfo "$PKG" reset >/dev/null 2>&1 || true
 for xy in "108 1958" "216 1958" "324 1958" "432 1958" "540 1958" "648 1958" "756 1958" "864 1958" "972 1958" "540 2204"; do adb shell input tap $xy; sleep 0.3; done
 sleep 2
 shot 29a2-typing-during-listening
+# Logcat after taps first, so a crash/ANR failure still leaves
+# its evidence in the artifact.
+adb logcat -d > "$OUT/29e-voice-logcat-after-taps.txt" 2>/dev/null || true
 assert_no_anr "typing during listening"
+if grep -qE "FATAL EXCEPTION|Fatal signal|Process .* has died" "$OUT/29e-voice-logcat-after-taps.txt"; then
+  fail "app crashed during typing taps"
+fi
 dump_ui
 grep -qi "asdf" /tmp/window_dump.xml || fail "typed text did not land in field during listening"
 echo "typed text landed during listening"
-adb logcat -d > "$OUT/29e-voice-logcat-after-taps.txt" 2>/dev/null || true
 grep "voice perf" "$OUT/29e-voice-logcat-after-taps.txt" || fail "voice perf log missing after taps"
 grep -q "dictation cancelled" "$OUT/29e-voice-logcat-after-taps.txt" || fail "typing did not cancel dictation"
 if grep -qE "ANR in|Input dispatching timed out" "$OUT/29e-voice-logcat-after-taps.txt"; then
