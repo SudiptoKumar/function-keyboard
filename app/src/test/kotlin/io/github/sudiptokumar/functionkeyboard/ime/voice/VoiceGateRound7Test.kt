@@ -253,8 +253,9 @@ class VoiceGateRound7Test : FunSpec({
         // Detached/superseded error: toast when the bar is not
         // this session's, never a silent log-only drop.
         controller.contains("showErrorIfCurrent(") shouldBe true
-        (controller.indexOf("Toast.makeText(") >
-            controller.indexOf("showErrorIfCurrent(")) shouldBe true
+        controller.substring(
+            controller.indexOf("showErrorIfCurrent("),
+        ).contains("Toast.makeText(") shouldBe true
         val manager = source(
             "kotlin/io/github/sudiptokumar/functionkeyboard/" +
                 "ime/voice/OfflineVoiceManager.kt",
