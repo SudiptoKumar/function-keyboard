@@ -1726,7 +1726,7 @@ object OfflineVoiceManager {
             // Every native call registers with the watchdog
             // (gate round 10 H1): no TinyASR entry point can
             // wedge this session invisibly.
-            inline fun <T> nativeCall(
+            fun <T> nativeCall(
                 kind: VoiceNativeCallTracker.Kind,
                 block: () -> T,
             ): T {
