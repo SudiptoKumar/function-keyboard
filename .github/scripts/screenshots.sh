@@ -724,7 +724,7 @@ for node in re.findall(r"<node [^>]+>", data):
     x1, y1, x2, y2 = map(int, b.groups())
     if text and needle in text.group(1).lower() and "bangla" in text.group(1).lower() and "+" not in text.group(1):
         title_y = (y1 + y2) // 2
-    if desc and desc.group(1).lower() == "download":
+    if desc and desc.group(1).lower().startswith("download "):
         downloads.append(((x1 + x2) // 2, (y1 + y2) // 2))
 if title_y is None or not downloads:
     sys.exit(1)
@@ -758,7 +758,7 @@ sys.exit(0 if (x2 - x1) >= 400 and (y2 - y1) <= 80 else 1)
 sys.exit(1)
 PYEOF
 echo "bundle card compact: partly installed, wide title, no Also text"
-tap_first_exact "Download" || fail "featured bundle Download button not found"
+tap_first_exact "Download English + Bangla + Hindi voice" || fail "featured bundle Download button not found"
 sleep 5
 shot 27h-voice-bundle-downloading
 wait_installed_size "99.9 MB" || fail "featured bundle did not reach Installed"
