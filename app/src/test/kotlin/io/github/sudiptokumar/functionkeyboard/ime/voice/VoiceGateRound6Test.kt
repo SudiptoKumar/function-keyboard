@@ -31,7 +31,7 @@ import kotlinx.coroutines.runBlocking
  */
 class VoiceGateRound6Test : FunSpec({
 
-    test("H1 detached reopen needs anchor or view identity only") {
+    test("H1 detached reopen needs anchor proof only") {
         // Empty composer: same package, real fieldId, name and
         // hint in every conversation of the app.
         val composer = VoiceEditorIdentity(
@@ -59,18 +59,21 @@ class VoiceGateRound6Test : FunSpec({
             composer, composer.copy(),
             VoiceAnchorProofCheck.Proof.ANCHOR_MATCH,
         ) shouldBe true
-        // Genuine view identity preserves even an empty field.
+        // Round 7: view identity is neither proof nor veto for
+        // a detached reopen. A colliding view identity on an
+        // empty composer (same autofill id in another
+        // conversation) still refuses without an anchor...
         val withView = composer.copy(viewIdentity = "view-7")
         detached(
             withView, withView.copy(),
             VoiceAnchorProofCheck.Proof.NONE,
-        ) shouldBe true
-        // A different view identity is a different field, even
-        // with an anchor match (quoted text is not identity).
+        ) shouldBe false
+        // ...and a conflicting view identity never overrides a
+        // strong anchor match (recreated view, same field).
         detached(
             withView, withView.copy(viewIdentity = "view-9"),
             VoiceAnchorProofCheck.Proof.ANCHOR_MATCH,
-        ) shouldBe false
+        ) shouldBe true
         // A different real field id refuses even with proof.
         detached(
             composer, composer.copy(fieldId = 43),

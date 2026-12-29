@@ -1301,6 +1301,25 @@ class ImeController(
                             sessionId,
                             "Voice text could not be inserted in this field",
                         )
+                        // Detached failure notice (round 7 low):
+                        // a superseded session owns no bar, so
+                        // say it plainly instead of silently.
+                        if (!OfflineVoiceManager.isCurrentSession(
+                                sessionId,
+                            )
+                        ) {
+                            val notice = "Voice text could not " +
+                                "be inserted in this field"
+                            if (!OfflineVoiceManager.showError(
+                                    notice,
+                                )
+                            ) {
+                                Toast.makeText(
+                                    context, notice,
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
                         return@updateStateBlocking
                     }
                     val delta = insertText.length -
@@ -1552,10 +1571,17 @@ class ImeController(
                     OfflineVoiceManager.isCurrentSession(sessionId)
                 ) {
                     OfflineVoiceManager.showError(message)
-                } else {
-                    OfflineVoiceManager.showErrorIfCurrent(
+                } else if (!OfflineVoiceManager.showErrorIfCurrent(
                         sessionId, message,
                     )
+                ) {
+                    // Detached/superseded error (round 7 low):
+                    // the bar belongs to the newer session, so
+                    // the plain notice goes out as a toast
+                    // instead of vanishing into the log.
+                    Toast.makeText(
+                        context, message, Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
             sessionId = if (isBundle) {

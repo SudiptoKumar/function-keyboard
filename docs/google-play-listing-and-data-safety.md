@@ -1,6 +1,6 @@
 # Google Play listing and Data safety answers (truthful copy)
 
-For Function Keyboard 1.5.0. Keep in sync with
+For Function Keyboard 1.5.1. Keep in sync with
 [privacy-policy.md](privacy-policy.md) and the app code. Privacy
 policy URL for Play Console:
 https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md

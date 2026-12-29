@@ -822,14 +822,20 @@ private fun VoiceLanguageRow(
     onDelete: () -> Unit,
 ) {
     SegmentedListItem(
-        onClick = { if (installed) onSelect() },
+        // Select disabled while deleting (round 7 low): a pack
+        // being removed must not become the selected voice.
+        onClick = { if (installed && !deleting) onSelect() },
         shapes = shapes,
         verticalAlignment = Alignment.CenterVertically,
         leadingContent = {
             androidx.compose.material3.RadioButton(
                 selected = installed && selected,
-                onClick = if (installed) onSelect else null,
-                enabled = installed,
+                onClick = if (installed && !deleting) {
+                    onSelect
+                } else {
+                    null
+                },
+                enabled = installed && !deleting,
             )
         },
         content = {
@@ -964,14 +970,19 @@ private fun FeaturedBundleSection(
     val sizeLabel = VoiceCatalog.featuredBundleSizeLabel(helpersInstalled)
     SegmentedListColumn(title = "Recommended") {
         SegmentedListItem(
-            onClick = { if (installed) onSelect() },
+            // Select disabled while deleting (round 7 low).
+            onClick = { if (installed && !deleting) onSelect() },
             shapes = ListItemDefaults.segmentedShapes(0, 1),
             verticalAlignment = Alignment.CenterVertically,
             leadingContent = {
                 androidx.compose.material3.RadioButton(
                     selected = installed && selected,
-                    onClick = if (installed) onSelect else null,
-                    enabled = installed,
+                    onClick = if (installed && !deleting) {
+                        onSelect
+                    } else {
+                        null
+                    },
+                    enabled = installed && !deleting,
                 )
             },
             content = {

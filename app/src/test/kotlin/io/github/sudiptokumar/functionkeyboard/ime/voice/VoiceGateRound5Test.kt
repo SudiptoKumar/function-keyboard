@@ -178,25 +178,29 @@ class VoiceGateRound5Test : FunSpec({
         )
         plan.models.map { it.packId } shouldBe
             models.drop(1).map { it.packId }
-        plan.keys shouldBe plan.models.map { it.packId }.toSet() +
+        // Round 7: download set frozen to the missing packs,
+        // claim covers every bundle pack plus the helpers.
+        plan.keys shouldBe models.map { it.packId }.toSet() +
             VoiceDownloadRegistry.HELPERS_KEY
         plan.installedBytesAtClaim shouldBe models[0].totalBytes
-        // The installed pack is deleted while the job waits:
-        // the frozen plan still downloads only its claimed set,
-        // never expanding to the now-missing unclaimed pack.
+        // The installed pack cannot be deleted while the job
+        // waits (it is claimed), and the frozen plan still
+        // downloads only its missing set, never expanding.
         val refrozen = VoiceBundleFreeze.freeze(
             models, emptySet(), helpersNeeded = true,
         )
         refrozen.models.size shouldBe 3
         plan.models.size shouldBe 2
-        plan.keys.contains(models[0].packId) shouldBe false
-        // All installed at claim: empty job, helpers only.
+        plan.keys.contains(models[0].packId) shouldBe true
+        // All installed at claim: empty download set, but the
+        // claim still covers the whole bundle plus helpers.
         val done = VoiceBundleFreeze.freeze(
             models, models.map { it.packId }.toSet(),
             helpersNeeded = false,
         )
         done.models.isEmpty() shouldBe true
-        done.keys.isEmpty() shouldBe true
+        done.keys shouldBe models.map { it.packId }.toSet() +
+            VoiceDownloadRegistry.HELPERS_KEY
     }
 
     test("wedged recorder wait bounded, plain, recovers") {

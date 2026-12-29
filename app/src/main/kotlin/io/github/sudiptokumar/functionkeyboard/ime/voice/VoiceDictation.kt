@@ -1012,17 +1012,22 @@ internal object VoiceEditorPreservation {
      * A normal reopen is always a new session. IME options must
      * match for every field, real id or not (round 5).
      *
-     * Round 6 H1: a detached reopen (restarting = false) is a
-     * field the user left and came back to, possibly a different
-     * conversation with the same fieldId, name and hint (every
-     * empty composer in a chat app looks alike). Looks never
-     * preserve there: only a strong, unique anchor proof or a
-     * genuine view-identity match does. FieldId / name / hint
-     * identity counts only for a true restart, where the system
-     * itself says the same editor is restarting. An empty
-     * composer in a different conversation therefore refuses,
-     * and its tail drops with a plain notice instead of landing
-     * in the wrong conversation.
+     * Round 6 H1, round 7: a detached reopen (restarting =
+     * false) is a field the user left and came back to, possibly
+     * a different conversation with the same fieldId, name and
+     * hint (every empty composer in a chat app looks alike).
+     * Looks never preserve there: only a strong, unique anchor
+     * proof does. The view identity is an autofill id that
+     * collides across conversations of one app and changes when
+     * a view is recreated, so for a detached reopen it is
+     * neither proof nor veto: a colliding view identity on an
+     * empty composer still refuses, and a conflicting one never
+     * overrides a strong anchor match. FieldId / name / hint /
+     * view identity count only for a true restart, where the
+     * system itself says the same editor is restarting. An
+     * empty composer in a different conversation therefore
+     * refuses, and its tail drops with a plain notice instead
+     * of landing in the wrong conversation.
      */
     fun shouldPreserve(
         previous: VoiceEditorIdentity?,
@@ -1048,20 +1053,17 @@ internal object VoiceEditorPreservation {
             return false
         }
         if (!restarting) {
-            // Detached reopen: strong unique anchor or genuine
-            // view identity only. A conflicting real field id or
-            // view identity is a different field, anchor or not.
+            // Detached reopen: strong unique anchor proof only
+            // (round 7). View identity is neither proof nor
+            // veto here; a conflicting real field id is still a
+            // different field, anchor or not.
             if (prev.fieldId != 0 && cur.fieldId != 0 &&
                 prev.fieldId != cur.fieldId
             ) {
                 return false
             }
-            if (conflicting(prev.viewIdentity, cur.viewIdentity)) {
-                return false
-            }
             return proof ==
-                VoiceAnchorProofCheck.Proof.ANCHOR_MATCH ||
-                viewIdentityMatch(prev, cur)
+                VoiceAnchorProofCheck.Proof.ANCHOR_MATCH
         }
         if (prev.fieldId != 0 || cur.fieldId != 0) {
             // A real field id must match exactly; 0 vs non-zero is
@@ -1193,7 +1195,18 @@ internal class VoiceEditorStartTracker {
         val cur = current.normalized()
         val pending = pendingIdentity
         if (pending != null && pending == cur) {
-            val preserve = pendingPreserve
+            // Proof recheck at the second callback (round 7
+            // low): extracted text may only be readable now, so
+            // an anchor proof arriving here upgrades a refusal
+            // from onStartInput. Judged in the pending mode,
+            // never as a restart the first callback did not
+            // report; a proof never downgrades a preservation
+            // already decided.
+            val preserve = pendingPreserve ||
+                VoiceEditorPreservation.shouldPreserve(
+                    established, cur, pendingRestarting,
+                    detachedPending, proof,
+                )
             // Record the refusal from this callback too, under
             // the normalized identity (M2).
             val refused = (pendingRestarting || restarting) &&
@@ -1202,13 +1215,13 @@ internal class VoiceEditorStartTracker {
             pendingIdentity = null
             return finalize(cur, preserve, refused)
         }
-        if (extracting && pending == null && established == cur &&
-            (refusedIdentity == cur || !detachedPending)
-        ) {
+        if (extracting && pending == null && established == cur) {
             // Repeat extracting update for the session already
             // established (including one whose restart was
-            // refused and finalized): keep its session id, never
-            // re-decide against itself or cancel it again.
+            // refused and finalized): keep its session id and
+            // any detached tail, never re-decide against itself
+            // or cancel it again (round 7 low: a detached tail
+            // pending is exactly when re-deciding could drop it).
             return Decision(
                 preserveSession = true,
                 sessionId = sessionSeq,
@@ -1746,12 +1759,16 @@ internal class VoiceJobRegistry<K> {
 }
 
 /**
- * Frozen bundle-download plan (unit-tested, gate round 5). The
- * missing-pack set is frozen at claim time and the claim covers
- * exactly those packs; the job downloads exactly the frozen
- * set and never expands to a pack that became missing later
- * (deleted meanwhile, unclaimed) or shrinks around file work
- * another claim owns.
+ * Frozen bundle-download plan (unit-tested, gate round 5,
+ * round 7). The missing-pack set is frozen at claim time and
+ * the job downloads exactly that frozen set, never expanding
+ * to a pack that became missing later. The claim, however,
+ * covers every bundle pack plus the shared helpers, installed
+ * or not: a delete of an installed bundle pack (or the
+ * helpers) in flight then refuses the bundle claim, and a
+ * delete starting later refuses against it, so no delete can
+ * race the completeness recheck that runs while the claims
+ * are still held.
  */
 internal data class VoiceBundleDownloadPlan(
     val models: List<VoiceLanguageModel>,
@@ -1773,7 +1790,8 @@ internal object VoiceBundleFreeze {
             models = missing,
             helpersNeeded = helpersNeeded,
             keys = VoiceDownloadRegistry.keysForBundle(
-                missing.map { it.packId }, helpersNeeded,
+                bundleModels.map { it.packId },
+                helpersNeeded = true,
             ),
             installedBytesAtClaim = bundleModels
                 .filter { it.packId in installedPackIds }

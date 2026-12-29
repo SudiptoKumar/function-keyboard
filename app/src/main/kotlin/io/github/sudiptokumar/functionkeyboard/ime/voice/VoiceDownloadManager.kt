@@ -224,12 +224,12 @@ object VoiceDownloadManager {
         val appContext = context.applicationContext
         val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
         // Freeze the missing set at claim time (gate round 5):
-        // claim only packs actually missing (round 4 M4), and
-        // the job downloads exactly that frozen set. A pack
-        // deleted meanwhile (unclaimed, because it was
-        // installed) never expands the job past its claim, and
-        // a pack installed meanwhile is never re-downloaded
-        // under another claim.
+        // the job downloads exactly that frozen set and never
+        // expands past it. The claim covers every bundle pack
+        // plus the helpers (round 7), installed or not, so a
+        // delete in flight refuses this claim and a delete
+        // starting later refuses against it; no delete can
+        // race the completeness recheck below.
         val bundleModels = VoiceCatalog.featuredBundleModels()
         val installedPackIds = bundleModels
             .filter { VoiceModelStore.isPackInstalled(appContext, it) }
@@ -311,12 +311,13 @@ object VoiceDownloadManager {
                     ),
                 )
             }
-            // Completeness recheck (round 6 M1): the frozen plan
-            // never expanded past its claim, so a pack or the
-            // helpers deleted while this job waited is still
-            // missing now - including an empty plan that waited
-            // while its packs vanished. Incomplete means a plain
-            // notice, no selection change and no false installed.
+            // Completeness recheck (round 6 M1, round 7): runs
+            // inside the job, before the completion cleanup
+            // releases the all-bundle claim, so the installed
+            // set it reads cannot change under it. A pack or
+            // the helpers missing now (including an empty plan)
+            // means a plain notice, no selection change and no
+            // false installed.
             val installedNow = bundleModels
                 .filter {
                     VoiceModelStore.isPackInstalled(appContext, it)
@@ -405,6 +406,10 @@ object VoiceDownloadManager {
                     keys,
                     timeoutMs = VoiceDeleteWait.TIMEOUT_MS,
                 )
+                // Cancel check before any file is touched
+                // (round 7 low): a Cancel tapped while waiting
+                // stops the delete here, files untouched.
+                ensureActive()
                 setEntry(
                     uiKey,
                     Entry(
@@ -412,11 +417,14 @@ object VoiceDownloadManager {
                         deleting = true, waiting = false,
                     ),
                 )
+                ensureActive()
                 withContext(Dispatchers.IO) {
                     models.forEach { model ->
-                        // Cancel between packs stops the rest;
-                        // files already deleted stay deleted and
-                        // the revision bump below refreshes rows.
+                        // Cancel check immediately before each
+                        // file delete (round 7 low): cancel
+                        // between packs stops the rest; files
+                        // already deleted stay deleted and the
+                        // revision bump below refreshes rows.
                         ensureActive()
                         VoiceModelStore.delete(appContext, model)
                     }

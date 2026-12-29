@@ -397,12 +397,13 @@ class FlorisImeService : LifecycleInputMethodService() {
      * Same field again: a true restart (rotation) preserves the
      * editor session on field identity, and hide/reopen while a
      * detached voice tail is still decoding preserves it only
-     * with a strong, unique anchor proof or a genuine view
-     * identity (round 6 H1) - fieldId, name and hint are looks
-     * every empty composer shares, so a different conversation
-     * refuses and the tail drops with a plain notice. The
-     * tracker decides both start callbacks against the same
-     * previous identity and finalizes only at the last one.
+     * with a strong, unique anchor proof (round 6 H1, round 7:
+     * view identity is neither proof nor veto there) - fieldId,
+     * name, hint and view identity are looks every empty
+     * composer shares, so a different conversation refuses and
+     * the tail drops with a plain notice. The tracker decides
+     * both start callbacks against the same previous identity
+     * and finalizes only at the last one.
      */
     private fun editorStartDecision(
         info: EditorInfo?,
@@ -418,7 +419,7 @@ class FlorisImeService : LifecycleInputMethodService() {
             OfflineVoiceManager.isDetachedFinalizePending
         // Anchor proof is checked for ambiguous fieldId-0
         // editors and for every detached reopen, whatever the
-        // field id: there it is one of only two proofs allowed.
+        // field id: there it is the only proof allowed.
         val proof = if (current.fieldId == 0 ||
             (!restarting && detachedPending)
         ) {

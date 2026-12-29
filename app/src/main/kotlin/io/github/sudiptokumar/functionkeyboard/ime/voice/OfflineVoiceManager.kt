@@ -392,6 +392,38 @@ internal object VoiceMicRead {
     /** Samples per millisecond at the 16 kHz recorder rate. */
     const val SAMPLES_PER_MS = 16
 
+    /**
+     * Estimated capture start of a chunk (round 7 low). The
+     * wall clock before read() is not the capture time of a
+     * buffered drain chunk: after stop, reads return pre-stop
+     * audio instantly, so stamping them "now" trimmed the
+     * buffered tail away. Capture time is estimated from the
+     * cumulative samples read since the recorder started,
+     * clamped so a chunk never starts after the instant its
+     * samples finished arriving.
+     */
+    fun captureStartEstimateMs(
+        cumulativeStartMs: Long,
+        readReturnedAtMs: Long,
+        samplesRead: Int,
+    ): Long {
+        if (samplesRead <= 0) return cumulativeStartMs
+        val latestStartMs = readReturnedAtMs -
+            samplesRead / SAMPLES_PER_MS
+        return minOf(cumulativeStartMs, latestStartMs)
+    }
+
+    /** Cumulative capture start of the next chunk. */
+    fun nextCaptureStartMs(
+        captureStartMs: Long,
+        samplesRead: Int,
+    ): Long =
+        if (samplesRead <= 0) {
+            captureStartMs
+        } else {
+            captureStartMs + samplesRead / SAMPLES_PER_MS
+        }
+
     fun classify(
         read: Int,
         stopRequested: Boolean,
@@ -522,8 +554,9 @@ data class VoiceEditorToken(
             VoiceImeOptionsIdentity.matches(
                 imeOptions, current.imeOptions,
             )
-            // viewIdentity is preservation proof only: rotation
-            // recreates the view and legitimately changes it.
+            // viewIdentity never gates a commit: rotation
+            // recreates the view and legitimately changes it,
+            // and it collides across conversations (round 7).
 
     private fun identityMatches(a: String?, b: String?): Boolean =
         a.isNullOrEmpty() || b.isNullOrEmpty() || a == b
@@ -1247,16 +1280,25 @@ object OfflineVoiceManager {
         return true
     }
 
-    /** Shows [message] only when [sessionId] owns the bar. */
-    fun showErrorIfCurrent(sessionId: Int, message: String) {
+    /**
+     * Shows [message] only when [sessionId] owns the bar.
+     * Returns false for a superseded/detached session so the
+     * caller can still give the plain notice as a toast
+     * instead of dropping the error silently (round 7 low).
+     */
+    fun showErrorIfCurrent(
+        sessionId: Int,
+        message: String,
+    ): Boolean {
         if (isCurrentSession(sessionId)) {
             _state.value = State.Error(message)
-        } else {
-            Log.w(
-                "FunctionKeyboardVoice",
-                "error for superseded session $sessionId: $message",
-            )
+            return true
         }
+        Log.w(
+            "FunctionKeyboardVoice",
+            "error for superseded session $sessionId: $message",
+        )
+        return false
     }
 
     /**
@@ -1482,6 +1524,11 @@ object OfflineVoiceManager {
             readerThread.set(Thread({
                 var zeroReads = 0
                 var drainChunksAfterStop = 0
+                // Cumulative capture-time estimate (round 7 low):
+                // buffered drain chunks carry pre-stop audio, so
+                // their capture start comes from samples read,
+                // never from the wall clock at drain time.
+                var nextCaptureStartMs = sessionStartedElapsedMs
                 try {
                     while (true) {
                         // Wall-clock cap enforced here too, so a
@@ -1502,9 +1549,18 @@ object OfflineVoiceManager {
                             control.requestStop()
                         }
                         val chunk = ShortArray(VoiceRecorderBuffer.CHUNK_SAMPLES)
-                        val chunkStartedAtMs =
-                            SystemClock.elapsedRealtime()
                         val read = activeRecorder.read(chunk, 0, chunk.size)
+                        val chunkStartedAtMs =
+                            VoiceMicRead.captureStartEstimateMs(
+                                cumulativeStartMs = nextCaptureStartMs,
+                                readReturnedAtMs =
+                                    SystemClock.elapsedRealtime(),
+                                samplesRead = read,
+                            )
+                        nextCaptureStartMs =
+                            VoiceMicRead.nextCaptureStartMs(
+                                chunkStartedAtMs, read,
+                            )
                         val stopping = control.stopRequested ||
                             readerStopRequested.get()
                         if (stopping) drainChunksAfterStop++
