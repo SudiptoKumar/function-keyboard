@@ -56,36 +56,41 @@ class VoiceGateRound2Test : FunSpec({
         // interruptVoiceForTyping; the decision it runs is:
         VoiceTypingInterrupt.decide(true, isMicOrHide = false) shouldBe
             VoiceTypingInterrupt.Action.COMMIT_PARTIAL_AND_CANCEL
-        // Hardware: every editing key interrupts, modifiers alone do not.
+        // Hardware: editing keys interrupt, non-editing do not.
         VoiceHardwareKeyInterrupt.shouldInterrupt(
-            voiceActive = true, isModifierOnly = false,
+            voiceActive = true, isEditingKey = true,
         ) shouldBe true
         VoiceHardwareKeyInterrupt.shouldInterrupt(
-            voiceActive = true, isModifierOnly = true,
+            voiceActive = true, isEditingKey = false,
         ) shouldBe false
         VoiceHardwareKeyInterrupt.shouldInterrupt(
-            voiceActive = false, isModifierOnly = false,
+            voiceActive = false, isEditingKey = true,
         ) shouldBe false
     }
 
     test("H3 stop-then-hide detached tail adds only the suffix") {
         // Short utterance, no visible partial: full final commits.
-        VoiceDetachedTail.remainingToCommit("হ্যাঁ", null) shouldBe "হ্যাঁ"
-        VoiceDetachedTail.remainingToCommit("হ্যাঁ", "") shouldBe "হ্যাঁ"
-        // Visible partial committed at hide: only the rest lands.
-        VoiceDetachedTail.remainingToCommit(
+        VoiceDetachedTail.revision("হ্যাঁ", null) shouldBe
+            VoiceDetachedTail.Revision(0, "হ্যাঁ")
+        VoiceDetachedTail.revision("হ্যাঁ", "") shouldBe
+            VoiceDetachedTail.Revision(0, "হ্যাঁ")
+        // Visible partial committed at hide: only the rest lands,
+        // with the final's own spacing.
+        VoiceDetachedTail.revision(
             "কাজ হচ্ছে এখন", "কাজ হচ্ছে",
-        ) shouldBe "এখন"
+        ) shouldBe VoiceDetachedTail.Revision(0, " এখন")
         // Same text: nothing duplicated.
-        VoiceDetachedTail.remainingToCommit(
+        VoiceDetachedTail.revision(
             "কাজ হচ্ছে", "কাজ হচ্ছে",
         ) shouldBe null
-        // Revised final no longer starting with visible: add
-        // nothing rather than duplicating into the field.
-        VoiceDetachedTail.remainingToCommit(
+        // Revised final replaces the visible words it revises
+        // instead of duplicating or dropping the sentence.
+        VoiceDetachedTail.revision(
             "আসলে কাজ হচ্ছে", "কাজ হচ্ছে",
-        ) shouldBe null
-        VoiceDetachedTail.remainingToCommit("", "কাজ") shouldBe null
+        ) shouldBe VoiceDetachedTail.Revision(
+            "কাজ হচ্ছে".length, "আসলে কাজ হচ্ছে",
+        )
+        VoiceDetachedTail.revision("", "কাজ") shouldBe null
         // Cancel decision: stopped tail finalizes, plain cancel discards.
         VoiceCancelDecision.decide(true, false, false) shouldBe
             VoiceCancelDecision.Action.FINALIZE_TAIL
@@ -101,12 +106,13 @@ class VoiceGateRound2Test : FunSpec({
         onset.feed(150.0) shouldBe true
         onset.speechSeen shouldBe true
         onset.maxRms shouldBe 150.0
-        // Noisy room: floor 200 raises the bar, capped at 250.
+        // Learned room floor raises the bar adaptively: floor 60
+        // needs about 108, so RMS 100 is room, RMS 150 is speech.
         val noisy = VoiceSpeechOnset()
-        repeat(20) { noisy.feed(200.0) }
-        noisy.threshold shouldBe 250.0
-        noisy.feed(240.0) shouldBe false
-        noisy.feed(400.0) shouldBe true
+        repeat(20) { noisy.feed(60.0) shouldBe false }
+        noisy.threshold shouldBe 108.0
+        noisy.feed(100.0) shouldBe false
+        noisy.feed(150.0) shouldBe true
         // Pre-roll is three seconds, not one.
         VoiceSpeechOnset.PRE_ROLL_SAMPLES shouldBe 48000
     }
@@ -201,8 +207,7 @@ class VoiceGateRound2Test : FunSpec({
         VoiceSessionLimit.shouldWarnElapsed(540_000, true) shouldBe false
         VoiceSessionLimit.shouldStopElapsed(599_999) shouldBe false
         VoiceSessionLimit.shouldStopElapsed(600_000) shouldBe true
-        // Even with zero samples read (stalled reader), time stops it.
-        VoiceSessionLimit.shouldStop(0) shouldBe false
+        // Wall-clock only: a stalled reader cannot stretch it.
         VoiceSessionLimit.shouldStopElapsed(600_000) shouldBe true
     }
 
@@ -223,10 +228,10 @@ class VoiceGateRound2Test : FunSpec({
         // Error path commits the visible partial; if the decoded
         // final still arrives, only its suffix may be added.
         val visible = "কাজ হচ্ছে"
-        VoiceDetachedTail.remainingToCommit(visible, visible) shouldBe null
-        VoiceDetachedTail.remainingToCommit(
+        VoiceDetachedTail.revision(visible, visible) shouldBe null
+        VoiceDetachedTail.revision(
             "কাজ হচ্ছে এখন", visible,
-        ) shouldBe "এখন"
+        ) shouldBe VoiceDetachedTail.Revision(0, " এখন")
     }
 
     test("Gate6 stale guard cannot clear the new session guard") {

@@ -54,15 +54,19 @@ internal class VoiceSilenceEndpoint(
         textChanged: Boolean,
         endOfTurn: Boolean,
     ): Boolean {
-        val floor = noiseFloor
-        noiseFloor = if (floor == null) {
-            rms
-        } else {
-            // Track the quietest recent level, rising very slowly so
-            // a loud room does not pin the floor at its first value.
-            minOf(rms, floor * 1.02 + 1.0)
+        // Judge against the floor learned so far, and learn only
+        // from non-speech chunks (gate round 3): speech itself must
+        // never become the floor, or quieter speech after a loud
+        // first chunk counts as silence.
+        val threshold = maxOf(MIN_SPEECH_RMS, (noiseFloor ?: 0.0) * 2.5)
+        if (rms <= threshold && rms <= MAX_FLOOR_LEARN_RMS) {
+            val floor = noiseFloor
+            noiseFloor = if (floor == null) {
+                rms
+            } else {
+                minOf(rms, floor * 1.02 + 1.0)
+            }
         }
-        val threshold = maxOf(MIN_SPEECH_RMS, (noiseFloor ?: 0.0) * 4.0)
         if (rms > threshold || textChanged) {
             silenceChunks = 0
         } else {
@@ -75,6 +79,7 @@ internal class VoiceSilenceEndpoint(
 
     companion object {
         const val MIN_SPEECH_RMS = 150.0
+        const val MAX_FLOOR_LEARN_RMS = 100.0
 
         /** Root-mean-square energy of one PCM16 chunk. */
         fun rms(buffer: ShortArray, count: Int): Double {
@@ -220,12 +225,18 @@ internal object VoiceUtterancePlanner {
 /**
  * When language detection runs on buffered audio (unit-tested).
  * A short utterance ("হ্যাঁ", one second) ends in silence long
- * before the normal three-second buffer, and a stop tap can arrive
- * even sooner; both must detect on what was actually spoken
- * instead of waiting, erroring, and losing the words.
+ * before the normal buffer, and a stop tap can arrive even sooner;
+ * both must detect on what was actually spoken instead of waiting,
+ * erroring, and losing the words.
+ *
+ * Attempts are scheduled by elapsed audio, never by buffered size
+ * (gate round 3): pre-speech roll caps the buffer, so a
+ * buffered-size schedule stalls forever once the cap is reached
+ * and quiet speech is rolled away while detection never retries.
  */
 internal object VoiceLidBuffer {
-    const val NORMAL_BUFFER_SAMPLES = 16000 * 3
+    const val FIRST_ATTEMPT_AFTER_ONSET_SAMPLES = 16000 * 2
+    const val RETRY_AFTER_SAMPLES = 16000
     const val MAX_BUFFER_SAMPLES = 16000 * 10
     const val MIN_SHORT_SAMPLES = 16000 / 2
     const val SILENCE_CHUNKS = 10
@@ -235,15 +246,20 @@ internal object VoiceLidBuffer {
         speechSeen: Boolean,
         silenceChunks: Int,
         stopRequested: Boolean,
-        nextDetectAt: Int,
+        elapsedSamples: Long,
+        nextDetectAtElapsed: Long,
     ): Boolean = when {
         bufferedSamples <= 0 -> false
         stopRequested -> true
         speechSeen && silenceChunks >= SILENCE_CHUNKS &&
             bufferedSamples >= MIN_SHORT_SAMPLES -> true
         bufferedSamples >= MAX_BUFFER_SAMPLES -> true
-        else -> bufferedSamples >= nextDetectAt
+        else -> speechSeen && elapsedSamples >= nextDetectAtElapsed
     }
+
+    /** Next retry is one elapsed second later, buffer size aside. */
+    fun nextAttemptAt(elapsedSamples: Long): Long =
+        elapsedSamples + RETRY_AFTER_SAMPLES
 
     /** The utterance is over: accept the best guess, never lose it. */
     fun isFinalAttempt(
@@ -262,29 +278,17 @@ internal object VoiceLidBuffer {
  * Ten-minute open-microphone limit (unit-tested). The mic never
  * stays open silently forever: a plain warning shows one minute
  * before the limit, then dictation stops and commits the tail.
+ * The cap is wall-clock open-microphone time, not successfully
+ * read samples: a stalled reader, a long language-ID pass or a
+ * finish pass must not stretch the session past the limit.
  */
 internal object VoiceSessionLimit {
-    const val WARN_AFTER_SAMPLES = 16000L * 540
-    const val MAX_SAMPLES = 16000L * 600
+    const val WARN_AFTER_MS = 540_000L
+    const val MAX_MS = 600_000L
     const val WARNING_TEXT =
         "Voice stops in 1 minute. Tap the mic to stop now."
     const val STOPPED_TEXT =
         "Voice stopped after 10 minutes. Tap the mic to continue."
-
-    fun shouldWarn(totalSamples: Long, alreadyWarned: Boolean): Boolean =
-        !alreadyWarned && totalSamples >= WARN_AFTER_SAMPLES &&
-            totalSamples < MAX_SAMPLES
-
-    fun shouldStop(totalSamples: Long): Boolean =
-        totalSamples >= MAX_SAMPLES
-
-    // Wall-clock form (gate round 2): the cap is ten minutes of open
-    // microphone, not ten minutes of successfully read samples. A
-    // stalled reader, a long language-ID pass or a finish pass must
-    // not stretch the session past the limit, so the session loop
-    // checks elapsed realtime and stops promptly at the deadline.
-    const val WARN_AFTER_MS = 540_000L
-    const val MAX_MS = 600_000L
 
     fun shouldWarnElapsed(elapsedMs: Long, alreadyWarned: Boolean): Boolean =
         !alreadyWarned && elapsedMs >= WARN_AFTER_MS && elapsedMs < MAX_MS
@@ -295,14 +299,16 @@ internal object VoiceSessionLimit {
 /**
  * Adaptive speech onset for language-ID buffering (unit-tested).
  *
- * Gate round 2 root cause: a fixed RMS 250 onset rolled quiet speech
- * (RMS about 150 in a quiet room) away as pre-speech silence, so a
- * short quiet utterance was gone before detection. The threshold now
- * adapts to the room: it tracks the quietest recent level and calls
- * anything clearly above that floor speech, with a low absolute
- * floor for quiet rooms and a cap so a noisy room cannot raise the
- * bar past normal speech. Speech-like chunks are never rolled away:
- * once onset fires, buffering keeps everything.
+ * Gate round 3 root cause: the floor learned the first chunk
+ * before judging it, so quiet speech (RMS 90-150) from the very
+ * first chunk became its own noise floor, the threshold rose to
+ * the cap, and the speech was rolled away as pre-speech silence.
+ * The floor now learns only from clearly quiet chunks, and an
+ * absolute threshold makes RMS 90-150 speech from the first chunk
+ * in a quiet room. A learned room floor raises the bar adaptively
+ * (a floor of 60 needs about 108), capped so normal speech still
+ * clears it. Speech-like chunks are never rolled away: once onset
+ * fires, buffering keeps everything and language ID decides.
  */
 internal class VoiceSpeechOnset {
     private var noiseFloor: Double? = null
@@ -318,30 +324,30 @@ internal class VoiceSpeechOnset {
 
     /**
      * Feeds one chunk. Returns true when this chunk is speech-like.
-     * The floor only learns from chunks that are not speech-like, so
-     * speech itself never raises the bar against the next word.
+     * Only clearly quiet chunks teach the floor, so speech itself
+     * never raises the bar against the next word.
      */
     fun feed(rms: Double): Boolean {
         if (rms > maxRms) maxRms = rms
-        // The floor is the quietest level heard so far, learned
-        // before judging this chunk: a loud room's constant noise
-        // establishes its own floor instead of reading as speech,
-        // and speech itself (louder than the floor) never raises it.
-        val floor = noiseFloor
-        noiseFloor = if (floor == null) {
-            rms
-        } else {
-            minOf(rms, floor * 1.02 + 1.0)
+        val speechLike = rms >= threshold
+        if (speechLike) {
+            speechSeen = true
+        } else if (rms <= MAX_FLOOR_LEARN_RMS) {
+            val floor = noiseFloor
+            noiseFloor = if (floor == null) {
+                rms
+            } else {
+                minOf(rms, floor * 1.02 + 1.0)
+            }
         }
-        val speechLike = rms > threshold
-        if (speechLike) speechSeen = true
         return speechLike
     }
 
     companion object {
         const val MIN_THRESHOLD = 90.0
-        const val MAX_THRESHOLD = 250.0
-        const val FLOOR_MULTIPLIER = 3.0
+        const val MAX_THRESHOLD = 160.0
+        const val FLOOR_MULTIPLIER = 1.8
+        const val MAX_FLOOR_LEARN_RMS = 70.0
 
         /** Pre-roll kept while waiting for speech (3 s at 16 kHz). */
         const val PRE_ROLL_SAMPLES = 16000 * 3
@@ -351,26 +357,51 @@ internal class VoiceSpeechOnset {
 /**
  * Cursor moves while listening (unit-tested).
  *
- * Gate round 2 root cause: tapping elsewhere in the field while a
- * composing partial was showing moved the cursor, and the next
- * partial/commit then landed at the new cursor while the old partial
- * stayed behind, duplicating text. Every selection update caused by
- * our own composing/commit/discard writes is recorded here first
+ * Tapping elsewhere in the field while a composing partial was
+ * showing moved the cursor, and the next partial/commit then
+ * landed at the new cursor while the old partial stayed behind,
+ * duplicating text. Every selection update caused by our own
+ * composing/commit/discard writes is recorded here first
  * ([expect]); a selection update that matches none of them is the
  * user's own cursor move, and dictation must commit its visible
  * partial and cancel BEFORE the move is processed.
+ *
+ * Expected echoes expire (gate round 3): an echo the editor never
+ * sends, or coalesces away, must not stay in the queue forever,
+ * or a later user tap to that stale position reads as our own
+ * echo and dictation is never interrupted. The same echo reported
+ * twice in quick succession (cursor-anchor and onUpdateSelection
+ * both fire for one move) is one self-induced update, not a user
+ * move on the second report.
  */
-internal class VoiceSelectionGuard {
-    private val expected = ArrayDeque<Pair<Int, Int>>()
+internal class VoiceSelectionGuard(
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+) {
+    private data class Expected(
+        val start: Int,
+        val end: Int,
+        val atMs: Long,
+    )
+
+    private val expected = ArrayDeque<Expected>()
+    private var lastSelf: Pair<Int, Int>? = null
+    private var lastSelfAtMs = 0L
+    private var latest: Pair<Int, Int>? = null
 
     /** Records a selection our own editor write will report back. */
     fun expect(start: Int, end: Int) {
         if (start < 0 || end < start) return
-        expected.addLast(start to end)
+        pruneExpired()
+        expected.addLast(Expected(start, end, nowMs()))
+        latest = start to end
         while (expected.size > MAX_EXPECTED) expected.removeFirst()
     }
 
     fun expectCursor(position: Int) = expect(position, position)
+
+    /** True when [start]..[end] is our newest expected echo. */
+    fun isLatestExpected(start: Int, end: Int): Boolean =
+        latest == (start to end)
 
     enum class Decision { SELF_INDUCED, USER_MOVE }
 
@@ -379,20 +410,47 @@ internal class VoiceSelectionGuard {
      * consumed in order (intermediate echoes before the final one
      * are dropped with it); anything else is a user move. Unknown
      * selections (negative, from editors that do not report) are
-     * not treated as moves.
+     * not treated as moves. A user move clears every stale echo.
      */
     fun decide(start: Int, end: Int): Decision {
         if (start < 0 || end < 0) return Decision.SELF_INDUCED
-        val index = expected.indexOf(start to end)
-        if (index < 0) return Decision.USER_MOVE
-        repeat(index + 1) { expected.removeFirst() }
-        return Decision.SELF_INDUCED
+        pruneExpired()
+        val index = expected.indexOfFirst {
+            it.start == start && it.end == end
+        }
+        if (index >= 0) {
+            repeat(index + 1) { expected.removeFirst() }
+            lastSelf = start to end
+            lastSelfAtMs = nowMs()
+            return Decision.SELF_INDUCED
+        }
+        if (lastSelf == (start to end) &&
+            nowMs() - lastSelfAtMs <= DUPLICATE_WINDOW_MS
+        ) {
+            return Decision.SELF_INDUCED
+        }
+        clear()
+        return Decision.USER_MOVE
     }
 
-    fun clear() = expected.clear()
+    fun clear() {
+        expected.clear()
+        latest = null
+    }
+
+    private fun pruneExpired() {
+        val now = nowMs()
+        while (expected.isNotEmpty() &&
+            now - expected.first().atMs > ECHO_EXPIRY_MS
+        ) {
+            expected.removeFirst()
+        }
+    }
 
     private companion object {
         const val MAX_EXPECTED = 16
+        const val ECHO_EXPIRY_MS = 2_000L
+        const val DUPLICATE_WINDOW_MS = 500L
     }
 }
 
@@ -411,7 +469,9 @@ internal class VoiceSelectionGuard {
 internal class VoiceChunkQueue(private val capacityChunks: Int) {
     private val lock = Object()
     private val chunks = ArrayDeque<ShortArray>()
-    var droppedChunks: Int = 0
+
+    /** Oldest chunks dropped to keep the reader unblocked. */
+    @Volatile var droppedChunks: Int = 0
         private set
 
     fun offer(chunk: ShortArray) {
@@ -439,10 +499,6 @@ internal class VoiceChunkQueue(private val capacityChunks: Int) {
     }
 
     fun isEmpty(): Boolean = synchronized(lock) { chunks.isEmpty() }
-
-    fun size(): Int = synchronized(lock) { chunks.size }
-
-    fun clear() = synchronized(lock) { chunks.clear() }
 }
 
 /** Recorder buffer sizing (unit-tested): about twelve seconds. */
@@ -459,12 +515,16 @@ internal object VoiceRecorderBuffer {
  * Hardware keys while listening (unit-tested). A physical keyboard
  * bypasses the on-screen key pipeline, so every editing key must
  * run the same commit-partial-and-cancel guard before the editor
- * sees it. Pure modifier presses edit nothing; the key they modify
- * interrupts instead.
+ * sees it. Only editing keys interrupt (gate round 3): volume,
+ * back, media and other non-editing keys edit nothing and must
+ * not end dictation; pure modifiers edit nothing either, the key
+ * they modify interrupts instead.
  */
 internal object VoiceHardwareKeyInterrupt {
-    fun shouldInterrupt(voiceActive: Boolean, isModifierOnly: Boolean): Boolean =
-        voiceActive && !isModifierOnly
+    fun shouldInterrupt(
+        voiceActive: Boolean,
+        isEditingKey: Boolean,
+    ): Boolean = voiceActive && isEditingKey
 }
 
 /**
@@ -502,21 +562,148 @@ internal object VoiceComposingPolicy {
  *
  * Stop-then-hide: the visible partial is committed synchronously
  * before the editor goes away, and decoding of the buffered tail
- * continues detached. When the decoded final arrives it may only
- * add the part beyond what was already committed visibly, and only
- * into the same editor; a revised final that no longer starts with
- * the visible text adds nothing rather than duplicating it.
+ * continues detached. When the decoded final arrives it revises
+ * the visible text word by word (gate round 3): an exact-prefix
+ * final adds only its suffix with the final's own spacing, so a
+ * fragment ("world" -> "worlds") never gains a space; a final
+ * that revises the last visible word replaces that word instead
+ * of duplicating it or dropping the rest of the sentence.
  */
 internal object VoiceDetachedTail {
-    /** Text still to commit, or null when nothing safe remains. */
-    fun remainingToCommit(finalText: String, committedVisible: String?): String? {
+    /**
+     * Replace the last [replaceVisibleChars] characters of the
+     * committed visible text with [insertText], verbatim: spacing
+     * comes from the final text itself, never re-prepared.
+     */
+    data class Revision(
+        val replaceVisibleChars: Int,
+        val insertText: String,
+    )
+
+    private data class WordAt(val text: String, val start: Int)
+
+    private fun wordsOf(text: String): List<WordAt> =
+        Regex("\\S+").findAll(text).map {
+            WordAt(it.value, it.range.first)
+        }.toList()
+
+    /** Revision to apply, or null when nothing safe remains. */
+    fun revision(
+        finalText: String,
+        committedVisible: String?,
+    ): Revision? {
         val final = finalText.trim()
         if (final.isBlank()) return null
         val visible = committedVisible?.trim().orEmpty()
-        if (visible.isEmpty()) return final
+        if (visible.isEmpty()) return Revision(0, final)
         if (final == visible) return null
-        if (!final.startsWith(visible)) return null
-        return final.removePrefix(visible).trim().ifBlank { null }
+        if (final.startsWith(visible)) {
+            val suffix = final.substring(visible.length)
+            return if (suffix.isBlank()) null else Revision(0, suffix)
+        }
+        val visibleWords = wordsOf(visible)
+        val finalWords = wordsOf(final)
+        var common = 0
+        while (common < visibleWords.size &&
+            common < finalWords.size &&
+            visibleWords[common].text == finalWords[common].text
+        ) {
+            common++
+        }
+        if (common == visibleWords.size) {
+            // Every visible word survives; only spacing or
+            // punctuation differed. Add the final's remaining
+            // words with one separating space.
+            if (common >= finalWords.size) return null
+            val rest = final.substring(finalWords[common].start)
+            val needsSpace = visible.lastOrNull()?.let {
+                !it.isWhitespace() && it !in "([{"
+            } == true && rest.firstOrNull()?.let {
+                it !in ".,!?;:%)]}।،؟؛。！？、"
+            } == true
+            return Revision(0, if (needsSpace) " $rest" else rest)
+        }
+        // The final revises the visible text from word [common]
+        // on: replace that visible tail with the final's tail.
+        var replaceStart = visibleWords[common].start
+        val insertText = if (common < finalWords.size) {
+            final.substring(finalWords[common].start)
+        } else {
+            // Final is shorter: also take the space before the
+            // removed words so no trailing space is left behind.
+            if (replaceStart > 0 && visible[replaceStart - 1] == ' ') {
+                replaceStart--
+            }
+            ""
+        }
+        val revision = Revision(visible.length - replaceStart, insertText)
+        return revision.takeIf {
+            it.replaceVisibleChars > 0 || it.insertText.isNotBlank()
+        }
+    }
+
+    /**
+     * Applies [revision] to a plain accumulated string (test-voice
+     * screen), where [committedVisible] is its exact suffix.
+     */
+    fun applyToAccumulated(
+        accumulated: String,
+        committedVisible: String?,
+        finalText: String,
+    ): String {
+        val visible = committedVisible?.trim().orEmpty()
+        val revision = revision(finalText, visible) ?: return accumulated
+        if (visible.isEmpty()) return accumulated + revision.insertText
+        if (!accumulated.endsWith(visible)) return accumulated
+        val keep = accumulated.length - revision.replaceVisibleChars
+        return accumulated.substring(0, keep) + revision.insertText
+    }
+}
+
+/**
+ * Where a detached suffix lands after intervening typing or a
+ * cursor move (unit-tested). The anchor is the text that ended at
+ * the original commit position; if typing before it shifted that
+ * position, the anchor occurrence nearest the original position
+ * is the same place. No anchor, no insert: resync instead of
+ * guessing into the wrong place.
+ */
+internal object VoiceDetachedInsert {
+    fun locateAnchorEnd(
+        textAround: String,
+        aroundStartOffset: Int,
+        anchor: String,
+        originalEnd: Int,
+    ): Int? {
+        if (anchor.isEmpty()) return originalEnd
+        var best: Int? = null
+        var from = 0
+        while (true) {
+            val index = textAround.indexOf(anchor, from)
+            if (index < 0) break
+            val end = aroundStartOffset + index + anchor.length
+            if (best == null ||
+                kotlin.math.abs(end - originalEnd) <
+                kotlin.math.abs(best - originalEnd)
+            ) {
+                best = end
+            }
+            from = index + 1
+        }
+        return best
+    }
+
+    /** User cursor after an insert at [insertEnd] of [delta] chars. */
+    fun restoredCursor(
+        userCursor: Int,
+        insertEnd: Int,
+        delta: Int,
+        cursorWasAtInsertEnd: Boolean,
+    ): Int = when {
+        userCursor > insertEnd -> userCursor + delta
+        userCursor == insertEnd && cursorWasAtInsertEnd ->
+            insertEnd + delta
+        else -> userCursor
     }
 }
 
@@ -544,7 +731,4 @@ internal class VoiceSessionGuardSlot<T> {
         return true
     }
 
-    fun clearCurrent() {
-        current = null
-    }
 }

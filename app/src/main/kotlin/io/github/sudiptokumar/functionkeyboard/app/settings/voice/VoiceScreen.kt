@@ -73,12 +73,27 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDownloadManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * Test-voice UI state, hoisted out of the composition so rotation
+ * preserves it and detached-final callbacks captured before a
+ * rotation still update the visible screen (gate round 3).
+ */
+private object VoiceTestUiState {
+    val text = MutableStateFlow<String?>(null)
+    val partial = MutableStateFlow("")
+    val accumulated = MutableStateFlow("")
+    val visiblePartial = MutableStateFlow("")
+    val finalized = MutableStateFlow(false)
+}
 
 /**
  * Settings > Voice input.
@@ -107,9 +122,12 @@ fun VoiceScreen() {
     var deleteBundleModels by remember {
         mutableStateOf<List<VoiceLanguageModel>?>(null)
     }
-    var testText by remember { mutableStateOf<String?>(null) }
-    var testPartial by remember { mutableStateOf("") }
-    var testAccumulated by remember { mutableStateOf("") }
+    val testText by VoiceTestUiState.text.collectAsState()
+    val testPartial by VoiceTestUiState.partial.collectAsState()
+    val testAccumulated by VoiceTestUiState.accumulated.collectAsState()
+    val testVisiblePartial by
+        VoiceTestUiState.visiblePartial.collectAsState()
+    val testFinalized by VoiceTestUiState.finalized.collectAsState()
 
     // Download jobs live in VoiceDownloadManager (application
     // scope): rotation or leaving this screen does not kill them,
@@ -558,9 +576,22 @@ fun VoiceScreen() {
                             showExplain = true
                             return@Preference
                         }
-                        testText = null
-                        testPartial = ""
-                        testAccumulated = ""
+                        if (testFinalized &&
+                            OfflineVoiceManager.isDetachedFinalizePending
+                        ) {
+                            Toast.makeText(
+                                context,
+                                "Finishing previous voice test",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                            return@Preference
+                        }
+                        VoiceTestUiState.text.value = null
+                        VoiceTestUiState.partial.value = ""
+                        VoiceTestUiState.accumulated.value = ""
+                        VoiceTestUiState.visiblePartial.value = ""
+                        VoiceTestUiState.finalized.value = false
+                        var testSessionId = -1
                         // Segments auto-append while listening continues,
                         // same as dictation into a field; stop appends
                         // the pending tail, cancel keeps finished
@@ -568,43 +599,76 @@ fun VoiceScreen() {
                         fun appendTest(segment: String) {
                             val prepared = VoiceText.prepare(
                                 listOf(segment),
-                                testAccumulated.lastOrNull(),
+                                VoiceTestUiState.accumulated.value.lastOrNull(),
                             ) ?: return
-                            testAccumulated += prepared
-                            testPartial = testAccumulated
+                            VoiceTestUiState.accumulated.value += prepared
+                            VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
+                            VoiceTestUiState.visiblePartial.value = ""
                         }
                         val onTestPartial: (String) -> Unit = { partial ->
+                            VoiceTestUiState.visiblePartial.value = partial
                             val prepared = VoiceText.prepare(
                                 listOf(partial),
-                                testAccumulated.lastOrNull(),
+                                VoiceTestUiState.accumulated.value.lastOrNull(),
                             )
-                            testPartial = if (prepared == null) {
-                                testAccumulated
+                            VoiceTestUiState.partial.value = if (prepared == null) {
+                                VoiceTestUiState.accumulated.value
                             } else {
-                                testAccumulated + prepared
+                                VoiceTestUiState.accumulated.value + prepared
                             }
                         }
                         val onTestFinal: (String) -> Unit = { text ->
-                            appendTest(text)
-                            testText = testAccumulated
+                            if (VoiceTestUiState.finalized.value &&
+                                VoiceTestUiState.visiblePartial.value.isNotBlank()
+                            ) {
+                                // Detached tail revises the visible
+                                // partial already kept at finalize:
+                                // suffix/revision only, never a
+                                // duplicate append (gate round 3).
+                                VoiceTestUiState.accumulated.value =
+                                    VoiceDetachedTail.applyToAccumulated(
+                                        VoiceTestUiState.accumulated.value,
+                                        VoiceTestUiState.visiblePartial.value,
+                                        text,
+                                    )
+                                VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
+                            } else {
+                                appendTest(text)
+                            }
+                            VoiceTestUiState.finalized.value = false
+                            VoiceTestUiState.visiblePartial.value = ""
+                            VoiceTestUiState.text.value = VoiceTestUiState.accumulated.value
                                 .ifBlank { "(nothing heard)" }
-                            testPartial = ""
+                            VoiceTestUiState.partial.value = ""
                         }
                         val onTestError: (String) -> Unit = { message ->
-                            // Keep the visible partial on error;
-                            // it is what the user just said.
-                            testText = testPartial.ifBlank { message }
-                            testPartial = ""
+                            // Identity-guarded: a superseded test
+                            // error never overwrites a newer test.
+                            if (testSessionId < 0 ||
+                                OfflineVoiceManager.isCurrentSession(
+                                    testSessionId,
+                                ) || VoiceTestUiState.finalized.value
+                            ) {
+                                // Keep the visible partial on error;
+                                // it is what the user just said.
+                                VoiceTestUiState.text.value = VoiceTestUiState.partial.value.ifBlank {
+                                    VoiceTestUiState.accumulated.value.ifBlank { message }
+                                }
+                                VoiceTestUiState.partial.value = ""
+                                VoiceTestUiState.finalized.value = false
+                            }
                         }
                         // Stop-then-leave: the visible partial is
-                        // the finished tail, kept exactly once.
+                        // the finished tail, kept exactly once; the
+                        // detached final later revises it in place.
                         val onTestFinalize: () -> Unit = {
-                            testAccumulated = testPartial
-                            testText = testAccumulated
+                            VoiceTestUiState.accumulated.value = VoiceTestUiState.partial.value
+                            VoiceTestUiState.finalized.value = true
+                            VoiceTestUiState.text.value = VoiceTestUiState.accumulated.value
                                 .ifBlank { "(nothing heard)" }
-                            testPartial = ""
+                            VoiceTestUiState.partial.value = ""
                         }
-                        if (bundleReady) {
+                        testSessionId = if (bundleReady) {
                             OfflineVoiceManager.startBundle(
                                 context = context,
                                 preferredLanguage = null,
@@ -612,7 +676,7 @@ fun VoiceScreen() {
                                 onSegment = ::appendTest,
                                 onFinal = onTestFinal,
                                 onCancelled = {
-                                    testPartial = testAccumulated
+                                    VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
                                 },
                                 onError = onTestError,
                                 onFinalize = onTestFinalize,
@@ -625,7 +689,7 @@ fun VoiceScreen() {
                                 onSegment = ::appendTest,
                                 onFinal = onTestFinal,
                                 onCancelled = {
-                                    testPartial = testAccumulated
+                                    VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
                                 },
                                 onError = onTestError,
                                 onFinalize = onTestFinalize,

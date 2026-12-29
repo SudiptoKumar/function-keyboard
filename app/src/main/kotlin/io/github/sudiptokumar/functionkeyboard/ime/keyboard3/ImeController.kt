@@ -68,6 +68,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceComposingPolicy
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedInsert
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceHardwareKeyInterrupt
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSelectionGuard
@@ -285,14 +286,16 @@ class ImeController(
             return false
         }
         // Physical keyboards bypass the on-screen key pipeline:
-        // every editing key runs the typing-while-listening guard
-        // before the editor sees it, not only Delete. Pure
-        // modifier presses edit nothing; the modified key guards.
-        val isModifierOnly = keyCode in HARDWARE_MODIFIER_KEYCODES
+        // every editing key must run the typing-while-listening
+        // guard before the editor sees it, not only Delete. Only
+        // editing keys interrupt (gate round 3 low): volume, back,
+        // media and pure modifiers edit nothing. Repeats count
+        // too: a key already held when dictation starts must not
+        // edit inside the composing partial.
         if (VoiceHardwareKeyInterrupt.shouldInterrupt(
                 voiceActive = voiceGuardSlot.current != null,
-                isModifierOnly = isModifierOnly,
-            ) && event.repeatCount == 0
+                isEditingKey = isEditingHardwareKey(keyCode),
+            )
         ) {
             updateStateBlocking { interruptVoiceForTyping() }
         }
@@ -473,7 +476,26 @@ class ImeController(
                 when (
                     voiceGuard.decide(newSelection.min, newSelection.max)
                 ) {
-                    VoiceSelectionGuard.Decision.SELF_INDUCED -> return
+                    VoiceSelectionGuard.Decision.SELF_INDUCED -> {
+                        // Our newest composing echo, or the model
+                        // already agrees: nothing to resync. A stale
+                        // or intermediate echo whose position is not
+                        // the editor's actual selection is ignored;
+                        // one that is actual resyncs the content
+                        // model below instead of leaving it stale
+                        // (gate round 3).
+                        if (newSelection == state.content.selection ||
+                            voiceGuard.isLatestExpected(
+                                newSelection.min, newSelection.max,
+                            )
+                        ) {
+                            return
+                        }
+                        val actual = state.editor.getExtractedSelection()
+                        if (actual != null && actual != newSelection) {
+                            return
+                        }
+                    }
                     VoiceSelectionGuard.Decision.USER_MOVE ->
                         interruptVoiceForTyping()
                 }
@@ -964,32 +986,43 @@ class ImeController(
                 return
             }
             val editorToken = state.editor.info.voiceEditorToken
+            // Session identity for identity-guarded error/cancel:
+            // assigned when start returns; synchronous start errors
+            // are this session by definition.
+            var sessionId = -1
             // Composing-segment bookkeeping: where this segment
             // started and what sits before it, for spacing and for
             // resyncing the content model after each auto-commit.
+            // Captured in onStarted, when the microphone actually
+            // opens after any detached tail delivery (gate round
+            // 3), never at tap time: a queued session must not
+            // capture a stale cursor or install its guards over
+            // the detached delivery.
             var segmentCursor = state.content.selection.min
-            var segmentCharBefore = state.editor
-                .getSurroundingText(1, 0).textBefore.lastOrNull()
+            var segmentCharBefore: Char? = null
             var composingShown = false
             var lastPartial = ""
             // Visible partial already committed by finalize/error,
-            // so the detached decoded final can only add its suffix.
+            // so the detached decoded final can only revise it.
             var committedVisible: String? = null
+            var committedVisiblePrepared: String? = null
+            var committedVisibleEnd = -1
+            var lastCommittedPrepared: String? = null
+            // Detached-tail anchor: text ending at the original
+            // commit position, captured at finalize time.
+            var detachedFinalized = false
+            var detachedInsertEnd = -1
+            var detachedCharBefore: Char? = null
+            var detachedAnchor = ""
             // Web/terminal/non-rich editors: no composing text in
             // the field, partials in the bar only, finished
             // segments committed with commitText.
-            var composingMode = VoiceComposingPolicy.initialMode(
-                composingEnabled = state.flags.isComposingEnabled,
-                richInputEditor = state.editor.info.isRichInputEditor,
-                terminalEditor = isTerminalEditor(),
-                passwordEditor = state.editor.info.isPasswordEditor,
-            )
+            var composingMode = VoiceComposingPolicy.Mode.COMMIT_ONLY
             val selectionGuard = VoiceSelectionGuard()
-            voiceSelectionGuard = selectionGuard
 
-            // Identity-guarded guard cleanup (gate 6): a stale
-            // session finishing late must never clear the typing
-            // guard of the session that replaced it.
+            // Identity-guarded guard cleanup: a stale session
+            // finishing late must never clear the typing guard of
+            // the session that replaced it.
             lateinit var guardHandler: UpdateImeStateScope.() -> Unit
             fun clearGuardIdentity() {
                 if (voiceGuardSlot.clearIfSame(guardHandler) &&
@@ -1034,17 +1067,18 @@ class ImeController(
                 ) ?: return false
                 // commitText replaces the composing partial, so
                 // the segment lands exactly once. A refused commit
-                // is a desync: say so plainly and stop dictation
-                // instead of pretending the text landed.
+                // is a desync: say so plainly and stop this
+                // session (identity-guarded, so a detached failure
+                // never cancels the session that replaced it).
                 selectionGuard.expectCursor(segmentCursor + prepared.length)
                 if (!state.editor.commitVoiceText(prepared)) {
                     composingShown = false
                     lastPartial = ""
                     clearGuardIdentity()
-                    OfflineVoiceManager.showError(
+                    OfflineVoiceManager.failCurrentSession(
+                        sessionId,
                         "Voice text could not be inserted in this field",
                     )
-                    OfflineVoiceManager.cancelSession()
                     resetContent(
                         state.content.selection,
                         state.editor.getSurroundingText(50, 10),
@@ -1054,6 +1088,7 @@ class ImeController(
                 composingShown = false
                 lastPartial = ""
                 committedVisible = null
+                lastCommittedPrepared = prepared
                 segmentCursor += prepared.length
                 segmentCharBefore = prepared.lastOrNull()
                 resetContent(
@@ -1082,33 +1117,191 @@ class ImeController(
                 }
                 if (landed) {
                     // commitSegmentCore cleared lastPartial; keep
-                    // the visible text for detached-suffix checks.
+                    // the visible text for detached-revision checks.
                     committedVisible = visible
+                    committedVisiblePrepared = lastCommittedPrepared
+                    committedVisibleEnd = segmentCursor
                     lastPartial = visible
+                }
+            }
+
+            /**
+             * Detached revision insert (gate round 3 H-C): the
+             * suffix/revision lands at the original commit
+             * position, verified by its anchor text, even when the
+             * user typed or moved the cursor meanwhile; the user's
+             * selection is restored (shifted past the insert when
+             * it was after it) and the content model is resynced
+             * from the editor at that selection, never from stale
+             * bookkeeping. No anchor match: resync only, insert
+             * nothing into a guessed place or a wrong field.
+             */
+            fun commitDetachedRevision(
+                revision: VoiceDetachedTail.Revision,
+            ) {
+                updateStateBlocking {
+                    if (!editorToken.canCommitInto(
+                            state.editor.info.voiceEditorToken,
+                        )
+                    ) {
+                        return@updateStateBlocking
+                    }
+                    val userSelection =
+                        state.editor.getExtractedSelection()
+                            ?: state.content.selection
+                    val originalEnd = when {
+                        committedVisibleEnd >= 0 -> committedVisibleEnd
+                        detachedInsertEnd >= 0 -> detachedInsertEnd
+                        else -> segmentCursor
+                    }
+                    // Locate the anchor in text around the user's
+                    // cursor: typing before the original position
+                    // shifts it, typing after it does not.
+                    val around = state.editor.getSurroundingText(2000, 2000)
+                    val aroundStart = userSelection.min -
+                        around.textBefore.length
+                    val textAround = around.textBefore +
+                        around.textSelected + around.textAfter
+                    val anchorEnd = VoiceDetachedInsert.locateAnchorEnd(
+                        textAround, aroundStart, detachedAnchor,
+                        originalEnd,
+                    )
+                    if (anchorEnd == null) {
+                        // Original context is gone (edited/deleted):
+                        // resync the model from the editor at the
+                        // user's selection and insert nothing.
+                        resetContent(
+                            userSelection,
+                            state.editor.getSurroundingText(50, 10),
+                        )
+                        OfflineVoiceManager.showErrorIfCurrent(
+                            sessionId,
+                            "Voice text could not be inserted in this field",
+                        )
+                        return@updateStateBlocking
+                    }
+                    val insertText = if (committedVisible == null &&
+                        revision.replaceVisibleChars == 0
+                    ) {
+                        VoiceText.prepare(
+                            listOf(revision.insertText),
+                            detachedCharBefore,
+                        ) ?: return@updateStateBlocking
+                    } else {
+                        revision.insertText
+                    }
+                    val replaceStart = anchorEnd -
+                        revision.replaceVisibleChars
+                    if (replaceStart < 0) {
+                        resetContent(
+                            userSelection,
+                            state.editor.getSurroundingText(50, 10),
+                        )
+                        return@updateStateBlocking
+                    }
+                    if (revision.replaceVisibleChars > 0) {
+                        state.editor.setSelectionRangeRaw(
+                            replaceStart, anchorEnd,
+                        )
+                    } else {
+                        state.editor.setSelection(anchorEnd)
+                    }
+                    if (!state.editor.commitVoiceText(insertText)) {
+                        state.editor.setSelectionRangeRaw(
+                            userSelection.min, userSelection.max,
+                        )
+                        resetContent(
+                            userSelection,
+                            state.editor.getSurroundingText(50, 10),
+                        )
+                        OfflineVoiceManager.failCurrentSession(
+                            sessionId,
+                            "Voice text could not be inserted in this field",
+                        )
+                        return@updateStateBlocking
+                    }
+                    val delta = insertText.length -
+                        revision.replaceVisibleChars
+                    val restoreMin = VoiceDetachedInsert.restoredCursor(
+                        userCursor = userSelection.min,
+                        insertEnd = anchorEnd,
+                        delta = delta,
+                        cursorWasAtInsertEnd =
+                            userSelection.isCollapsed(),
+                    )
+                    val restoreMax = if (userSelection.isCollapsed()) {
+                        restoreMin
+                    } else {
+                        VoiceDetachedInsert.restoredCursor(
+                            userCursor = userSelection.max,
+                            insertEnd = anchorEnd,
+                            delta = delta,
+                            cursorWasAtInsertEnd = false,
+                        )
+                    }
+                    val restoreSelection =
+                        K3TextRange(restoreMin, restoreMax)
+                    state.editor.setSelectionRangeRaw(
+                        restoreSelection.min, restoreSelection.max,
+                    )
+                    resetContent(
+                        restoreSelection,
+                        state.editor.getSurroundingText(50, 10),
+                    )
+                    segmentCursor = anchorEnd + delta
+                    segmentCharBefore = insertText.lastOrNull()
+                        ?: detachedCharBefore
+                    committedVisible = null
+                    committedVisiblePrepared = null
+                    committedVisibleEnd = -1
                 }
             }
 
             fun commitFinal(text: String) {
                 clearGuardIdentity()
-                // Detached tail: only the part beyond the visible
-                // partial committed at hide time, only into the
-                // same editor (checked in commitSegmentCore).
-                val remaining = VoiceDetachedTail.remainingToCommit(
+                if (!detachedFinalized && committedVisible == null) {
+                    // Normal stop/cap tail: commit it as the final
+                    // segment, replacing any composing partial.
+                    if (text.isNotBlank()) commitSegment(text)
+                    return
+                }
+                // Detached tail: word-level revision of the visible
+                // partial committed at finalize time, inserted at
+                // the original position in the same editor only.
+                // The visible text is already in the field, so a
+                // following error must never commit it again.
+                lastPartial = ""
+                val revision = VoiceDetachedTail.revision(
                     text, committedVisible,
                 ) ?: return
-                commitSegment(remaining)
+                commitDetachedRevision(revision)
             }
 
-            // Stop-then-hide/switch: commit the visible partial
-            // synchronously while this editor is still current.
-            // Decoding of the buffered tail continues detached in
-            // the manager; commitFinal adds only its suffix.
+            // Stop-then-hide/switch/supersede: commit the visible
+            // partial synchronously while this editor is still
+            // current and capture the detached anchor. Decoding of
+            // the buffered tail continues detached in the manager;
+            // commitFinal applies only its revision.
             fun finalizeStoppedTail() {
                 clearGuardIdentity()
                 if (lastPartial.isNotBlank()) {
                     commitVisibleOnce()
                 } else if (composingShown) {
                     discardComposing()
+                }
+                detachedFinalized = true
+                detachedInsertEnd = segmentCursor
+                detachedCharBefore = segmentCharBefore
+                updateStateBlocking {
+                    detachedAnchor = if (
+                        editorToken.canCommitInto(
+                            state.editor.info.voiceEditorToken,
+                        )
+                    ) {
+                        state.editor.getSurroundingText(50, 0).textBefore
+                    } else {
+                        committedVisiblePrepared.orEmpty()
+                    }
                 }
             }
 
@@ -1121,6 +1314,8 @@ class ImeController(
                     val visible = lastPartial
                     if (commitSegmentCore(visible)) {
                         committedVisible = visible
+                        committedVisiblePrepared = lastCommittedPrepared
+                        committedVisibleEnd = segmentCursor
                         lastPartial = visible
                     }
                 } else if (composingShown && committedVisible == null) {
@@ -1129,9 +1324,38 @@ class ImeController(
                     selectionGuard.expectCursor(segmentCursor)
                     state.editor.discardVoiceComposingText()
                 }
-                OfflineVoiceManager.cancelSession()
+                OfflineVoiceManager.cancelSessionIfCurrent(sessionId)
             }
-            voiceGuardSlot.set(guardHandler)
+
+            // Installed by the manager only when the microphone is
+            // about to open, after detached delivery: capture the
+            // cursor and guards then, not at tap time.
+            val onStarted: () -> Unit = {
+                updateStateBlocking {
+                    if (!editorToken.canCommitInto(
+                            state.editor.info.voiceEditorToken,
+                        )
+                    ) {
+                        OfflineVoiceManager.cancelSessionIfCurrent(
+                            sessionId,
+                        )
+                        return@updateStateBlocking
+                    }
+                    segmentCursor = state.content.selection.min
+                    segmentCharBefore = state.editor
+                        .getSurroundingText(1, 0).textBefore.lastOrNull()
+                    composingMode = VoiceComposingPolicy.initialMode(
+                        composingEnabled = state.flags.isComposingEnabled,
+                        richInputEditor =
+                            state.editor.info.isRichInputEditor,
+                        terminalEditor = isTerminalEditor(),
+                        passwordEditor =
+                            state.editor.info.isPasswordEditor,
+                    )
+                    voiceSelectionGuard = selectionGuard
+                    voiceGuardSlot.set(guardHandler)
+                }
+            }
 
             val onPartial: (String) -> Unit = { text ->
                 updateStateBlocking {
@@ -1161,31 +1385,43 @@ class ImeController(
                         )
                         val accepted =
                             state.editor.setVoiceComposingText(prepared)
-                        composingMode =
+                        val newMode =
                             VoiceComposingPolicy.afterComposingWrite(
                                 composingMode, accepted,
                             )
-                        composingShown = accepted
+                        if (newMode != composingMode) {
+                            // Downgrade to commit-only: clear any
+                            // stale composing text the editor still
+                            // holds, or the finished segment would
+                            // duplicate it (gate round 3 low).
+                            composingMode = newMode
+                            selectionGuard.expectCursor(segmentCursor)
+                            state.editor.discardVoiceComposingText()
+                        }
+                        composingShown = accepted &&
+                            composingMode ==
+                            VoiceComposingPolicy.Mode.COMPOSING
                     }
                 }
             }
             val onError: (String) -> Unit = { message ->
                 // Mid-session error: the visible partial is the
                 // user's words, commit it instead of discarding.
+                // The plain error is identity-guarded so a detached
+                // error never overwrites a newer session's bar.
                 clearGuardIdentity()
                 commitVisibleOnce()
-                OfflineVoiceManager.showError(message)
-            }
-            // A session that never starts (permission/pack check
-            // in the manager) must not leave the typing guard set.
-            fun clearGuardIfIdle() {
-                if (OfflineVoiceManager.state.value
-                    is OfflineVoiceManager.State.Error
+                if (sessionId < 0 ||
+                    OfflineVoiceManager.isCurrentSession(sessionId)
                 ) {
-                    clearGuardIdentity()
+                    OfflineVoiceManager.showError(message)
+                } else {
+                    OfflineVoiceManager.showErrorIfCurrent(
+                        sessionId, message,
+                    )
                 }
             }
-            if (isBundle) {
+            sessionId = if (isBundle) {
                 OfflineVoiceManager.startBundle(
                     context = context,
                     preferredLanguage = subtypeManager?.activeSubtype
@@ -1196,8 +1432,8 @@ class ImeController(
                     onCancelled = ::discardComposing,
                     onError = onError,
                     onFinalize = ::finalizeStoppedTail,
+                    onStarted = onStarted,
                 )
-                clearGuardIfIdle()
             } else {
                 OfflineVoiceManager.start(
                     context = context,
@@ -1208,8 +1444,8 @@ class ImeController(
                     onCancelled = ::discardComposing,
                     onError = onError,
                     onFinalize = ::finalizeStoppedTail,
+                    onStarted = onStarted,
                 )
-                clearGuardIfIdle()
             }
         }
 
@@ -1736,12 +1972,39 @@ class ImeController(
     }
 
     companion object {
-        private val HARDWARE_MODIFIER_KEYCODES = setOf(
-            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT,
-            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT,
-            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
-            KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_FUNCTION,
+        /** Hardware keys that edit text or move the cursor. */
+        private fun isEditingHardwareKey(keyCode: Int): Boolean =
+            keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 ||
+                keyCode in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z ||
+                keyCode in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 ||
+                keyCode in EDITING_HARDWARE_KEYCODES
+
+        private val EDITING_HARDWARE_KEYCODES = setOf(
+            KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_DEL,
+            KeyEvent.KEYCODE_FORWARD_DEL, KeyEvent.KEYCODE_TAB,
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_PAGE_UP,
+            KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_MOVE_HOME,
+            KeyEvent.KEYCODE_MOVE_END, KeyEvent.KEYCODE_INSERT,
+            KeyEvent.KEYCODE_CUT, KeyEvent.KEYCODE_COPY,
+            KeyEvent.KEYCODE_PASTE, KeyEvent.KEYCODE_COMMA,
+            KeyEvent.KEYCODE_PERIOD, KeyEvent.KEYCODE_MINUS,
+            KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_LEFT_BRACKET,
+            KeyEvent.KEYCODE_RIGHT_BRACKET, KeyEvent.KEYCODE_BACKSLASH,
+            KeyEvent.KEYCODE_SEMICOLON, KeyEvent.KEYCODE_APOSTROPHE,
+            KeyEvent.KEYCODE_SLASH, KeyEvent.KEYCODE_GRAVE,
+            KeyEvent.KEYCODE_AT, KeyEvent.KEYCODE_POUND,
+            KeyEvent.KEYCODE_STAR, KeyEvent.KEYCODE_PLUS,
+            KeyEvent.KEYCODE_NUMPAD_DIVIDE,
+            KeyEvent.KEYCODE_NUMPAD_MULTIPLY,
+            KeyEvent.KEYCODE_NUMPAD_SUBTRACT,
+            KeyEvent.KEYCODE_NUMPAD_ADD, KeyEvent.KEYCODE_NUMPAD_DOT,
+            KeyEvent.KEYCODE_NUMPAD_COMMA,
+            KeyEvent.KEYCODE_NUMPAD_EQUALS,
+            KeyEvent.KEYCODE_NUMPAD_LEFT_PAREN,
+            KeyEvent.KEYCODE_NUMPAD_RIGHT_PAREN,
         )
 
         private val NEWLINE_SEQ = "\n".asK3String()

@@ -233,26 +233,26 @@ class VoiceDictationTest : FunSpec({
         VoiceLidBuffer.shouldDetect(
             bufferedSamples = 32000, speechSeen = true,
             silenceChunks = 10, stopRequested = false,
-            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+            elapsedSamples = 32000, nextDetectAtElapsed = 48000,
         ) shouldBe true
         VoiceLidBuffer.isFinalAttempt(32000, true, 10, false) shouldBe true
         // Stop after half a second: detect on what was spoken.
         VoiceLidBuffer.shouldDetect(
             bufferedSamples = 8000, speechSeen = true,
             silenceChunks = 0, stopRequested = true,
-            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+            elapsedSamples = 32000, nextDetectAtElapsed = 48000,
         ) shouldBe true
         // Still speaking at one second: keep buffering.
         VoiceLidBuffer.shouldDetect(
             bufferedSamples = 16000, speechSeen = true,
             silenceChunks = 0, stopRequested = false,
-            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+            elapsedSamples = 16000, nextDetectAtElapsed = 48000,
         ) shouldBe false
         // Nothing buffered: nothing to detect.
         VoiceLidBuffer.shouldDetect(
             bufferedSamples = 0, speechSeen = false,
             silenceChunks = 0, stopRequested = true,
-            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+            elapsedSamples = 32000, nextDetectAtElapsed = 48000,
         ) shouldBe false
         // Best guess above chance saves the short utterance.
         val candidates = VoiceCatalog.featuredBundleAllLanguages
@@ -290,14 +290,14 @@ class VoiceDictationTest : FunSpec({
     }
 
     test("gate4: ten minute limit warns at nine and stops at ten") {
-        val nine = VoiceSessionLimit.WARN_AFTER_SAMPLES
-        val ten = VoiceSessionLimit.MAX_SAMPLES
-        VoiceSessionLimit.shouldWarn(nine - 1, false) shouldBe false
-        VoiceSessionLimit.shouldWarn(nine, false) shouldBe true
-        VoiceSessionLimit.shouldWarn(nine, true) shouldBe false
-        VoiceSessionLimit.shouldWarn(ten, false) shouldBe false
-        VoiceSessionLimit.shouldStop(ten - 1) shouldBe false
-        VoiceSessionLimit.shouldStop(ten) shouldBe true
+        val nine = VoiceSessionLimit.WARN_AFTER_MS
+        val ten = VoiceSessionLimit.MAX_MS
+        VoiceSessionLimit.shouldWarnElapsed(nine - 1, false) shouldBe false
+        VoiceSessionLimit.shouldWarnElapsed(nine, false) shouldBe true
+        VoiceSessionLimit.shouldWarnElapsed(nine, true) shouldBe false
+        VoiceSessionLimit.shouldWarnElapsed(ten, false) shouldBe false
+        VoiceSessionLimit.shouldStopElapsed(ten - 1) shouldBe false
+        VoiceSessionLimit.shouldStopElapsed(ten) shouldBe true
         VoiceSessionLimit.WARNING_TEXT.contains("1 minute") shouldBe true
         VoiceSessionLimit.STOPPED_TEXT.contains("10 minutes") shouldBe true
     }

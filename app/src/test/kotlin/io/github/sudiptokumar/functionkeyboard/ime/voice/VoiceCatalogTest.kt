@@ -384,9 +384,9 @@ class VoiceCatalogTest : FunSpec({
     }
 
     test("JSON string unescape") {
-        TinyAsrEvents.unescape("a\\nb") shouldBe "a\nb"
-        TinyAsrEvents.unescape("\\u09ac\\u09be") shouldBe "বা"
-        TinyAsrEvents.unescape("say \\\"hi\\\"") shouldBe "say \"hi\""
+        MiniJson.unescape("a\\nb") shouldBe "a\nb"
+        MiniJson.unescape("\\u09ac\\u09be") shouldBe "বা"
+        MiniJson.unescape("say \\\"hi\\\"") shouldBe "say \"hi\""
     }
 
     test("featured bundle is English + Bangla + Hindi packs together") {

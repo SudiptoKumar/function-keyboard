@@ -22,6 +22,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
@@ -147,6 +148,37 @@ open class ImeEditor(
         val ic = ic.get() ?: return
         ic.finishComposingText()
         ic.setSelection(start, end)
+    }
+
+    /**
+     * Selects [start]..[end] without finishing composing text.
+     * Detached-tail insertion restores the user's selection with
+     * this, so a word the user is typing meanwhile is not ended.
+     */
+    fun setSelectionRangeRaw(start: Int, end: Int) {
+        val ic = ic.get() ?: return
+        ic.setSelection(start, end)
+    }
+
+    /**
+     * The editor's actual selection from extracted text, or null
+     * when the editor does not provide it. Used to tell a stale
+     * selection echo from the editor's real cursor position.
+     */
+    fun getExtractedSelection(): K3TextRange? {
+        val ic = ic.get() ?: return null
+        val extracted = runCatching {
+            ic.getExtractedText(ExtractedTextRequest(), 0)
+        }.getOrNull() ?: return null
+        if (extracted.selectionStart < 0 ||
+            extracted.selectionEnd < extracted.selectionStart
+        ) {
+            return null
+        }
+        return K3TextRange(
+            extracted.startOffset + extracted.selectionStart,
+            extracted.startOffset + extracted.selectionEnd,
+        )
     }
 
     /**

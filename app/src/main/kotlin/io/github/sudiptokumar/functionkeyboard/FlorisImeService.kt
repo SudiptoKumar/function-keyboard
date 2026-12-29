@@ -23,6 +23,7 @@ import android.content.res.Configuration
 import android.inputmethodservice.ExtractEditText
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.os.LocaleList
 import android.util.Size
 import android.view.KeyEvent
@@ -329,6 +330,38 @@ class FlorisImeService : LifecycleInputMethodService() {
     private fun isSameEditorSession(info: EditorInfo?): Boolean =
         editorSessionSeq != 0L && editorKey(info) == editorSessionKey
 
+    /**
+     * Same field again: a restart (rotation) always preserves the
+     * editor session, and so does hide/reopen of the same field
+     * while a detached voice tail is still decoding (gate round
+     * 3 H-C), so the tail's editor token still matches and its
+     * suffix can land. A different field never preserves it.
+     */
+    private fun shouldPreserveEditorSession(
+        info: EditorInfo?,
+        restarting: Boolean,
+    ): Boolean = isSameEditorSession(info) && (restarting ||
+        io.github.sudiptokumar.functionkeyboard.ime.voice
+            .OfflineVoiceManager.isDetachedFinalizePending)
+
+    // Last selection report from either cursor callback, so the
+    // anchor and onUpdateSelection reports of one move are
+    // processed once, not as an echo plus a false user move.
+    private var lastSelectionReport: K3TextRange? = null
+    private var lastSelectionReportAtMs = 0L
+
+    private fun shouldProcessSelection(selection: K3TextRange): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (selection == lastSelectionReport &&
+            now - lastSelectionReportAtMs <= 500L
+        ) {
+            return false
+        }
+        lastSelectionReport = selection
+        lastSelectionReportAtMs = now
+        return true
+    }
+
     init {
         setTheme(R.style.FlorisImeTheme)
     }
@@ -420,18 +453,18 @@ class FlorisImeService : LifecycleInputMethodService() {
         // never keep the microphone open into the new field. A
         // restart of the same field (rotation) preserves dictation
         // and its composing partial instead of cancelling it.
-        val sameField = restarting && isSameEditorSession(info)
+        val sameField = shouldPreserveEditorSession(info, restarting)
         if (!sameField) {
             io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         }
-        sessionIdFor(info, restarting)
+        sessionIdFor(info, sameField)
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
         if (info == null) return
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        val sameField = restarting && isSameEditorSession(info)
+        val sameField = shouldPreserveEditorSession(info, restarting)
         if (!sameField) {
             io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         }
@@ -441,7 +474,7 @@ class FlorisImeService : LifecycleInputMethodService() {
         currentInputConnection?.requestCursorUpdates(ImeEditor.CURSOR_UPDATES)
         val ic = WeakReference(currentInputConnection)
         val editorInfo = FlorisEditorInfo.wrap(
-            info, sessionIdFor(info, restarting),
+            info, sessionIdFor(info, sameField),
         )
         imeController.updateStateBlocking {
             handleStartInputView(ic, editorInfo)
@@ -463,7 +496,34 @@ class FlorisImeService : LifecycleInputMethodService() {
             start = cursorAnchorInfo.selectionStart,
             end = cursorAnchorInfo.selectionEnd,
         )
+        if (!shouldProcessSelection(newSelection)) return
         flogInfo { "new=$newSelection" }
+        imeController.updateStateBlocking {
+            handleUpdateSelection(newSelection)
+        }
+    }
+
+    /**
+     * Selection fallback (gate round 3): editors that never send
+     * cursor-anchor updates still report selection here, and the
+     * voice cursor guard must see user cursor moves from them
+     * too. Duplicate reports of one move are suppressed above.
+     */
+    override fun onUpdateSelection(
+        oldSelStart: Int,
+        oldSelEnd: Int,
+        newSelStart: Int,
+        newSelEnd: Int,
+        candidatesStart: Int,
+        candidatesEnd: Int,
+    ) {
+        super.onUpdateSelection(
+            oldSelStart, oldSelEnd, newSelStart, newSelEnd,
+            candidatesStart, candidatesEnd,
+        )
+        if (newSelStart < 0 || newSelEnd < newSelStart) return
+        val newSelection = K3TextRange(newSelStart, newSelEnd)
+        if (!shouldProcessSelection(newSelection)) return
         imeController.updateStateBlocking {
             handleUpdateSelection(newSelection)
         }
