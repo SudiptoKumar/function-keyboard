@@ -1713,6 +1713,25 @@ object OfflineVoiceManager {
             return false
         }
 
+        // Every native call registers with the watchdog
+        // (gate round 10 H1): no TinyASR entry point can
+        // wedge this session invisibly.
+        fun <T> nativeCall(
+            kind: VoiceNativeCallTracker.Kind,
+            block: () -> T,
+        ): T {
+            val token = nativeCalls.begin(
+                control.generation, kind,
+                SystemClock.elapsedRealtime(),
+            )
+            try {
+                return block()
+            } finally {
+                nativeCalls.end(token)
+            }
+        }
+
+
         try {
             ensureActive()
             check(!control.cancelled) { throw CancellationException() }
@@ -1723,24 +1742,6 @@ object OfflineVoiceManager {
             awaitRecorderOwnership(control)
             if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return result("")
-            // Every native call registers with the watchdog
-            // (gate round 10 H1): no TinyASR entry point can
-            // wedge this session invisibly.
-            fun <T> nativeCall(
-                kind: VoiceNativeCallTracker.Kind,
-                block: () -> T,
-            ): T {
-                val token = nativeCalls.begin(
-                    control.generation, kind,
-                    SystemClock.elapsedRealtime(),
-                )
-                try {
-                    return block()
-                } finally {
-                    nativeCalls.end(token)
-                }
-            }
-
             fun loadPackInternal(
                 model: VoiceLanguageModel,
                 updateLabel: Boolean,
