@@ -492,8 +492,10 @@ class VoiceCatalogTest : FunSpec({
             .map { it.id } shouldBe listOf("en-es-it-pt")
         VoiceCatalog.visibleModels(emptySet(), "Urdu")
             .map { it.id } shouldBe listOf("hi-mr-ur")
+        // Code search also matches names containing "ur"
+        // (Burmese, Turkish...), but the Urdu pack must be there.
         VoiceCatalog.visibleModels(emptySet(), "ur")
-            .map { it.id } shouldBe listOf("hi-mr-ur")
+            .map { it.id }.contains("hi-mr-ur") shouldBe true
         // Main-language search is answered by the featured section.
         VoiceCatalog.visibleModels(emptySet(), "Hindi")
             .map { it.id } shouldBe emptyList()
