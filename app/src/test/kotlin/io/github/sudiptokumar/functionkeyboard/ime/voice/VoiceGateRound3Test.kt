@@ -81,7 +81,7 @@ class VoiceGateRound3Test : FunSpec({
             // First chunk ever: speech, not its own noise floor.
             onset.feed(rms) shouldBe true
             onset.speechSeen shouldBe true
-            onset.threshold shouldBe 90.0
+            onset.threshold shouldBe 60.0
             // Continued quiet speech stays speech.
             repeat(20) { onset.feed(rms) shouldBe true }
         }
@@ -93,7 +93,8 @@ class VoiceGateRound3Test : FunSpec({
         // floor up against the next quiet word.
         val breath = VoiceSpeechOnset()
         breath.feed(120.0) shouldBe true
-        breath.feed(85.0) shouldBe false
+        // Gate round 4 M3: RMS 85 is quiet speech now.
+        breath.feed(85.0) shouldBe true
         breath.feed(110.0) shouldBe true
         // Silence endpoint: loud first chunk is not the floor, so
         // quieter speech after it is not silence.
@@ -228,10 +229,11 @@ class VoiceGateRound3Test : FunSpec({
         queue.offer(shortArrayOf(2))
         queue.offer(shortArrayOf(3))
         queue.droppedChunks shouldBe 1
-        // Reader joined before recorder release.
+        // Reader joined before recorder release (round 4 M5:
+        // release goes through the ownership record).
         manager.contains("reader.join(2_000)") shouldBe true
         (manager.indexOf("reader.join(2_000)") <
-            manager.indexOf("recorder?.release()")) shouldBe true
+            manager.indexOf("owner?.forceRelease()")) shouldBe true
     }
 
     test("medium download and delete wait for detached dictation") {
@@ -239,7 +241,7 @@ class VoiceGateRound3Test : FunSpec({
             "kotlin/io/github/sudiptokumar/functionkeyboard/" +
                 "ime/voice/VoiceDownloadManager.kt",
         )
-        downloads.contains("OfflineVoiceManager.awaitVoiceIdle()") shouldBe
+        downloads.contains("OfflineVoiceManager.awaitVoiceIdleFor(keys)") shouldBe
             true
         downloads.contains("isDetachedFinalizePending") shouldBe true
         // Dictation refuses packs being downloaded/deleted.
@@ -248,7 +250,7 @@ class VoiceGateRound3Test : FunSpec({
                 "ime/voice/OfflineVoiceManager.kt",
         )
         manager.contains("VoiceDownloadManager.isBusy") shouldBe true
-        manager.contains("suspend fun awaitVoiceIdle") shouldBe true
+        manager.contains("suspend fun awaitVoiceIdleFor") shouldBe true
     }
 
     test("medium cursor fallback, stale echo expiry and resync") {

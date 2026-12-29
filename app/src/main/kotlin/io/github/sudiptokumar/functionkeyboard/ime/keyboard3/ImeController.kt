@@ -74,6 +74,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceHardwareKeyInterru
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSelectionGuard
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSessionGuardSlot
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTypingInterrupt
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceAnchorProof
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceAnchorTracker
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
 import kotlinx.coroutines.CoroutineScope
@@ -1009,11 +1011,33 @@ class ImeController(
             var committedVisibleEnd = -1
             var lastCommittedPrepared: String? = null
             // Detached-tail anchor: text ending at the original
-            // commit position, captured at finalize time.
+            // commit position, tracked from segment start and
+            // extended by every commit (gate round 4 M2), never
+            // re-read at finalize time from a moved cursor.
+            val anchorTracker = VoiceAnchorTracker()
             var detachedFinalized = false
             var detachedInsertEnd = -1
             var detachedCharBefore: Char? = null
             var detachedAnchor = ""
+            var detachedFieldWasEmpty = false
+
+            // Register anchor proof for editor-session
+            // preservation (H3): a reopened ambiguous field must
+            // prove it is this field before the tail may land.
+            fun registerAnchorProof(
+                anchor: String,
+                originalEnd: Int,
+                fieldWasEmpty: Boolean,
+            ) {
+                if (sessionId > 0) {
+                    OfflineVoiceManager.setEditorAnchorProof(
+                        sessionId,
+                        VoiceAnchorProof(
+                            anchor, originalEnd, fieldWasEmpty,
+                        ),
+                    )
+                }
+            }
             // Web/terminal/non-rich editors: no composing text in
             // the field, partials in the bar only, finished
             // segments committed with commitText.
@@ -1091,6 +1115,11 @@ class ImeController(
                 lastCommittedPrepared = prepared
                 segmentCursor += prepared.length
                 segmentCharBefore = prepared.lastOrNull()
+                anchorTracker.onCommitted(prepared)
+                registerAnchorProof(
+                    anchorTracker.anchor, segmentCursor,
+                    fieldWasEmpty = false,
+                )
                 resetContent(
                     K3TextRange(segmentCursor, segmentCursor),
                     state.editor.getSurroundingText(50, 10),
@@ -1146,26 +1175,56 @@ class ImeController(
                     ) {
                         return@updateStateBlocking
                     }
-                    val userSelection =
-                        state.editor.getExtractedSelection()
-                            ?: state.content.selection
                     val originalEnd = when {
                         committedVisibleEnd >= 0 -> committedVisibleEnd
                         detachedInsertEnd >= 0 -> detachedInsertEnd
                         else -> segmentCursor
                     }
-                    // Locate the anchor in text around the user's
-                    // cursor: typing before the original position
-                    // shifts it, typing after it does not.
-                    val around = state.editor.getSurroundingText(2000, 2000)
-                    val aroundStart = userSelection.min -
-                        around.textBefore.length
-                    val textAround = around.textBefore +
-                        around.textSelected + around.textAfter
-                    val anchorEnd = VoiceDetachedInsert.locateAnchorEnd(
-                        textAround, aroundStart, detachedAnchor,
-                        originalEnd,
-                    )
+                    // Locate the anchor in the full extracted
+                    // text (gate round 4 M2), not only around the
+                    // user's cursor: typing before the original
+                    // position shifts it, typing after it does
+                    // not, and the cursor may be far away. Null
+                    // extracted/surrounding text is unknown, never
+                    // an empty field: no insert then.
+                    val extracted = state.editor.getExtractedText()
+                    val surrounding = if (extracted == null) {
+                        state.editor.getSurroundingTextOrNull(
+                            10_000, 10_000,
+                        )
+                    } else {
+                        null
+                    }
+                    val userSelection = extracted?.absoluteSelection
+                        ?: state.editor.getExtractedSelection()
+                        ?: state.content.selection
+                    val textAround: String?
+                    val aroundStart: Int
+                    val fieldIsEmpty: Boolean
+                    if (extracted != null) {
+                        textAround = extracted.text
+                        aroundStart = extracted.startOffset
+                        fieldIsEmpty = extracted.text.isEmpty()
+                    } else if (surrounding != null) {
+                        textAround = surrounding.textBefore +
+                            surrounding.textSelected +
+                            surrounding.textAfter
+                        aroundStart = userSelection.min -
+                            surrounding.textBefore.length
+                        fieldIsEmpty = textAround.isEmpty()
+                    } else {
+                        textAround = null
+                        aroundStart = 0
+                        fieldIsEmpty = false
+                    }
+                    val anchorEnd = textAround?.let {
+                        VoiceDetachedInsert.locateAnchorEnd(
+                            it, aroundStart, detachedAnchor,
+                            originalEnd,
+                            fieldIsEmpty = fieldIsEmpty &&
+                                detachedFieldWasEmpty,
+                        )
+                    }
                     if (anchorEnd == null) {
                         // Original context is gone (edited/deleted):
                         // resync the model from the editor at the
@@ -1292,17 +1351,17 @@ class ImeController(
                 detachedFinalized = true
                 detachedInsertEnd = segmentCursor
                 detachedCharBefore = segmentCharBefore
-                updateStateBlocking {
-                    detachedAnchor = if (
-                        editorToken.canCommitInto(
-                            state.editor.info.voiceEditorToken,
-                        )
-                    ) {
-                        state.editor.getSurroundingText(50, 0).textBefore
-                    } else {
-                        committedVisiblePrepared.orEmpty()
-                    }
-                }
+                // Anchor tracked from segment start (M2): the
+                // cursor may already have moved after stop, and
+                // text before that new cursor is a different
+                // place. Unknown context at start left the anchor
+                // to be built from committed segments only.
+                detachedAnchor = anchorTracker.anchor
+                detachedFieldWasEmpty = anchorTracker.fieldWasEmpty
+                registerAnchorProof(
+                    detachedAnchor, detachedInsertEnd,
+                    detachedFieldWasEmpty,
+                )
             }
 
             // Typing while listening: commit the visible partial,
@@ -1344,6 +1403,27 @@ class ImeController(
                     segmentCursor = state.content.selection.min
                     segmentCharBefore = state.editor
                         .getSurroundingText(1, 0).textBefore.lastOrNull()
+                    // Anchor capture at segment start (M2). Null
+                    // surrounding text is unknown context: anchor
+                    // stays empty and fieldWasEmpty false, so an
+                    // empty-anchor tail can never insert on a guess.
+                    val startSurrounding = state.editor
+                        .getSurroundingTextOrNull(
+                            VoiceAnchorTracker.MAX_ANCHOR_CHARS, 1,
+                        )
+                    if (startSurrounding != null) {
+                        anchorTracker.captureAtStart(
+                            textBefore = startSurrounding.textBefore,
+                            fieldEmpty = segmentCursor == 0 &&
+                                startSurrounding.textBefore.isEmpty() &&
+                                startSurrounding.textSelected.isEmpty() &&
+                                startSurrounding.textAfter.isEmpty(),
+                        )
+                    }
+                    registerAnchorProof(
+                        anchorTracker.anchor, segmentCursor,
+                        anchorTracker.fieldWasEmpty,
+                    )
                     composingMode = VoiceComposingPolicy.initialMode(
                         composingEnabled = state.flags.isComposingEnabled,
                         richInputEditor =
@@ -1372,6 +1452,20 @@ class ImeController(
                     }
                     val prepared = VoiceText.prepare(
                         listOf(text), segmentCharBefore,
+                    )
+                    // Anchor proof includes the visible partial,
+                    // so rotation/reopen of this field proves
+                    // itself by the text already showing (H3).
+                    registerAnchorProof(
+                        anchor = if (prepared == null) {
+                            anchorTracker.anchor
+                        } else {
+                            anchorTracker.anchorWithPartial(prepared)
+                        },
+                        originalEnd = segmentCursor +
+                            (prepared?.length ?: 0),
+                        fieldWasEmpty = anchorTracker.fieldWasEmpty &&
+                            prepared.isNullOrEmpty(),
                     )
                     if (prepared == null) {
                         if (composingShown) {

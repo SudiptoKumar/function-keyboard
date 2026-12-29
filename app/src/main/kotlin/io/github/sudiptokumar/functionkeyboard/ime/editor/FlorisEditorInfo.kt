@@ -52,6 +52,34 @@ class FlorisEditorInfo private constructor(
     val packageName: String?
         get() = base.packageName
 
+    /**
+     * View identity where the platform exposes it (autofill id,
+     * API 36+; EditorInfo has no public window token). Positive
+     * preservation proof only: rotation recreates the view and
+     * legitimately changes it (gate round 4 H3).
+     */
+    val viewIdentity: String?
+        get() = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            runCatching { base.autofillId?.toString() }.getOrNull()
+        } else {
+            null
+        }
+
+    /** Stronger identity for editor-session preservation (H3). */
+    val voiceEditorIdentity
+        get() = io.github.sudiptokumar.functionkeyboard.ime.voice
+            .VoiceEditorIdentity(
+                packageName = base.packageName,
+                fieldId = base.fieldId,
+                fieldName = base.fieldName,
+                inputType = base.inputType,
+                imeOptions = base.imeOptions,
+                hintText = base.hintText?.toString(),
+                label = base.label?.toString(),
+                privateImeOptions = base.privateImeOptions,
+                viewIdentity = viewIdentity,
+            )
+
     /** Stable identity of this field, for dictation editor-token checks. */
     val voiceEditorToken
         get() = io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorToken(
@@ -59,6 +87,9 @@ class FlorisEditorInfo private constructor(
             fieldId = base.fieldId,
             inputType = base.inputType,
             isPassword = isPasswordEditor,
+            fieldName = base.fieldName,
+            privateImeOptions = base.privateImeOptions,
+            viewIdentity = viewIdentity,
             sessionId = sessionId,
         )
 

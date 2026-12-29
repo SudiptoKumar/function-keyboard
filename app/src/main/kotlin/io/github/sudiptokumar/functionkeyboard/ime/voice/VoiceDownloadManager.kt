@@ -155,17 +155,19 @@ object VoiceDownloadManager {
         )
         if (!registry.tryStartDownload(keys)) return false
         val startSelection = getSelection()
-        if (OfflineVoiceManager.isVoiceBusy) {
+        if (OfflineVoiceManager.isVoiceBusyFor(keys)) {
             _events.tryEmit(
                 "Download will start after voice finishes",
             )
         }
         launchJob(model.packId, keys) {
             // Never change model files under a live or detached
-            // dictation tail (gate round 3): wait for voice idle.
-            // The registry claim above also refuses new dictation
-            // for this pack while the download waits/runs.
-            OfflineVoiceManager.awaitVoiceIdle()
+            // dictation tail using the claimed packs (gate round
+            // 3 + round 4 M4): wait only for those sessions.
+            // Unrelated dictation neither blocks nor is cancelled,
+            // and the claim refuses new dictation for claimed
+            // packs, so the waited set only shrinks (no starvation).
+            OfflineVoiceManager.awaitVoiceIdleFor(keys)
             if (helpersNeeded) {
                 VoiceModelDownloader.downloadFiles(
                     files = VoiceCatalog.helperFiles,
@@ -206,19 +208,25 @@ object VoiceDownloadManager {
     ): Boolean {
         val appContext = context.applicationContext
         val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
+        // Claim only packs actually missing (gate round 4 M4):
+        // claiming installed bundle packs would block dictation
+        // in them for no file work at all.
+        val missingPackIds = VoiceCatalog.featuredBundleModels()
+            .filter { !VoiceModelStore.isPackInstalled(appContext, it) }
+            .map { it.packId }
         val keys = VoiceDownloadRegistry.keysForBundle(
-            VoiceCatalog.featuredBundlePackIds, helpersNeeded,
+            missingPackIds, helpersNeeded,
         )
         if (!registry.tryStartDownload(keys)) return false
         val startSelection = getSelection()
         val uiKey = VoiceCatalog.FEATURED_BUNDLE_ID
-        if (OfflineVoiceManager.isVoiceBusy) {
+        if (OfflineVoiceManager.isVoiceBusyFor(keys)) {
             _events.tryEmit(
                 "Download will start after voice finishes",
             )
         }
         launchJob(uiKey, keys) {
-            OfflineVoiceManager.awaitVoiceIdle()
+            OfflineVoiceManager.awaitVoiceIdleFor(keys)
             val installedIds = withContext(Dispatchers.IO) {
                 VoiceCatalog.models
                     .filter { VoiceModelStore.isPackInstalled(appContext, it) }
@@ -308,19 +316,22 @@ object VoiceDownloadManager {
         val appContext = context.applicationContext
         val keys = models.map { it.packId }.toSet()
         if (!registry.tryStartDelete(keys)) return false
-        // Cancel a live session, but a stopped tail decodes
-        // detached and is never cancelled: delete waits for it
-        // before touching model files (gate round 3). The delete
-        // claim refuses new dictation for these packs meanwhile.
-        OfflineVoiceManager.cancelSession()
-        if (OfflineVoiceManager.isDetachedFinalizePending) {
+        // Cancel only a live session using the deleted packs
+        // (gate round 4 M4): unrelated dictation keeps listening.
+        // A stopped tail decodes detached and is never cancelled:
+        // delete waits only for sessions using these packs before
+        // touching model files. The delete claim refuses new
+        // dictation for these packs meanwhile, so no new session
+        // can starve the delete.
+        OfflineVoiceManager.cancelSessionIfUsing(keys)
+        if (OfflineVoiceManager.isDetachedFinalizePendingFor(keys)) {
             _events.tryEmit(
                 "Delete will finish after voice finishes",
             )
         }
         scope.launch {
             try {
-                OfflineVoiceManager.awaitVoiceIdle()
+                OfflineVoiceManager.awaitVoiceIdleFor(keys)
                 withContext(Dispatchers.IO) {
                     models.forEach { VoiceModelStore.delete(appContext, it) }
                 }

@@ -55,6 +55,10 @@ import io.github.sudiptokumar.functionkeyboard.ime.lifecycle.LifecycleInputMetho
 import io.github.sudiptokumar.functionkeyboard.ime.nlp.NlpInlineAutofill
 import io.github.sudiptokumar.functionkeyboard.ime.smartbar.createInlineSuggestionUiStyleBundle
 import io.github.sudiptokumar.functionkeyboard.ime.theme.WallpaperChangeReceiver
+import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceAnchorProofCheck
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorIdentity
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorPreservation
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeRootView
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowController
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -308,41 +312,112 @@ class FlorisImeService : LifecycleInputMethodService() {
      * from "same-looking different field".
      */
     private var editorSessionSeq = 0L
-    private var editorSessionKey: Triple<String?, Int, Int>? = null
+    private var editorSessionIdentity: VoiceEditorIdentity? = null
 
-    private fun editorKey(info: EditorInfo?) =
-        Triple(info?.packageName, info?.fieldId ?: 0, info?.inputType ?: 0)
+    private fun editorIdentity(info: EditorInfo?): VoiceEditorIdentity? =
+        info?.let { FlorisEditorInfo.wrap(it).voiceEditorIdentity }
 
     /**
      * Returns the session id for [info], assigning a new one when
-     * this is a new field instance. A restarting start-input for
-     * the identical field keeps its id (and its dictation).
+     * this is a new field instance. A preserved field (restart of
+     * the same field, or reopen with a detached tail and proof)
+     * keeps its id and its dictation.
      */
     private fun sessionIdFor(info: EditorInfo?, restarting: Boolean): Long {
-        val key = editorKey(info)
-        if (!restarting || key != editorSessionKey || editorSessionSeq == 0L) {
+        val identity = editorIdentity(info)
+        if (!restarting || editorSessionSeq == 0L) {
             editorSessionSeq++
-            editorSessionKey = key
         }
+        if (identity != null) editorSessionIdentity = identity
         return editorSessionSeq
     }
 
-    private fun isSameEditorSession(info: EditorInfo?): Boolean =
-        editorSessionSeq != 0L && editorKey(info) == editorSessionKey
+    /**
+     * Extracted-text anchor proof for an ambiguous fieldId-0
+     * editor (gate round 4 H3): the registered anchor must occur
+     * in the new editor's extracted text near the original
+     * position, or the field must still be empty at the original
+     * position. Falls back to the EditorInfo initial text around
+     * the cursor when the connection provides no extracted text;
+     * no text at all is no proof, never a guess.
+     */
+    private fun anchorProofFor(
+        info: EditorInfo?,
+    ): VoiceAnchorProofCheck.Proof {
+        val proof = OfflineVoiceManager.editorAnchorProof()
+            ?: return VoiceAnchorProofCheck.Proof.NONE
+        val extracted = runCatching {
+            currentInputConnection?.getExtractedText(
+                android.view.inputmethod.ExtractedTextRequest().apply {
+                    hintMaxChars = 100_000
+                    hintMaxLines = 10_000
+                },
+                0,
+            )
+        }.getOrNull()
+        if (extracted?.text != null &&
+            extracted.selectionStart >= 0 &&
+            extracted.selectionEnd >= extracted.selectionStart
+        ) {
+            return VoiceAnchorProofCheck.proofFor(
+                proof = proof,
+                extractedText = extracted.text.toString(),
+                extractedStartOffset = extracted.startOffset,
+                selectionStart = extracted.startOffset +
+                    extracted.selectionStart,
+                selectionEnd = extracted.startOffset +
+                    extracted.selectionEnd,
+            )
+        }
+        if (info == null) return VoiceAnchorProofCheck.Proof.NONE
+        val wrapped = FlorisEditorInfo.wrap(info)
+        val before = wrapped.getInitialTextBeforeCursor(10_000)
+            ?.toString() ?: return VoiceAnchorProofCheck.Proof.NONE
+        val selected = wrapped.getInitialSelectedText()
+            ?.toString() ?: ""
+        val after = wrapped.getInitialTextAfterCursor(10_000)
+            ?.toString() ?: ""
+        val selection = wrapped.initialSelection
+        return VoiceAnchorProofCheck.proofFor(
+            proof = proof,
+            extractedText = before + selected + after,
+            extractedStartOffset = selection.min - before.length,
+            selectionStart = selection.min,
+            selectionEnd = selection.max,
+        )
+    }
 
     /**
-     * Same field again: a restart (rotation) always preserves the
-     * editor session, and so does hide/reopen of the same field
-     * while a detached voice tail is still decoding (gate round
-     * 3 H-C), so the tail's editor token still matches and its
-     * suffix can land. A different field never preserves it.
+     * Same field again: a restart (rotation) preserves the editor
+     * session, and so does hide/reopen of the same field while a
+     * detached voice tail is still decoding, so the tail's editor
+     * token still matches and its suffix can land. Gate round 4
+     * H3: same-looking fields (same package/input type, fieldId
+     * 0) no longer preserve on looks alone; they need strong
+     * identity or extracted-text anchor proof. A different field
+     * never preserves it.
      */
     private fun shouldPreserveEditorSession(
         info: EditorInfo?,
         restarting: Boolean,
-    ): Boolean = isSameEditorSession(info) && (restarting ||
-        io.github.sudiptokumar.functionkeyboard.ime.voice
-            .OfflineVoiceManager.isDetachedFinalizePending)
+    ): Boolean {
+        val current = editorIdentity(info) ?: return false
+        val detachedPending =
+            OfflineVoiceManager.isDetachedFinalizePending
+        if (!restarting && !detachedPending) return false
+        val proof = if (current.fieldId == 0) {
+            anchorProofFor(info)
+        } else {
+            VoiceAnchorProofCheck.Proof.NONE
+        }
+        return VoiceEditorPreservation.shouldPreserve(
+            previous = editorSessionIdentity,
+            current = current,
+            restarting = restarting,
+            detachedPending = detachedPending,
+            proof = proof,
+        )
+    }
 
     // Last selection report from either cursor callback, so the
     // anchor and onUpdateSelection reports of one move are
@@ -591,7 +666,9 @@ class FlorisImeService : LifecycleInputMethodService() {
             // Extracting-view swap to a different field ends
             // dictation like any field switch; the same field
             // keeps its session and partial.
-            val sameField = isSameEditorSession(info)
+            val sameField = shouldPreserveEditorSession(
+                info, restarting = true,
+            )
             if (!sameField) {
                 io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
             }

@@ -166,18 +166,77 @@ open class ImeEditor(
      * selection echo from the editor's real cursor position.
      */
     fun getExtractedSelection(): K3TextRange? {
+        val extracted = getExtractedText(maxChars = 1_000) ?: return null
+        return K3TextRange(
+            extracted.startOffset + extracted.selectionStart,
+            extracted.startOffset + extracted.selectionEnd,
+        )
+    }
+
+    /** Extracted editor text with absolute offsets, or null. */
+    data class Extracted(
+        val text: String,
+        val startOffset: Int,
+        val selectionStart: Int,
+        val selectionEnd: Int,
+    ) {
+        val absoluteSelection: K3TextRange
+            get() = K3TextRange(
+                startOffset + selectionStart,
+                startOffset + selectionEnd,
+            )
+    }
+
+    /**
+     * Wide extracted text for detached-anchor search and editor
+     * identity proof (gate round 4 M2/H3). Null when the editor
+     * provides no extracted text: callers must treat that as
+     * "unknown", never as an empty field.
+     */
+    fun getExtractedText(maxChars: Int = 100_000): Extracted? {
         val ic = ic.get() ?: return null
         val extracted = runCatching {
-            ic.getExtractedText(ExtractedTextRequest(), 0)
+            ic.getExtractedText(
+                ExtractedTextRequest().apply {
+                    hintMaxChars = maxChars
+                    hintMaxLines = 10_000
+                },
+                0,
+            )
         }.getOrNull() ?: return null
+        val text = extracted.text?.toString() ?: return null
         if (extracted.selectionStart < 0 ||
             extracted.selectionEnd < extracted.selectionStart
         ) {
             return null
         }
-        return K3TextRange(
-            extracted.startOffset + extracted.selectionStart,
-            extracted.startOffset + extracted.selectionEnd,
+        return Extracted(
+            text = text,
+            startOffset = extracted.startOffset,
+            selectionStart = extracted.selectionStart,
+            selectionEnd = extracted.selectionEnd,
+        )
+    }
+
+    /**
+     * Surrounding text, or null when the editor returns null for
+     * either side (gate round 4 M2): unknown context must not
+     * read as an empty field or an empty anchor.
+     */
+    fun getSurroundingTextOrNull(
+        charsBefore: Int,
+        charsAfter: Int,
+    ): K3SurroundingText? {
+        val ic = ic.get() ?: return null
+        val before = ic.getTextBeforeCursor(charsBefore, 0)
+            ?: return null
+        val after = ic.getTextAfterCursor(charsAfter, 0)
+            ?: return null
+        val selected = ic.getSelectedText(0) ?: ""
+        return K3SurroundingText(
+            textBefore = before.toString(),
+            textSelected = selected.toString(),
+            textAfter = after.toString(),
         )
     }
 

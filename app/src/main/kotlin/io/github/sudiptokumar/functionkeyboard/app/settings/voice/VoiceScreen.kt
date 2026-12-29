@@ -75,6 +75,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTestLeaveDecision
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTranscriptGate
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
@@ -93,6 +95,23 @@ private object VoiceTestUiState {
     val accumulated = MutableStateFlow("")
     val visiblePartial = MutableStateFlow("")
     val finalized = MutableStateFlow(false)
+
+    /**
+     * Transcript gate (gate round 4 low): leaving the screen for
+     * good clears the transcript and rejects every callback the
+     * left session still delivers, including a detached final;
+     * rotation preserves both transcript and running test.
+     */
+    val gate = VoiceTranscriptGate()
+
+    fun clearTranscript() {
+        gate.clear()
+        text.value = null
+        partial.value = ""
+        accumulated.value = ""
+        visiblePartial.value = ""
+        finalized.value = false
+    }
 }
 
 /**
@@ -162,7 +181,32 @@ fun VoiceScreen() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { OfflineVoiceManager.cancelSession() }
+        onDispose {
+            // Rotation preserves the transcript and the running
+            // test (callbacks update the hoisted state); leaving
+            // for good cancels and clears the transcript so it
+            // never greets the user on return (gate round 4 low).
+            var unwrapped: android.content.Context? = context
+            while (unwrapped is android.content.ContextWrapper &&
+                unwrapped !is android.app.Activity
+            ) {
+                unwrapped = unwrapped.baseContext
+            }
+            val activity = unwrapped as? android.app.Activity
+            when (
+                VoiceTestLeaveDecision.decide(
+                    changingConfigurations =
+                        activity?.isChangingConfigurations == true,
+                )
+            ) {
+                VoiceTestLeaveDecision.Action.PRESERVE_ROTATION ->
+                    Unit
+                VoiceTestLeaveDecision.Action.CLEAR_AND_CANCEL -> {
+                    OfflineVoiceManager.cancelSession()
+                    VoiceTestUiState.clearTranscript()
+                }
+            }
+        }
     }
 
     LifecycleResumeEffect(Unit) {
@@ -592,11 +636,18 @@ fun VoiceScreen() {
                         VoiceTestUiState.visiblePartial.value = ""
                         VoiceTestUiState.finalized.value = false
                         var testSessionId = -1
+                        val transcriptGate =
+                            VoiceTestUiState.gate.capture()
+                        fun transcriptCurrent(): Boolean =
+                            VoiceTestUiState.gate.isCurrent(
+                                transcriptGate,
+                            )
                         // Segments auto-append while listening continues,
                         // same as dictation into a field; stop appends
                         // the pending tail, cancel keeps finished
                         // segments and drops only the partial.
                         fun appendTest(segment: String) {
+                            if (!transcriptCurrent()) return
                             val prepared = VoiceText.prepare(
                                 listOf(segment),
                                 VoiceTestUiState.accumulated.value.lastOrNull(),
@@ -605,7 +656,10 @@ fun VoiceScreen() {
                             VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
                             VoiceTestUiState.visiblePartial.value = ""
                         }
-                        val onTestPartial: (String) -> Unit = { partial ->
+                        val onTestPartial: (String) -> Unit = onPartial@{ partial ->
+                            if (!transcriptCurrent()) {
+                                return@onPartial
+                            }
                             VoiceTestUiState.visiblePartial.value = partial
                             val prepared = VoiceText.prepare(
                                 listOf(partial),
@@ -617,7 +671,8 @@ fun VoiceScreen() {
                                 VoiceTestUiState.accumulated.value + prepared
                             }
                         }
-                        val onTestFinal: (String) -> Unit = { text ->
+                        val onTestFinal: (String) -> Unit = onFinal@{ text ->
+                            if (!transcriptCurrent()) return@onFinal
                             if (VoiceTestUiState.finalized.value &&
                                 VoiceTestUiState.visiblePartial.value.isNotBlank()
                             ) {
@@ -641,7 +696,8 @@ fun VoiceScreen() {
                                 .ifBlank { "(nothing heard)" }
                             VoiceTestUiState.partial.value = ""
                         }
-                        val onTestError: (String) -> Unit = { message ->
+                        val onTestError: (String) -> Unit = onError@{ message ->
+                            if (!transcriptCurrent()) return@onError
                             // Identity-guarded: a superseded test
                             // error never overwrites a newer test.
                             if (testSessionId < 0 ||
@@ -661,7 +717,8 @@ fun VoiceScreen() {
                         // Stop-then-leave: the visible partial is
                         // the finished tail, kept exactly once; the
                         // detached final later revises it in place.
-                        val onTestFinalize: () -> Unit = {
+                        val onTestFinalize: () -> Unit = onFinalize@{
+                            if (!transcriptCurrent()) return@onFinalize
                             VoiceTestUiState.accumulated.value = VoiceTestUiState.partial.value
                             VoiceTestUiState.finalized.value = true
                             VoiceTestUiState.text.value = VoiceTestUiState.accumulated.value
@@ -676,7 +733,10 @@ fun VoiceScreen() {
                                 onSegment = ::appendTest,
                                 onFinal = onTestFinal,
                                 onCancelled = {
-                                    VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
+                                    if (transcriptCurrent()) {
+                                        VoiceTestUiState.partial.value =
+                                            VoiceTestUiState.accumulated.value
+                                    }
                                 },
                                 onError = onTestError,
                                 onFinalize = onTestFinalize,
@@ -689,11 +749,24 @@ fun VoiceScreen() {
                                 onSegment = ::appendTest,
                                 onFinal = onTestFinal,
                                 onCancelled = {
-                                    VoiceTestUiState.partial.value = VoiceTestUiState.accumulated.value
+                                    if (transcriptCurrent()) {
+                                        VoiceTestUiState.partial.value =
+                                            VoiceTestUiState.accumulated.value
+                                    }
                                 },
                                 onError = onTestError,
                                 onFinalize = onTestFinalize,
                             )
+                        }
+                        if (testSessionId == -1) {
+                            // Start refused without disturbing the
+                            // live/detached session (validation
+                            // before supersede, gate round 4 low).
+                            Toast.makeText(
+                                context,
+                                "Voice is already listening",
+                                Toast.LENGTH_SHORT,
+                            ).show()
                         }
                     },
                 )

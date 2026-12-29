@@ -101,18 +101,20 @@ class VoiceGateRound2Test : FunSpec({
         // Quiet room floor about RMS 30.
         repeat(20) { onset.feed(30.0) shouldBe false }
         onset.speechSeen shouldBe false
-        onset.threshold shouldBe 90.0
+        // Gate round 4 M3: absolute bar 60.
+        onset.threshold shouldBe 60.0
         // Quiet speech RMS 150 (below the old fixed 250) is speech.
         onset.feed(150.0) shouldBe true
         onset.speechSeen shouldBe true
         onset.maxRms shouldBe 150.0
-        // Learned room floor raises the bar adaptively: floor 60
-        // needs about 108, so RMS 100 is room, RMS 150 is speech.
+        // Learned room floor raises the bar adaptively: only
+        // chunks at or below 50 teach the floor, floor 50 needs
+        // 75 (x1.5), so RMS 70 is room there, RMS 90 is speech.
         val noisy = VoiceSpeechOnset()
-        repeat(20) { noisy.feed(60.0) shouldBe false }
-        noisy.threshold shouldBe 108.0
-        noisy.feed(100.0) shouldBe false
-        noisy.feed(150.0) shouldBe true
+        repeat(20) { noisy.feed(50.0) shouldBe false }
+        noisy.threshold shouldBe 75.0
+        noisy.feed(70.0) shouldBe false
+        noisy.feed(90.0) shouldBe true
         // Pre-roll is three seconds, not one.
         VoiceSpeechOnset.PRE_ROLL_SAMPLES shouldBe 48000
     }
