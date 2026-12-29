@@ -235,11 +235,14 @@ class VoiceGateRound3Test : FunSpec({
         queue.offer(shortArrayOf(2))
         queue.offer(shortArrayOf(3))
         queue.droppedChunks shouldBe 1
-        // Reader joined before recorder release (round 4 M5:
-        // release goes through the ownership record).
+        // Reader joined before recorder release (round 4 M5;
+        // round 11 release is reader-dead-only, never under a
+        // live reader).
         manager.contains("reader.join(2_000)") shouldBe true
         (manager.indexOf("reader.join(2_000)") <
-            manager.indexOf("owner?.forceRelease()")) shouldBe true
+            manager.indexOf("owner?.releaseIfReaderDead()")) shouldBe
+            true
+        manager.contains("forceRelease") shouldBe false
     }
 
     test("medium download and delete wait for detached dictation") {

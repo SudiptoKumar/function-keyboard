@@ -225,5 +225,36 @@ class EnglishDictionaryTest : FunSpec({
             // finds the correction.
             fresh.autocorrectWord("basicly") shouldBe "basically"
         }
+
+        test("distance-2 capped past longest dictionary word") {
+            // Round 11: a word more than one character longer
+            // than every dictionary word can never match a
+            // distance-2 candidate (candidates are at least
+            // word.length - 1), so the quadratic pass is skipped
+            // entirely. Proof: even a cancelled search returns
+            // instead of aborting inside distance-2 generation,
+            // and a pasted long token stays fast.
+            val fresh = EnglishDictionary(
+                mapOf(
+                    "basically" to 230, "basic" to 220,
+                    "remember" to 240, "member" to 225,
+                ),
+            )
+            val overlong = "basicallyyyyyyyyyyyyyyyyyyyyyyyyy"
+            fresh.autocorrectDetail(
+                overlong, isCancelled = { true },
+            ) shouldBe null
+            val start = System.nanoTime()
+            repeat(20) {
+                fresh.suggestWords(
+                    "httpswwwexamplecomaverylongpastedtoken", 8,
+                )
+            }
+            val elapsedMs =
+                (System.nanoTime() - start) / 1_000_000
+            (elapsedMs < 2000) shouldBe true
+            // In-range distance-2 still works.
+            fresh.autocorrectWord("basicly") shouldBe "basically"
+        }
     }
 })

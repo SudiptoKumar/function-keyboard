@@ -102,8 +102,10 @@ class NlpManager(context: Context) {
         0L to listOf<SuggestionCandidate>()
 
     /**
-     * Latest-wins ordering (gate round 10 M7): a clear beats
-     * every earlier suggest, however fast the search finishes.
+     * Latest-wins ordering (gate round 10 M7, atomic round
+     * 11): a clear beats every earlier suggest, however fast
+     * the search finishes, and the strip stays cleared until
+     * a newer request's results actually apply.
      */
     private val suggestionGate = SuggestionRequestGate()
 
@@ -279,15 +281,17 @@ class NlpManager(context: Context) {
                 }
             }
             ensureActive()
+            // Publication is atomic with clear (round 11): the
+            // gate lock decides latest-vs-cleared and reopens a
+            // cleared strip in the same transition that stores
+            // the results, so a clear can never be overwritten
+            // by this search landing afterwards.
             val applied = internalSuggestionsGuard.withLock {
-                if (suggestionGate.isLatest(requestSeq)) {
+                suggestionGate.publishIfLatest(requestSeq) {
                     internalSuggestions = requestSeq to buildList {
                         addAll(emojiSuggestions)
                         addAll(suggestions)
                     }
-                    true
-                } else {
-                    false
                 }
             }
             if (applied) assembleCandidates()
@@ -299,11 +303,8 @@ class NlpManager(context: Context) {
         suggestJob?.cancel()
         scope.launch {
             val applied = internalSuggestionsGuard.withLock {
-                if (suggestionGate.isLatest(requestSeq)) {
+                suggestionGate.publishIfLatest(requestSeq) {
                     internalSuggestions = requestSeq to suggestions
-                    true
-                } else {
-                    false
                 }
             }
             if (applied) assembleCandidates()
@@ -317,10 +318,15 @@ class NlpManager(context: Context) {
         // dictionary search. In a password field that async
         // window showed the previous field's suggestions. The
         // gate makes every earlier search stale, and assembly
-        // stays empty until the next suggest request.
-        val clearSeq = suggestionGate.clear()
+        // stays empty until a newer request's results actually
+        // apply. The visible clear publishes under the gate
+        // lock (round 11), atomic with candidate publication:
+        // an in-flight assembly either landed before this
+        // clear (and is emptied here) or is refused after it.
+        val clearSeq = suggestionGate.clear {
+            activeCandidates = emptyList()
+        }
         suggestJob?.cancel()
-        activeCandidates = emptyList()
         scope.launch {
             internalSuggestionsGuard.withLock {
                 if (internalSuggestions.first < clearSeq) {
@@ -399,8 +405,14 @@ class NlpManager(context: Context) {
     }
 
     private suspend fun assembleCandidates() {
+        // Snapshot the sequence this assembly belongs to: if a
+        // newer request or a clear lands while candidates are
+        // computed, this assembly must not publish over it.
+        val assemblySeq = suggestionGate.currentSequence()
         if (suggestionGate.isCleared()) {
-            activeCandidates = emptyList()
+            // The clear already emptied the strip atomically;
+            // writing empty again here could overwrite a newer
+            // request that applied in between.
             return
         }
         run {
@@ -422,17 +434,29 @@ class NlpManager(context: Context) {
                 }
                 else -> emptyList()
             }
-            // A clear during assembly wins (round 10 M7).
-            if (suggestionGate.isCleared()) {
-                activeCandidates = emptyList()
-                return
-            }
-            // Same strip, no recomposition (v1.5.3).
-            if (candidates.map { it.text.toString() to it.isEligibleForAutoCommit } !=
-                activeCandidates.map { it.text.toString() to it.isEligibleForAutoCommit }
-            ) {
-                activeCandidates = candidates
-            }
+            // Atomic publication (round 11): refused when a
+            // clear (or a newer request) landed during assembly,
+            // so stale candidates can never refill a cleared
+            // strip; a clear landing after this publish empties
+            // it under the same gate lock.
+            val published =
+                suggestionGate.publishIfCurrentAndNotCleared(
+                    assemblySeq,
+                ) {
+                    // Same strip, no recomposition (v1.5.3).
+                    if (candidates.map {
+                            it.text.toString() to
+                                it.isEligibleForAutoCommit
+                        } !=
+                        activeCandidates.map {
+                            it.text.toString() to
+                                it.isEligibleForAutoCommit
+                        }
+                    ) {
+                        activeCandidates = candidates
+                    }
+                }
+            if (!published) return
             autoExpandCollapseSmartbarActions(candidates, NlpInlineAutofill.suggestions.value)
         }
     }

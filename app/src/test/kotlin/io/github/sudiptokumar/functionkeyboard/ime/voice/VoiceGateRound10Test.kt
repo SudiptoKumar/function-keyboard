@@ -111,7 +111,7 @@ class VoiceGateRound10Test : FunSpec({
         ) shouldBe false
     }
 
-    test("finished wedged session leaves registry joins") {
+    test("wedged session leaves joins but stays counted") {
         val registry = VoiceSessionRegistry<String>()
         val wedgedJob = Job()
         val liveJob = Job()
@@ -119,13 +119,22 @@ class VoiceGateRound10Test : FunSpec({
         registry.setCurrentJob("wedged", wedgedJob)
         registry.registerDetached("wedged", wedgedJob)
         registry.registerDetached("live", liveJob)
-        // Watchdog finish: the wedged control is out of current,
-        // active and detached, so the next start never joins it.
-        registry.finish("wedged", wedgedJob)
+        // Watchdog retirement (round 11): the wedged control is
+        // out of current and detached, so the next start never
+        // joins it, but it stays active/counted for scoped
+        // download/delete waits until its job completes.
+        registry.retireWedged("wedged", wedgedJob)
         registry.current shouldBe null
         registry.detachedEntries().map { it.first } shouldBe
             listOf("live")
+        registry.activeControls().contains("wedged") shouldBe true
+        registry.controlsUsing(setOf("bn")) {
+            if (it == "wedged") setOf("bn") else emptySet()
+        } shouldBe listOf("wedged")
+        // Job finally completes: completion cleanup removes it.
+        wedgedJob.complete()
         registry.activeControls().contains("wedged") shouldBe false
+        liveJob.cancel()
     }
 
     test("clear beats earlier suggest, later suggest wins again") {
@@ -139,13 +148,27 @@ class VoiceGateRound10Test : FunSpec({
         gate.clear()
         gate.isLatest(first) shouldBe false
         gate.isCleared() shouldBe true
-        // Next field's suggest reopens the strip.
+        // Next field's suggest is latest at once, but the strip
+        // stays cleared until its results actually apply
+        // (round 11): beginning a request must not let
+        // clipboard/prefs assembly refill the cleared strip.
         val second = gate.beginRequest()
         gate.isLatest(second) shouldBe true
         gate.isLatest(first) shouldBe false
+        gate.isCleared() shouldBe true
+        var published = false
+        gate.publishIfLatest(second) { published = true } shouldBe
+            true
+        published shouldBe true
         gate.isCleared() shouldBe false
-        // A stale clear sequence never applies as a request.
+        // A clear sequence never applies as a request, and a
+        // request begun before a clear stays refused.
         val clearSeq = gate.clear()
         gate.isLatest(clearSeq) shouldBe false
+        gate.publishIfLatest(clearSeq) { } shouldBe false
+        val third = gate.beginRequest()
+        gate.clear()
+        gate.publishIfLatest(third) { } shouldBe false
+        gate.isCleared() shouldBe true
     }
 })

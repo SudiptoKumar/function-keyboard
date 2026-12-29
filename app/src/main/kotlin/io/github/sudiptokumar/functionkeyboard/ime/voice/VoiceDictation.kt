@@ -626,10 +626,11 @@ internal object VoiceInferencePacing {
 
 /**
  * In-flight native call tracking for the watchdog (gate round
- * 10 H1/M1, unit-tested). Every TinyASR call (load, language-ID
- * load/detect, session new/push/finish, frees) registers here
- * before it runs and unregisters after, by token: a call that
- * returns late can never clear a newer session's entry, and a
+ * 10 H1/M1, unit-tested). The long TinyASR calls (load,
+ * language-ID load/detect, session new/push/finish, frees)
+ * register here before they run and unregister after, by
+ * token; cheap getters (lastError, language list) do not.
+ * A call that returns late can never clear a newer session's entry, and a
  * wedged older session returning after recovery can never
  * overwrite the recovered session's entry (older generations
  * are not installed over a newer in-flight call). The watchdog
@@ -1623,6 +1624,32 @@ internal class VoiceSessionRegistry<C> {
         }
     }
 
+    /**
+     * Watchdog retirement of a wedged session (round 11): the
+     * session leaves current/detached at once, so the next tap
+     * starts fresh and no join waits on it, but it stays in
+     * the active set until its job actually completes. A
+     * wedged native call may still be decoding with its model
+     * files, so scoped download/delete waits must keep
+     * counting it (see awaitVoiceIdleFor); the completion
+     * cleanup registered in [setCurrentJob] removes it when
+     * the wedged thread finally returns, and the scoped wait's
+     * timeout bounds the never-returns case.
+     */
+    fun retireWedged(control: C, job: kotlinx.coroutines.Job) {
+        synchronized(lock) {
+            detached.remove(control)
+            if (current === control) {
+                current = null
+                currentJob = null
+            }
+            // Kept on purpose: active[control] / activeControlSet
+            // membership is what download/delete waits count.
+            activeControlSet.add(control)
+            if (active[control] == null) active[control] = job
+        }
+    }
+
     /** Cleanup for one finished session; identity-guarded. */
     fun finish(control: C, job: kotlinx.coroutines.Job) {
         synchronized(lock) {
@@ -1641,8 +1668,12 @@ internal class VoiceSessionRegistry<C> {
  * Recorder ownership (unit-tested, gate round 4 M5). Exactly one
  * recorder may be unreleased at a time: a wedged reader keeps its
  * ownership registered, the next session waits for it instead of
- * opening a second microphone, and force-release is idempotent
- * and only ever releases the owner's own recorder.
+ * opening a second microphone, and release is idempotent, only
+ * ever releases the owner's own recorder, and never happens
+ * while that owner's reader thread is alive (round 11):
+ * releasing an AudioRecord under a thread parked in read() is
+ * a native use-after-release race, so a live reader is only
+ * ever stopped, and release waits for it to die.
  */
 internal class VoiceRecorderOwnership {
     class Owner(
@@ -1652,13 +1683,21 @@ internal class VoiceRecorderOwnership {
         @Volatile var released: Boolean = false
             private set
 
-        /** Releases this owner's recorder exactly once. */
-        fun forceRelease() {
+        /**
+         * Releases this owner's recorder exactly once, but only
+         * once its reader thread is dead. Returns false and
+         * releases nothing while the reader is alive; the
+         * ownership stays registered so a later wait can
+         * release it after the reader dies.
+         */
+        fun releaseIfReaderDead(): Boolean {
             synchronized(this) {
-                if (released) return
+                if (released) return true
+                if (isReaderAlive()) return false
                 released = true
             }
             runCatching { releaseRecorder() }
+            return true
         }
     }
 
@@ -1949,7 +1988,8 @@ internal object VoiceScopedAwait {
  * error instead of hanging with the microphone state unknown.
  * Ownership stays registered, so a later start recovers by
  * itself once the reader finally dies: the wait then
- * force-releases and clears it before claiming.
+ * releases (reader dead, never while it reads) and clears it
+ * before claiming.
  */
 internal class VoiceRecorderWedgedException(message: String) :
     IllegalStateException(message)
@@ -1973,7 +2013,7 @@ internal object VoiceRecorderWait {
             val pending = ownership.pendingOwner()
                 ?: return Result.READY
             if (!pending.isReaderAlive()) {
-                pending.forceRelease()
+                pending.releaseIfReaderDead()
                 ownership.clearIfDone(pending)
                 return Result.READY
             }

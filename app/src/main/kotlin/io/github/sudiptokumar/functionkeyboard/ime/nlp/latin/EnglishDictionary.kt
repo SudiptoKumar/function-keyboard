@@ -53,6 +53,10 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
     /** Sorted word list used as the prefix index (binary search, no trie needed at this size). */
     private val sortedWords: List<String> = wordFrequencies.keys.sorted()
 
+    /** Longest dictionary word; bounds the distance-2 pass below. */
+    private val maxWordLength: Int =
+        wordFrequencies.keys.maxOfOrNull { it.length } ?: 0
+
     /** Words the user taught the keyboard; never autocorrected again. */
     private val learnedWords = mutableSetOf<String>()
 
@@ -328,7 +332,15 @@ class EnglishDictionary(wordFrequencies: Map<String, Int>) {
         // hard: same first letter, similar length, cheap edits only, and for
         // known words only long ones with a large frequency gap, so names
         // ("rahim", "priya", "dhaka") are never rewritten by two edits.
-        if (allowDistance2 && word.length >= MIN_DISTANCE2_LENGTH) {
+        // Length cap (round 11): distance-2 generation is
+        // quadratic in word length, and a candidate must be at
+        // least word.length - 1 long, so a word more than one
+        // character longer than every dictionary word can never
+        // match. Pasted URLs / long tokens skip the pass
+        // entirely instead of stalling the strip search.
+        if (allowDistance2 && word.length >= MIN_DISTANCE2_LENGTH &&
+            word.length <= maxWordLength + 1
+        ) {
             val candidates2 = corrections2(word, 8, isCancelled)
                 .filter { candidate ->
                 candidate.penalty <= MAX_DISTANCE2_PENALTY &&

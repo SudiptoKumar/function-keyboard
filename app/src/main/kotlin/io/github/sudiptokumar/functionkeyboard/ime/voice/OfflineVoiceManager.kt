@@ -586,9 +586,13 @@ data class VoiceEditorToken(
  * Audio is captured only while a dictation session is running,
  * processed entirely on the phone, and never stored or sent anywhere.
  * Sessions are serialized: a new session waits for the previous one to
- * fully release the microphone and native handles, and every state
- * write / callback is generation-guarded so a cancelled session can
- * never overwrite or deliver into a newer one. Cancelling stops the
+ * release the microphone, and every state write / callback is
+ * generation-guarded so a cancelled session can never overwrite or
+ * deliver into a newer one. The one exception is a session the
+ * watchdog abandoned as wedged in native code: the next session
+ * starts on a fresh engine without joining it, while its recorder
+ * ownership and its download/delete claim stay registered until
+ * its reader/job actually finish. Cancelling stops the
  * recorder (unblocking its read loop) and skips the finish pass, so no
  * text is delivered after a field switch or keyboard hide, except a
  * tail the user already stopped: that is finalized synchronously
@@ -619,8 +623,10 @@ object OfflineVoiceManager {
     // session, replaces the engine (the session mutex below),
     // and the next tap starts on a fresh thread with a fresh
     // mutex instead of queueing behind the wedge in Loading
-    // forever. Native handles of the wedged session are never
-    // touched again.
+    // forever. The watchdog itself touches none of the wedged
+    // session's native handles or recorder release (it only
+    // stops the recorder, round 11); if the wedged thread ever
+    // returns, its own finally frees its handles then.
     private class VoiceEngine {
         val sessionMutex = Mutex()
     }
@@ -691,7 +697,10 @@ object OfflineVoiceManager {
          * A native call wedged past its watchdog limit and the
          * session was abandoned (gate round 10 H1): joins skip
          * it, its late completion delivers nothing, and its
-         * engine/mutex were replaced for the next session.
+         * engine/mutex were replaced for the next session. It
+         * still counts for scoped download/delete waits until
+         * its job actually completes (round 11), because the
+         * wedged call may still be using its model files.
          */
         @Volatile var wedged = false
 
@@ -711,13 +720,18 @@ object OfflineVoiceManager {
             runCatching { recorder?.stop() }
         }
 
-        fun requestCancel() {
+        fun requestCancel(stopRecorder: Boolean = true) {
             cancelled = true
             if (!stopRequested) {
                 stopRequestedAtMs = SystemClock.elapsedRealtime()
             }
             stopRequested = true
-            runCatching { recorder?.stop() }
+            // The watchdog passes stopRecorder = false so its
+            // recovery bookkeeping and error delivery complete
+            // before it stops the recorder itself (round 11).
+            if (stopRecorder) {
+                runCatching { recorder?.stop() }
+            }
         }
 
         /**
@@ -762,13 +776,15 @@ object OfflineVoiceManager {
         get() = sessions.currentJob
 
     /**
-     * Sessions decoding a stopped tail detached after hide/switch
-     * or a superseding start (gate round 3). A detached job is
-     * never cancelled by a later start, cancel, download or
-     * delete: that is exactly the short-utterance loss this state
-     * exists to prevent. New sessions queue behind every detached
-     * job, so the microphone only opens after each detached tail
-     * has been delivered.
+     * Sessions decoding a stopped tail detached after hide/switch,
+     * typing after stop, or a superseding start (gate round 3,
+     * typing round 11). A detached job is not cancelled by a
+     * later start, cancel, download or delete: that is exactly
+     * the short-utterance loss this state exists to prevent.
+     * New sessions queue behind detached jobs, so the microphone
+     * only opens after each detached tail has been delivered,
+     * except a tail the watchdog abandoned as wedged, which is
+     * skipped so the next tap is not stuck behind it.
      */
     /** True while a detached tail is still decoding/delivering. */
     val isDetachedFinalizePending: Boolean
@@ -786,10 +802,14 @@ object OfflineVoiceManager {
             !it.finished && !it.cancelled
         } == true || isDetachedFinalizePending
 
-    /** True while dictation using any of [packIds] runs (M4). */
+    /**
+     * True while dictation using any of [packIds] runs (M4),
+     * including a watchdog-wedged session still counted for
+     * the scoped download/delete wait (round 11).
+     */
     fun isVoiceBusyFor(packIds: Set<String>): Boolean =
         sessions.activeControls().any {
-            !it.finished && !it.cancelled &&
+            ((!it.finished && !it.cancelled) || it.wedged) &&
                 it.packIds.any { pack -> pack in packIds }
         }
 
@@ -804,11 +824,17 @@ object OfflineVoiceManager {
      * Waits until no session using any of [packIds] remains
      * (gate round 4 M4). Download/delete file work for claimed
      * packs runs only after this returns, so their model files
-     * never change under a decoding tail; unrelated dictation is
-     * neither waited for nor cancelled, and cannot starve the
-     * claimed work by starting again and again. New dictation
-     * for packs actually downloading/deleting is refused by
-     * the busy scope, so the waited set only shrinks.
+     * do not change under a decoding tail; unrelated dictation
+     * is neither waited for nor cancelled, and cannot starve
+     * the claimed work by starting again and again. New
+     * dictation for packs actually downloading/deleting is
+     * refused by the busy scope, so the waited set only
+     * shrinks. A watchdog-wedged session counts until its job
+     * actually completes (round 11): abandoning it for the
+     * next tap must not let file work run under a native call
+     * that may still be decoding with those files. The timeout
+     * safeguard below bounds a job that never completes, and
+     * then the caller aborts its file work instead.
      */
     suspend fun awaitVoiceIdleFor(
         packIds: Set<String>,
@@ -826,7 +852,7 @@ object OfflineVoiceManager {
                 // but whose job is not created yet still counts,
                 // closing the claim/start race (M4).
                 sessions.controlsUsing(packIds) { it.packIds }
-                    .none { !it.finished }
+                    .none { !it.finished || it.wedged }
             },
             jobs = {
                 sessions.jobsUsing(packIds) { it.packIds }
@@ -1241,10 +1267,10 @@ object OfflineVoiceManager {
             } finally {
                 control.finished = true
                 // Identity-guarded cleanup: a finished or failed
-                // session must never clear a newer session. A
-                // wedged session was already finished by the
-                // watchdog; this is then a no-op and its late
-                // completion overwrites nothing.
+                // session must never clear a newer session. For
+                // a watchdog-wedged session this late cleanup is
+                // what finally removes it from the download/
+                // delete wait set; it overwrites no newer state.
                 sessions.finish(control, job)
                 clearAnchorProofIfOwned(gen)
                 if (isCurrent(gen) && _state.value !is State.Error) {
@@ -1255,10 +1281,11 @@ object OfflineVoiceManager {
         }
         sessions.setCurrentJob(control, job)
         job.start()
-        // Watchdog (gate round 10 H1/M1): every native call
-        // registers in nativeCalls, so load, language-ID load /
-        // detect, session new/push/finish and frees are all
-        // covered, in any state. It runs while the session is
+        // Watchdog (gate round 10 H1/M1): the long native calls
+        // register in nativeCalls, so load, language-ID load /
+        // detect, session new/push/finish and frees are covered
+        // in any state (cheap getters are not tracked). It runs
+        // while the session is
         // unfinished, even superseded: a wedged superseded
         // session must not block the session queued behind it.
         // Separate dispatcher so it fires even if the voice
@@ -1278,16 +1305,24 @@ object OfflineVoiceManager {
 
     /**
      * Abandons a session whose native call wedged past its
-     * limit (gate round 10 H1/M1). The claim is atomic with
-     * start/finish: state is overwritten only when this session
-     * still owns the bar, the generation advances so the wedged
-     * job's late completion delivers and overwrites nothing,
-     * the engine mutex is replaced so the next tap starts
-     * fresh, and the plain error reaches the caller only when
-     * no newer session has started since the claim. The wedged
-     * thread and its native handles are leaked, never touched
-     * again; the recorder is force-released so the microphone
-     * frees for the next session.
+     * limit (gate round 10 H1/M1, recorder order round 11).
+     * The claim is atomic with start/finish: state is
+     * overwritten only when this session still owns the bar,
+     * the generation advances so the wedged job's late
+     * completion delivers and overwrites nothing, and the
+     * session retires from current/detached while staying
+     * counted for scoped download/delete waits until its job
+     * actually completes. All recovery bookkeeping (engine
+     * replacement, anchor proof, plain error) completes
+     * before the recorder is touched, so a recorder stop that
+     * blocks cannot delay recovery. The watchdog only stops
+     * the recorder, never releases it: the reader thread may
+     * be parked in read(), and releasing under it is a native
+     * use-after-release race. Ownership stays registered; the
+     * next session's bounded ownership wait releases the
+     * recorder once the reader is dead, or fails plainly
+     * while it lives. The wedged thread's native handles are
+     * freed only by its own finally, if it ever returns.
      */
     private suspend fun recoverWedgedSession(
         control: SessionControl,
@@ -1316,7 +1351,7 @@ object OfflineVoiceManager {
                 recoveryGeneration = sessions.nextGeneration()
                 _state.value = State.Error(message)
             }
-            sessions.finish(control, job)
+            sessions.retireWedged(control, job)
             true
         }
         if (!claimed) return
@@ -1326,13 +1361,14 @@ object OfflineVoiceManager {
                 "gen=${control.generation} kind=$kind " +
                 "wasCurrent=$wasCurrent",
         )
-        control.requestCancel()
+        // Recovery first (round 11): flags and job cancel do
+        // not touch the recorder, the engine mutex is replaced
+        // so the next tap starts fresh, and the plain error
+        // reaches the caller while no newer session owns the
+        // bar. Only then is the recorder stopped (stop-only,
+        // never released under a possibly-reading reader).
+        control.requestCancel(stopRecorder = false)
         job.cancel()
-        runCatching { control.recorder?.stop() }
-        control.recorderOwner?.forceRelease()
-        control.recorderOwner?.let {
-            recorderOwnership.clearIfDone(it)
-        }
         synchronized(engineLock) {
             if (engine === control.engine) {
                 engine = VoiceEngine()
@@ -1349,6 +1385,7 @@ object OfflineVoiceManager {
                 }
             }
         }
+        runCatching { control.recorder?.stop() }
     }
 
     /**
@@ -2882,13 +2919,14 @@ object OfflineVoiceManager {
             // Join the reader before releasing the recorder (gate
             // round 3): releasing while the reader is parked in or
             // about to enter read() is a native use-after-release
-            // race. Wedged reader (gate round 4 M5): after the
-            // bounded join, force stop/release exactly once via
-            // the ownership record and join again; if the reader
-            // still lives, ownership stays registered and the
-            // next session waits in awaitRecorderOwnership under
-            // the session mutex instead of opening a second
-            // microphone.
+            // race. Wedged reader (gate round 4 M5, stop-only
+            // round 11): after the bounded join, stop the
+            // recorder again and join once more, but release only
+            // if the reader actually died. If it still lives,
+            // ownership stays registered unreleased and the next
+            // session waits in awaitRecorderOwnership under the
+            // session mutex instead of opening a second
+            // microphone or releasing under the reader.
             val reader = readerThread.get()
             if (reader != null) {
                 runCatching { reader.join(2_000) }
@@ -2897,23 +2935,22 @@ object OfflineVoiceManager {
             if (reader?.isAlive == true) {
                 Log.e(
                     "FunctionKeyboardVoice",
-                    "voice reader wedged; forcing recorder release",
+                    "voice reader wedged; stopping recorder only",
                 )
                 runCatching { recorder?.stop() }
-                owner?.forceRelease()
-                if (reader != null) {
-                    runCatching { reader.join(1_000) }
-                }
-                if (reader?.isAlive == true) {
+                runCatching { reader.join(1_000) }
+                if (reader.isAlive) {
                     Log.e(
                         "FunctionKeyboardVoice",
-                        "voice reader still alive after force " +
-                            "release; next session waits for it",
+                        "voice reader still alive after stop; " +
+                            "recorder stays owned, next session " +
+                            "waits for it",
                     )
                 }
-            } else {
-                owner?.forceRelease()
             }
+            // No release-while-read (round 11): refused while
+            // the reader lives, exactly once after it dies.
+            owner?.releaseIfReaderDead()
             if (owner != null) {
                 recorderOwnership.clearIfDone(owner)
             }

@@ -1404,18 +1404,11 @@ class ImeController(
                 commitDetachedRevision(revision)
             }
 
-            // Stop-then-hide/switch/supersede: commit the visible
-            // partial synchronously while this editor is still
-            // current and capture the detached anchor. Decoding of
-            // the buffered tail continues detached in the manager;
-            // commitFinal applies only its revision.
-            fun finalizeStoppedTail() {
-                clearGuardIdentity()
-                if (lastPartial.isNotBlank()) {
-                    commitVisibleOnce()
-                } else if (composingShown) {
-                    discardComposing()
-                }
+            // Detached-tail bookkeeping shared by every finalize
+            // path (hide/switch/supersede and typing, round 11):
+            // where the decoded tail must land, captured before
+            // the cursor can move on.
+            fun recordDetachedTail() {
                 detachedFinalized = true
                 detachedInsertEnd = segmentCursor
                 detachedCharBefore = segmentCharBefore
@@ -1432,29 +1425,71 @@ class ImeController(
                 )
             }
 
-            // Typing while listening: commit the visible partial,
-            // cancel dictation, then the typed key proceeds in
-            // the same scope. composingShown is already false
-            // when cancel notifies discard, so nothing is removed.
-            guardHandler = {
-                if (lastPartial.isNotBlank() && committedVisible == null) {
-                    val visible = lastPartial
-                    if (commitSegmentCore(visible)) {
-                        committedVisible = visible
-                        committedVisiblePrepared = lastCommittedPrepared
-                        committedVisibleEnd = segmentCursor
-                        lastPartial = visible
+            // Stop-then-hide/switch/supersede: commit the visible
+            // partial synchronously while this editor is still
+            // current and capture the detached anchor. Decoding of
+            // the buffered tail continues detached in the manager;
+            // commitFinal applies only its revision.
+            fun finalizeStoppedTail() {
+                clearGuardIdentity()
+                if (lastPartial.isNotBlank()) {
+                    commitVisibleOnce()
+                } else if (composingShown) {
+                    discardComposing()
+                }
+                recordDetachedTail()
+            }
+
+            // finalizeStoppedTail inside the caller's update
+            // scope (typing guard, round 11): same commit /
+            // discard and the same detached bookkeeping, without
+            // nesting updateStateBlocking. Typing after stop
+            // therefore keeps the detached tail: the visible
+            // partial is committed once, the anchor is captured
+            // before the typed key moves the cursor, and
+            // commitFinal revises at the original position
+            // instead of committing at the new cursor or losing
+            // the tail. Typing while still listening records the
+            // same bookkeeping harmlessly: that session is
+            // cancelled below and delivers no final.
+            fun UpdateImeStateScope.finalizeStoppedTailInScope() {
+                clearGuardIdentity()
+                if (lastPartial.isNotBlank()) {
+                    if (committedVisible == null) {
+                        val visible = lastPartial
+                        if (commitSegmentCore(visible)) {
+                            committedVisible = visible
+                            committedVisiblePrepared =
+                                lastCommittedPrepared
+                            committedVisibleEnd = segmentCursor
+                            lastPartial = visible
+                        }
                     }
-                } else if (composingShown && committedVisible == null) {
+                } else if (composingShown &&
+                    committedVisible == null
+                ) {
                     composingShown = false
-                    lastPartial = ""
                     selectionGuard.expectCursor(segmentCursor)
                     state.editor.discardVoiceComposingText()
                 }
-                // Partial already committed/discarded in this
-                // scope above: suppress the synchronous end
-                // callback, which would nest updateStateBlocking
-                // and deadlock typing while listening (round 10).
+                recordDetachedTail()
+            }
+
+            // Typing while listening or after stop (round 11):
+            // run the full finalize bookkeeping in this scope,
+            // then the typed key proceeds in the same scope.
+            // After stop the manager detaches the tail and its
+            // revision lands at the recorded anchor; while
+            // listening the session is cancelled and no final
+            // is delivered.
+            guardHandler = {
+                finalizeStoppedTailInScope()
+                // Suppress only the synchronous end callback
+                // (round 10 ANR): the finalize bookkeeping above
+                // already ran in this scope, and the callback
+                // would nest updateStateBlocking and deadlock
+                // typing. The session itself is not suppressed:
+                // a stopped tail still decodes detached.
                 OfflineVoiceManager.cancelSessionIfCurrent(
                     sessionId, notifyEnd = false,
                 )
