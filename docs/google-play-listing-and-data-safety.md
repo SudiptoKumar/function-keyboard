@@ -1,6 +1,6 @@
 # Google Play listing and Data safety answers (truthful copy)
 
-For Function Keyboard 1.5.0. Keep in sync with
+For Function Keyboard 1.5.1. Keep in sync with
 [privacy-policy.md](privacy-policy.md) and the app code. Privacy
 policy URL for Play Console:
 https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md
@@ -12,10 +12,17 @@ https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.
   audio stay on the device. Audio is processed on-device and never
   stored or transmitted. Android cloud backup is excluded in
   backup_rules.xml (all domains), so Auto Backup uploads nothing;
-  direct device-to-device transfer on new-phone setup can move
-  settings/extensions/personal dictionary phone-to-phone, and the
-  in-app backup export writes only where the user chooses. EmojiCompat
-  downloadable-font loading is disabled (system emoji font only), so
+  direct device-to-device transfer on new-phone setup (Android 12+,
+  data_extraction_rules.xml) can move settings (including macros),
+  learned words and the personal dictionary phone-to-phone (not
+  extensions, clipboard history or voice models), and the in-app
+  backup export
+  (`backup_io.github.sudiptokumar.functionkeyboard_<version-code>_<timestamp>.zip`,
+  timestamp in milliseconds since the epoch; contents are the
+  items selected on the backup screen, settings including macros,
+  extensions and personal dictionary by default) writes only where
+  the user chooses, or is shared to an app the user chooses.
+  EmojiCompat downloadable-font loading is disabled (system emoji font only), so
   no Google font fetch happens.
 - Is all user data encrypted in transit? Not applicable (no user data
   is transmitted). The only network traffic is HTTPS downloads of

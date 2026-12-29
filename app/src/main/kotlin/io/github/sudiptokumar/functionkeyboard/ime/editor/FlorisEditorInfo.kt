@@ -21,7 +21,15 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.emoji2.text.EmojiCompat
 import org.k3lp.runtime.K3TextRange
 
-class FlorisEditorInfo private constructor(val base: EditorInfo) {
+class FlorisEditorInfo private constructor(
+    val base: EditorInfo,
+    /**
+     * Unique editor-session identity assigned by the IME service on
+     * start-input. Same package/field-id/input-type in a later
+     * session is a different field instance and gets a new id.
+     */
+    val sessionId: Long = 0L,
+) {
     val inputAttributes = InputAttributes.wrap(base.inputType)
 
     val imeOptions = ImeOptions.wrap(base.imeOptions)
@@ -44,6 +52,36 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
     val packageName: String?
         get() = base.packageName
 
+    /**
+     * View identity where the platform exposes it (autofill id,
+     * API 36+; EditorInfo has no public window token). It counts
+     * only for a true restart of the same editor: rotation
+     * recreates the view and legitimately changes it, and it
+     * collides across conversations, so for a detached reopen
+     * it is neither proof nor veto (gate round 7).
+     */
+    val viewIdentity: String?
+        get() = if (android.os.Build.VERSION.SDK_INT >= 36) {
+            runCatching { base.autofillId?.toString() }.getOrNull()
+        } else {
+            null
+        }
+
+    /** Stronger identity for editor-session preservation (H3). */
+    val voiceEditorIdentity
+        get() = io.github.sudiptokumar.functionkeyboard.ime.voice
+            .VoiceEditorIdentity(
+                packageName = base.packageName,
+                fieldId = base.fieldId,
+                fieldName = base.fieldName,
+                inputType = base.inputType,
+                imeOptions = base.imeOptions,
+                hintText = base.hintText?.toString(),
+                label = base.label?.toString(),
+                privateImeOptions = base.privateImeOptions,
+                viewIdentity = viewIdentity,
+            )
+
     /** Stable identity of this field, for dictation editor-token checks. */
     val voiceEditorToken
         get() = io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorToken(
@@ -51,6 +89,11 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
             fieldId = base.fieldId,
             inputType = base.inputType,
             isPassword = isPasswordEditor,
+            fieldName = base.fieldName,
+            privateImeOptions = base.privateImeOptions,
+            viewIdentity = viewIdentity,
+            imeOptions = base.imeOptions,
+            sessionId = sessionId,
         )
 
     val initialSelection: K3TextRange
@@ -123,6 +166,7 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
     companion object {
         val Unspecified = FlorisEditorInfo(EditorInfo())
 
-        fun wrap(editorInfo: EditorInfo) = FlorisEditorInfo(editorInfo)
+        fun wrap(editorInfo: EditorInfo, sessionId: Long = 0L) =
+            FlorisEditorInfo(editorInfo, sessionId)
     }
 }

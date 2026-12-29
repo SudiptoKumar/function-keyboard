@@ -39,7 +39,7 @@
     <application
         android:name="io.github.sudiptokumar.functionkeyboard.FlorisApplication"
         android:allowBackup="true"
-        android:dataExtractionRules="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/function_app_icon"
         android:label="@string/function_app_name"
@@ -145,7 +145,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Voice input fallback (system recognizer, no mic permission) -->
+        <!-- Voice input fallback (system recognizer owns the mic for this path) -->
         <activity
             android:name="io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity"
             android:theme="@style/FlorisAppTheme.Transparent"

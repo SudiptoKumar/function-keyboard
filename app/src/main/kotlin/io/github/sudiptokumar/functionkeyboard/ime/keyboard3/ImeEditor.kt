@@ -22,6 +22,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import androidx.core.view.inputmethod.InputConnectionCompat
 import androidx.core.view.inputmethod.InputContentInfoCompat
@@ -147,6 +148,129 @@ open class ImeEditor(
         val ic = ic.get() ?: return
         ic.finishComposingText()
         ic.setSelection(start, end)
+    }
+
+    /**
+     * Selects [start]..[end] without finishing composing text.
+     * Detached-tail insertion restores the user's selection with
+     * this, so a word the user is typing meanwhile is not ended.
+     */
+    fun setSelectionRangeRaw(start: Int, end: Int) {
+        val ic = ic.get() ?: return
+        ic.setSelection(start, end)
+    }
+
+    /**
+     * The editor's actual selection from extracted text, or null
+     * when the editor does not provide it. Used to tell a stale
+     * selection echo from the editor's real cursor position.
+     */
+    fun getExtractedSelection(): K3TextRange? {
+        val extracted = getExtractedText(maxChars = 1_000) ?: return null
+        return K3TextRange(
+            extracted.startOffset + extracted.selectionStart,
+            extracted.startOffset + extracted.selectionEnd,
+        )
+    }
+
+    /** Extracted editor text with absolute offsets, or null. */
+    data class Extracted(
+        val text: String,
+        val startOffset: Int,
+        val selectionStart: Int,
+        val selectionEnd: Int,
+    ) {
+        val absoluteSelection: K3TextRange
+            get() = K3TextRange(
+                startOffset + selectionStart,
+                startOffset + selectionEnd,
+            )
+    }
+
+    /**
+     * Wide extracted text for detached-anchor search and editor
+     * identity proof (gate round 4 M2/H3). Null when the editor
+     * provides no extracted text: callers must treat that as
+     * "unknown", never as an empty field.
+     */
+    fun getExtractedText(maxChars: Int = 100_000): Extracted? {
+        val ic = ic.get() ?: return null
+        val extracted = runCatching {
+            ic.getExtractedText(
+                ExtractedTextRequest().apply {
+                    hintMaxChars = maxChars
+                    hintMaxLines = 10_000
+                },
+                0,
+            )
+        }.getOrNull() ?: return null
+        val text = extracted.text?.toString() ?: return null
+        if (extracted.selectionStart < 0 ||
+            extracted.selectionEnd < extracted.selectionStart
+        ) {
+            return null
+        }
+        return Extracted(
+            text = text,
+            startOffset = extracted.startOffset,
+            selectionStart = extracted.selectionStart,
+            selectionEnd = extracted.selectionEnd,
+        )
+    }
+
+    /**
+     * Surrounding text, or null when the editor returns null for
+     * either side (gate round 4 M2): unknown context must not
+     * read as an empty field or an empty anchor.
+     */
+    fun getSurroundingTextOrNull(
+        charsBefore: Int,
+        charsAfter: Int,
+    ): K3SurroundingText? {
+        val ic = ic.get() ?: return null
+        val before = ic.getTextBeforeCursor(charsBefore, 0)
+            ?: return null
+        val after = ic.getTextAfterCursor(charsAfter, 0)
+            ?: return null
+        val selected = ic.getSelectedText(0) ?: ""
+        return K3SurroundingText(
+            textBefore = before.toString(),
+            textSelected = selected.toString(),
+            textAfter = after.toString(),
+        )
+    }
+
+    /**
+     * Live dictation partial as composing text in the field itself
+     * (Gboard-like), replacing the previous composing partial.
+     */
+    /**
+     * Returns whether the editor accepted the composing text.
+     * Web/terminal/non-rich editors may refuse it; the caller then
+     * falls back to commit-only dictation instead of desyncing.
+     */
+    fun setVoiceComposingText(text: String): Boolean {
+        val ic = ic.get() ?: return false
+        return ic.setComposingText(text, 1)
+    }
+
+    /**
+     * Commits a finished dictation segment, replacing the composing
+     * partial. Deliberately no finishComposingText first: finishing
+     * would keep the partial and then duplicate it with the segment.
+     */
+    /** Returns whether the editor accepted the committed text. */
+    fun commitVoiceText(text: String): Boolean {
+        val ic = ic.get() ?: return false
+        return ic.commitText(text, 1)
+    }
+
+    /** Discards only the composing partial (dictation cancelled). */
+    fun discardVoiceComposingText(): Boolean {
+        val ic = ic.get() ?: return false
+        val cleared = ic.setComposingText("", 1)
+        val finished = ic.finishComposingText()
+        return cleared && finished
     }
 
     fun finishComposingText() {

@@ -1,0 +1,1 @@
+1.5.1: Voice dictation now writes into the field live and auto-inserts each sentence after a short pause, then keeps listening for the next one. New English + Bangla + Hindi section downloads all three together with auto language. Voice list is clean and compact now.

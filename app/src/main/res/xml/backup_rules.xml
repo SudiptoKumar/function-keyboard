@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Legacy Auto Backup (cloud): nothing is backed up. Learned words,
-     macros and settings never leave the phone through cloud backup.
-     The in-app backup export still writes a file only where the user
-     chooses. -->
+<!-- Legacy Auto Backup (Android 11 and below, cloud): nothing is
+     backed up. This format cannot separate cloud backup from
+     device transfer, so the safe choice is to include nothing;
+     Android 12+ uses data_extraction_rules.xml, where cloud stays
+     empty and only settings (including macros) + personal
+     dictionary transfer phone-to-phone. The in-app backup export
+     still writes a file only where the user chooses. -->
 <full-backup-content>
 </full-backup-content>

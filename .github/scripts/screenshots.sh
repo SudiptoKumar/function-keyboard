@@ -546,9 +546,9 @@ shot 26e-clipboard-tags-editor
 adb shell input keyevent BACK; sleep 2
 
 
-echo "== 27 v1.5.0 TinyASR: voice packs list, search, real downloads =="
+echo "== 27 v1.5.1: featured bundle, clean voice list, real download =="
 # This section is a hard-fail proof, not a best-effort screenshot walk:
-# Bangla download, English download, Test voice listening, and the
+# Featured bundle download, Test voice listening, and the
 # keyboard dictation bar must all actually happen or the job fails.
 fail() { echo "JOURNEY FAIL: $1"; shot "99-journey-fail"; exit 1; }
 
@@ -587,7 +587,7 @@ PYEOF
 # "Installed · <size>" (header may be scrolled off, so count nothing).
 wait_installed_size() {
   local label="Installed · $1"
-  for i in $(seq 1 90); do
+  for i in $(seq 1 240); do
     dump_ui
     if grep -qF "$label" /tmp/window_dump.xml 2>/dev/null; then
       echo "installed row '$label' found (try $i)"; return 0
@@ -632,24 +632,73 @@ search_voice() {
   adb shell input keyevent BACK; sleep 2
 }
 
-# Real download 1: Bangla pack + shared helpers.
-search_voice "Bangla"
-shot 27g-voice-search-bangla
-tap_first_exact "Download" || fail "Bangla Download button not found"
-sleep 5
-shot 27h-voice-bangla-downloading
-wait_installed_size "35.8 MB" || fail "Bangla pack did not reach Installed"
-sleep 3
-shot 27i-voice-bangla-installed
+# Featured section pinned at top, clean compact list below.
+shot 27g-voice-featured-and-list
+dump_ui
+grep -q "English + Bangla + Hindi" /tmp/window_dump.xml || fail "featured bundle section not shown"
+if grep -q "Streaming with punctuation" /tmp/window_dump.xml; then
+  fail "repeated pack subtext still shown in voice list"
+fi
+echo "featured bundle shown, no repeated subtext"
 
-# Restart to clear the search box; installed packs persist.
+# Search still works: Bangla finds the featured section.
+search_voice "Bangla"
+shot 27g2-voice-search-bangla-featured
+dump_ui
+grep -q "English + Bangla + Hindi" /tmp/window_dump.xml || fail "search Bangla did not show featured bundle"
+
+# Real download: one button fetches helpers + all three bundle packs.
+# The emulator may report 3G instead of Wi-Fi, and Wi-Fi-only
+# downloads are on by default, which silently blocks the download
+# with only a toast. Turn that toggle off first so the journey is
+# deterministic on any emulator network type. Idempotent: read
+# the switch state and tap only when it is actually on, so a
+# rerun cannot toggle it back on.
+dump_ui
+wifi_state=$(python3 - <<'WIFIPY'
+import re, sys
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    print("unknown"); sys.exit(0)
+nodes = re.findall(r"<node [^>]+>", data)
+def bounds(node):
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+    return tuple(map(int, b.groups())) if b else None
+label = None
+for node in nodes:
+    text = re.search(r'text="([^"]*)"', node)
+    if text and "wi-fi only" in text.group(1).lower():
+        label = bounds(node)
+        break
+if label is None:
+    print("unknown"); sys.exit(0)
+for node in nodes:
+    checked = re.search(r'checked="(true|false)"', node)
+    b = bounds(node)
+    if checked and 'checkable="true"' in node and b and b[1] < label[3] and b[3] > label[1]:
+        print(checked.group(1)); sys.exit(0)
+print("unknown")
+WIFIPY
+)
+echo "Wi-Fi only switch state: $wifi_state"
+if [ "$wifi_state" = "true" ]; then
+  tap_text "Wi-Fi only downloads" || true
+  sleep 2
+fi
+tap_first_exact "Download" || fail "featured bundle Download button not found"
+sleep 5
+shot 27h-voice-bundle-downloading
+wait_installed_size "99.9 MB" || fail "featured bundle did not reach Installed"
+sleep 3
+shot 27i-voice-bundle-installed
+
+# Restart to clear the search box; bundle install persists.
 adb shell am force-stop "$PKG" || true
 sleep 2
 adb shell am start -n "$ACTIVITY" || true
 sleep 4
 wait_text "Voice input" 15 || fail "settings home after restart not found"
-# Tap can miss while the settings list settles; retry until the voice
-# screen is actually open (Offline voice row visible).
 opened=0
 for i in 1 2 3 4 5; do
   tap_text "Voice input" || swipe_up
@@ -659,33 +708,51 @@ for i in 1 2 3 4 5; do
   swipe_up; sleep 1
 done
 [ "$opened" = 1 ] || fail "voice screen did not reopen after restart"
-wait_installed_size "35.8 MB" || fail "Bangla Installed did not persist after restart"
-shot 27j-voice-installed-group
-
-# Real download 2: English pack (helpers already installed).
-search_voice "English"
-shot 27k-voice-search-english
+wait_installed_size "99.9 MB" || fail "bundle Installed did not persist after restart"
+shot 27j-voice-bundle-installed-group
 swipe_up; sleep 2
-shot 27k2-voice-search-english-scrolled
-tap_first_exact "Download" || fail "English Download button not found"
-sleep 5
-shot 27l-voice-english-downloading
-wait_installed_size "32.2 MB" || fail "English pack did not reach Installed"
-sleep 3
-shot 27m-voice-english-installed
+shot 27k-voice-clean-list
+for i in 1 2 3; do adb shell input swipe 540 700 540 1900 400; sleep 1; done
 
-# Storage + Test voice (English pack selected after download; silent
-# emulator mic proves model load + listening + stop, not transcription).
+# Search a non-bundle language: compact row, size only.
+search_voice "Arabic"
+shot 27l-voice-search-arabic-compact
 dump_ui
-for i in 1 2 3 4 5 6; do
+grep -q "Arabic" /tmp/window_dump.xml || fail "search Arabic did not show Arabic row"
+if grep -q "Streaming with punctuation" /tmp/window_dump.xml; then
+  fail "repeated pack subtext still shown for Arabic row"
+fi
+adb shell am force-stop "$PKG" || true
+sleep 2
+adb shell am start -n "$ACTIVITY" || true
+sleep 4
+wait_text "Voice input" 15 || fail "settings home after Arabic search not found"
+opened=0
+for i in 1 2 3 4 5; do
+  tap_text "Voice input" || swipe_up
+  sleep 3
+  dump_ui
+  if grep -q "Offline voice" /tmp/window_dump.xml 2>/dev/null; then opened=1; break; fi
+  swipe_up; sleep 1
+done
+[ "$opened" = 1 ] || fail "voice screen did not reopen for Test voice"
+
+# Storage + Test voice (bundle selected after download; silent
+# emulator mic proves language-ID listening + stop, not transcription).
+dump_ui
+for i in $(seq 1 16); do
   if grep -qi "Test voice" /tmp/window_dump.xml 2>/dev/null; then break; fi
   swipe_up; sleep 1; dump_ui
 done
 shot 27q-voice-storage-test
+# Test voice row can sit half-hidden behind the preview field bar;
+# scroll once more so the tap lands on the row itself.
+swipe_up; sleep 1
+shot 27q2-voice-test-row-visible
 tap_text "Test voice" || fail "Test voice row not found"
 sleep 2
 wait_text "Listening" 15 || fail "Test voice did not reach Listening"
-# Stop at once: the English pack is multi-language, so silent audio
+# Stop at once: the bundle runs language ID, so silent audio
 # reaches the language-detection timeout in about 10 s and errors.
 tap_text "Test voice" || fail "Test voice stop tap failed"
 shot 27r-voice-test-listening
@@ -693,7 +760,7 @@ sleep 4
 wait_text "nothing heard" 15 || fail "Test voice did not finish with (nothing heard)"
 shot 27s-voice-test-result
 
-# Dictation bar from keyboard mic (offline mode, English pack installed).
+# Dictation bar from keyboard mic (offline mode, bundle installed).
 adb shell am force-stop "$PKG" || true
 sleep 2
 adb shell ime enable "$IME" || true

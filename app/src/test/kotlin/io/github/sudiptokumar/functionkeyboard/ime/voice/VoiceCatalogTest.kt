@@ -358,7 +358,9 @@ class VoiceCatalogTest : FunSpec({
     }
 
     test("editor token refuses password and switched fields") {
-        val start = VoiceEditorToken("com.example", 7, 1, isPassword = false)
+        val start = VoiceEditorToken(
+            "com.example", 7, 1, isPassword = false, sessionId = 1,
+        )
         start.canCommitInto(start.copy()) shouldBe true
         start.canCommitInto(start.copy(fieldId = 8)) shouldBe false
         start.canCommitInto(start.copy(packageName = "com.other")) shouldBe false
@@ -382,8 +384,133 @@ class VoiceCatalogTest : FunSpec({
     }
 
     test("JSON string unescape") {
-        TinyAsrEvents.unescape("a\\nb") shouldBe "a\nb"
-        TinyAsrEvents.unescape("\\u09ac\\u09be") shouldBe "বা"
-        TinyAsrEvents.unescape("say \\\"hi\\\"") shouldBe "say \"hi\""
+        MiniJson.unescape("a\\nb") shouldBe "a\nb"
+        MiniJson.unescape("\\u09ac\\u09be") shouldBe "বা"
+        MiniJson.unescape("say \\\"hi\\\"") shouldBe "say \"hi\""
+    }
+
+    test("featured bundle is English + Bangla + Hindi packs together") {
+        VoiceCatalog.FEATURED_BUNDLE_ID shouldBe "en-bn-hi"
+        VoiceCatalog.featuredBundleLanguages shouldBe listOf("en", "bn", "hi")
+        VoiceCatalog.featuredBundleModels().map { it.id } shouldBe
+            listOf("en-es-it-pt", "bn", "hi-mr-ur")
+        VoiceCatalog.featuredBundlePackFor("en")?.id shouldBe "en-es-it-pt"
+        VoiceCatalog.featuredBundlePackFor("bn")?.id shouldBe "bn"
+        VoiceCatalog.featuredBundlePackFor("hi")?.id shouldBe "hi-mr-ur"
+        VoiceCatalog.featuredBundlePackFor("ar") shouldBe null
+        // Every bundle language is really covered by its pack.
+        for (code in VoiceCatalog.featuredBundleLanguages) {
+            (code in VoiceCatalog.featuredBundlePackFor(code)!!
+                .languageCodes) shouldBe true
+        }
+    }
+
+    test("featured bundle total size, helpers counted once") {
+        val packs = VoiceCatalog.featuredBundleModels()
+            .sumOf { it.totalBytes }
+        packs shouldBe 32_201_841L + 35_834_382L + 31_845_582L
+        VoiceCatalog.featuredBundleTotalBytes(helpersInstalled = true) shouldBe
+            packs
+        val helpers = VoiceCatalog.helperFiles.sumOf { it.sizeBytes }
+        VoiceCatalog.featuredBundleTotalBytes(helpersInstalled = false) shouldBe
+            packs + helpers
+        VoiceCatalog.featuredBundleSizeLabel(helpersInstalled = true) shouldBe
+            "99.9 MB"
+    }
+
+    test("featured bundle missing, installed and delete together") {
+        val all = setOf("en-es-it-pt", "bn", "hi-mr-ur")
+        VoiceCatalog.featuredBundleInstalled(all) shouldBe true
+        VoiceCatalog.featuredBundleInstalled(setOf("bn")) shouldBe false
+        VoiceCatalog.featuredBundleMissing(setOf("bn")).map { it.id } shouldBe
+            listOf("en-es-it-pt", "hi-mr-ur")
+        VoiceCatalog.featuredBundleMissing(all).isEmpty() shouldBe true
+        // Delete removes exactly the installed bundle packs, together.
+        VoiceCatalog.featuredBundleDeleteModels(all).map { it.id } shouldBe
+            listOf("en-es-it-pt", "bn", "hi-mr-ur")
+        VoiceCatalog.featuredBundleDeleteModels(setOf("bn", "ar"))
+            .map { it.id } shouldBe listOf("bn")
+        VoiceCatalog.featuredBundleDeleteModels(emptySet()).isEmpty() shouldBe
+            true
+    }
+
+    test("featured bundle overall progress is size weighted") {
+        VoiceCatalog.featuredBundleProgress(emptySet(), emptyMap()) shouldBe 0f
+        val all = setOf("en-es-it-pt", "bn", "hi-mr-ur")
+        VoiceCatalog.featuredBundleProgress(all, emptyMap()) shouldBe 1f
+        // Bangla installed, English half downloaded, Hindi waiting.
+        val progress = VoiceCatalog.featuredBundleProgress(
+            setOf("bn"), mapOf("en-es-it-pt" to 0.5f),
+        )
+        val expected = (35_834_382.0 + 32_201_841.0 * 0.5) /
+            (32_201_841.0 + 35_834_382.0 + 31_845_582.0)
+        (kotlin.math.abs(progress - expected) < 0.001) shouldBe true
+        // Out-of-range fractions are clamped.
+        val expectedBnOnly = 35_834_382.0 /
+            (32_201_841.0 + 35_834_382.0 + 31_845_582.0)
+        val clamped = VoiceCatalog.featuredBundleProgress(
+            emptySet(), mapOf("bn" to 2f),
+        )
+        (kotlin.math.abs(clamped - expectedBnOnly) < 0.001) shouldBe true
+    }
+
+    test("featured bundle answers search for its three languages") {
+        VoiceCatalog.featuredBundleMatches("") shouldBe true
+        VoiceCatalog.featuredBundleMatches("English") shouldBe true
+        VoiceCatalog.featuredBundleMatches("bangla") shouldBe true
+        VoiceCatalog.featuredBundleMatches("Hindi") shouldBe true
+        VoiceCatalog.featuredBundleMatches("বাংলা") shouldBe true
+        VoiceCatalog.featuredBundleMatches("bn") shouldBe true
+        VoiceCatalog.featuredBundleMatches("Arabic") shouldBe false
+        VoiceCatalog.featuredBundleMatches("zzz") shouldBe false
+    }
+
+    test("gate4: extra bundle languages are never hidden") {
+        VoiceCatalog.featuredBundleExtraLanguages shouldBe
+            listOf("es", "it", "pt", "mr", "ur")
+        VoiceCatalog.featuredBundleAllLanguages shouldBe
+            listOf("en", "es", "it", "pt", "bn", "hi", "mr", "ur")
+        // Every bundle language maps to a pack that really speaks it.
+        for (code in VoiceCatalog.featuredBundleAllLanguages) {
+            (code in VoiceCatalog.featuredBundlePackFor(code)!!
+                .languageCodes) shouldBe true
+        }
+        VoiceCatalog.featuredBundlePackFor("es")?.id shouldBe "en-es-it-pt"
+        VoiceCatalog.featuredBundlePackFor("ur")?.id shouldBe "hi-mr-ur"
+        // Featured section answers extra-language searches.
+        for (query in listOf(
+            "Spanish", "Italian", "Portuguese", "Marathi", "Urdu",
+            "es", "it", "pt", "mr", "ur", "اردو", "मराठी",
+        )) {
+            VoiceCatalog.featuredBundleMatches(query) shouldBe true
+        }
+        // Plain list stays clean: no bundle pack rows.
+        val plain = VoiceCatalog.visibleModels(emptySet()).map { it.id }
+        plain.contains("en-es-it-pt") shouldBe false
+        plain.contains("bn") shouldBe false
+        plain.contains("hi-mr-ur") shouldBe false
+        // Extra-language search shows that pack row, selectable alone.
+        VoiceCatalog.visibleModels(emptySet(), "Spanish")
+            .map { it.id } shouldBe listOf("en-es-it-pt")
+        VoiceCatalog.visibleModels(emptySet(), "Urdu")
+            .map { it.id } shouldBe listOf("hi-mr-ur")
+        // Code search also matches names containing "ur"
+        // (Burmese, Turkish...), but the Urdu pack must be there.
+        VoiceCatalog.visibleModels(emptySet(), "ur")
+            .map { it.id }.contains("hi-mr-ur") shouldBe true
+        // Main-language search is answered by the featured section.
+        VoiceCatalog.visibleModels(emptySet(), "Hindi")
+            .map { it.id } shouldBe emptyList()
+        VoiceCatalog.FEATURED_BUNDLE_ALSO_TEXT
+            .contains("Urdu") shouldBe true
+    }
+
+    test("gate4: joinWords attaches vowel sign and danda words") {
+        fun w(text: String) = TinyAsrEvents.Word(text)
+        TinyAsrEvents.joinWords(listOf(w("কাজ"), w("ে"))) shouldBe "কাজে"
+        TinyAsrEvents.joinWords(
+            listOf(w("কাজ"), w("হচ্ছে"), w("।")),
+        ) shouldBe "কাজ হচ্ছে।"
+        TinyAsrEvents.joinWords(listOf(w("काम"), w("े"))) shouldBe "कामे"
     }
 })

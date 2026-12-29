@@ -16,6 +16,7 @@ package io.github.sudiptokumar.functionkeyboard.ime.voice
 
 import android.content.Context
 import java.io.File
+import java.text.Normalizer
 import java.util.Locale
 
 /** One downloadable model file, pinned by size and SHA-256. */
@@ -698,6 +699,163 @@ object VoiceCatalog {
     fun byId(id: String): VoiceLanguageModel? = models.firstOrNull { it.id == id }
 
     /**
+     * Featured bundle (Karn v1.5.1): "English + Bangla + Hindi" as one
+     * section. No single TinyASR pack covers all three, so the bundle
+     * is the main English pack, the Bangla pack and the Hindi pack,
+     * downloaded, shown and deleted together. Dictation with the
+     * bundle selected picks the spoken language on-device.
+     */
+    const val FEATURED_BUNDLE_ID = "en-bn-hi"
+    const val FEATURED_BUNDLE_TITLE = "English + Bangla + Hindi"
+    val featuredBundleLanguages: List<String> = listOf("en", "bn", "hi")
+    val featuredBundlePackIds: List<String> =
+        listOf("en-es-it-pt", "bn", "hi-mr-ur")
+
+    /**
+     * The bundle packs also speak these languages. They are not
+     * hidden: the featured row says so, search finds them, their
+     * pack row appears for those searches, and bundle dictation
+     * language-detects them per utterance like the main three.
+     */
+    val featuredBundleExtraLanguages: List<String> =
+        listOf("es", "it", "pt", "mr", "ur")
+    const val FEATURED_BUNDLE_ALSO_TEXT =
+        "Also Spanish, Italian, Portuguese, Marathi, Urdu"
+    val featuredBundleAllLanguages: List<String> =
+        listOf("en", "es", "it", "pt", "bn", "hi", "mr", "ur")
+
+    fun featuredBundleModels(): List<VoiceLanguageModel> =
+        featuredBundlePackIds.mapNotNull { byId(it) }
+
+    /** Pack that speaks [code] inside the bundle, or null. */
+    fun featuredBundlePackFor(code: String): VoiceLanguageModel? =
+        featuredBundleModels().firstOrNull {
+            code.lowercase() in it.languageCodes
+        }
+
+    /** Total download size; helpers count only when not installed. */
+    fun featuredBundleTotalBytes(helpersInstalled: Boolean): Long =
+        featuredBundleModels().sumOf { it.totalBytes } +
+            if (helpersInstalled) 0L else helperFiles.sumOf { it.sizeBytes }
+
+    fun featuredBundleSizeLabel(helpersInstalled: Boolean): String =
+        String.format(
+            Locale.US, "%.1f MB",
+            featuredBundleTotalBytes(helpersInstalled) / 1_000_000.0,
+        )
+
+    fun featuredBundleMissing(installedIds: Set<String>): List<VoiceLanguageModel> =
+        featuredBundleModels().filter { it.id !in installedIds }
+
+    fun featuredBundleInstalled(installedIds: Set<String>): Boolean =
+        featuredBundleMissing(installedIds).isEmpty()
+
+    /** Installed bundle packs, deleted together from the one section. */
+    fun featuredBundleDeleteModels(
+        installedIds: Set<String>,
+    ): List<VoiceLanguageModel> =
+        featuredBundleModels().filter { it.id in installedIds }
+
+    /**
+     * Overall bundle download progress, weighted by pack size so the
+     * one progress bar moves evenly across all three packs. Installed
+     * packs count as complete; [progressByPackId] holds the live
+     * fraction of each pack still downloading.
+     */
+    fun featuredBundleProgress(
+        installedIds: Set<String>,
+        progressByPackId: Map<String, Float>,
+    ): Float {
+        val packs = featuredBundleModels()
+        val total = packs.sumOf { it.totalBytes }
+        if (total <= 0L) return 0f
+        var done = 0.0
+        for (pack in packs) {
+            val fraction = when {
+                pack.id in installedIds -> 1.0
+                else -> (progressByPackId[pack.packId] ?: 0f)
+                    .coerceIn(0f, 1f).toDouble()
+            }
+            done += pack.totalBytes * fraction
+        }
+        return (done / total).toFloat().coerceIn(0f, 1f)
+    }
+
+    /**
+     * The featured section answers searches for its three main
+     * languages and for the extra languages its packs also speak,
+     * so Spanish/Marathi/Urdu searches never come up empty.
+     */
+    /**
+     * Search normalization: lowercase, accents stripped ("espanol"
+     * finds "español", "portugues" finds "português"). Non-Latin
+     * scripts pass through unchanged apart from case.
+     */
+    fun normalizeSearch(text: String): String =
+        Normalizer.normalize(text.trim().lowercase(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+
+    /**
+     * Multi-word search: every word of the query must match some
+     * haystack, so "hindi urdu" and "bangla english" both work
+     * instead of demanding one exact substring.
+     */
+    fun searchMatches(query: String, haystacks: List<String>): Boolean {
+        val tokens = normalizeSearch(query)
+            .split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val normalized = haystacks.map { normalizeSearch(it) }
+        return tokens.all { token ->
+            normalized.any { it.contains(token) }
+        }
+    }
+
+    fun featuredBundleMatches(query: String): Boolean {
+        if (query.isBlank()) return true
+        val haystacks = listOf(
+            FEATURED_BUNDLE_TITLE,
+            FEATURED_BUNDLE_ALSO_TEXT,
+            "english", "bangla", "bengali", "hindi",
+            "spanish", "italian", "portuguese", "marathi", "urdu",
+            "বাংলা", "हिन्दी", "हिंदी",
+            "español", "italiano", "português", "मराठी", "اردو",
+        ) + featuredBundleAllLanguages
+        return searchMatches(query, haystacks)
+    }
+
+    /**
+     * Rows shown under the featured section. Bundle packs stay out
+     * of the plain list (one clean featured section, no duplicate
+     * messy rows), except when the search names an extra language
+     * only that pack speaks: searching Urdu shows the Hindi +
+     * Marathi + Urdu pack row, selectable on its own.
+     */
+    fun visibleModels(
+        installedIds: Set<String>,
+        query: String = "",
+    ): List<VoiceLanguageModel> {
+        val q = normalizeSearch(query)
+        return displayOrder(installedIds, query).filter { model ->
+            model.id !in featuredBundlePackIds ||
+                (q.isNotEmpty() && model.languageCodes.any { code ->
+                    code in featuredBundleExtraLanguages &&
+                        searchMatches(
+                            query,
+                            listOf(code) + extraLanguageNames[code].orEmpty(),
+                        )
+                })
+        }
+    }
+
+    private val extraLanguageNames: Map<String, List<String>> = mapOf(
+        "es" to listOf("spanish", "español"),
+        "it" to listOf("italian", "italiano"),
+        "pt" to listOf("portuguese", "português"),
+        "mr" to listOf("marathi", "मराठी"),
+        "ur" to listOf("urdu", "اردو"),
+    )
+
+    /**
      * Maps a v1.4.2 selected language id (for example "hi", "en") to the
      * TinyASR pack that covers it, preferring the Bangla pack for "bn"
      * and the English + Spanish + Italian + Portuguese pack for "en".
@@ -725,14 +883,15 @@ object VoiceCatalog {
         installedIds: Set<String>,
         query: String = "",
     ): List<VoiceLanguageModel> {
-        val q = query.trim().lowercase()
-        val filtered = if (q.isEmpty()) {
+        val filtered = if (query.isBlank()) {
             models
         } else {
-            models.filter {
-                it.englishName.lowercase().contains(q) ||
-                    it.nativeName.lowercase().contains(q) ||
-                    it.languageCodes.any { code -> code.startsWith(q) }
+            models.filter { model ->
+                searchMatches(
+                    query,
+                    listOf(model.englishName, model.nativeName) +
+                        model.languageCodes,
+                )
             }
         }
         fun rank(model: VoiceLanguageModel): Int = when (model.id) {

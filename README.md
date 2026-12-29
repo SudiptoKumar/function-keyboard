@@ -44,8 +44,9 @@ SSH sessions and terminals.
 
 > **Your typing is never sent anywhere.** No ads, no analytics, no
 > account. Internet is used only to download a voice language you choose —
-> tap Download, that model file comes from Hugging Face, nothing about you
-> or your typing is ever sent. After download, voice works fully offline,
+> tap Download, that model file comes from Hugging Face. Hugging Face
+> sees your IP address and which model file you requested, like any
+> download; nothing about your typing or dictation is ever sent. After download, voice works fully offline,
 > even in airplane mode. The only way your settings and personal
 > dictionary move to another phone is Android's direct device-to-device
 > transfer when you set up a new phone (phone-to-phone, never cloud
@@ -132,8 +133,13 @@ streams words live while you speak, with punctuation and
 capitalization. Bangla and English are listed first; multi-language
 packs detect the spoken language on your phone.
 
-- Bangla (35.8 MB) and English + Spanish + Italian + Portuguese
-  (32.2 MB) first
+- Recommended first: **English + Bangla + Hindi** as one download
+  (99.9 MB with helpers installed), also speaking Spanish, Italian,
+  Portuguese, Marathi and Urdu; dictation detects the spoken
+  language again for every sentence, so switching languages
+  mid-session works. Words appear live in the field and each
+  sentence inserts itself after a short pause. Voice stops by
+  itself after 10 minutes, with a warning one minute before
 - Also: Arabic, Hindi + Marathi + Urdu, Tamil + Telugu + Kannada +
   Malayalam, Gujarati + Bangla + Punjabi + Sinhala + Odia + Assamese,
   French + German, Russian/Ukrainian, Mandarin Chinese, Cantonese,
@@ -186,12 +192,14 @@ docs/   Icon and screenshots
 
 **Your typing is never sent anywhere.** No ads, no analytics, no
 account. Internet is used only to download a voice language you choose —
-tap Download, that model file comes from Hugging Face, nothing about you
-or your typing is ever sent. After download, voice works fully offline,
-even in airplane mode. The only way your settings and personal
-dictionary move to another phone is Android's direct device-to-device
-transfer when you set up a new phone (phone-to-phone, never cloud
-backup), or a backup file you export yourself.
+tap Download, that model file comes from Hugging Face. Hugging Face
+sees your IP address and which model file you requested, like any
+download; nothing about your typing or dictation is ever sent. After download, voice works fully offline,
+even in airplane mode. The only way your settings (including
+macros) and personal dictionary move to another phone is Android's
+direct device-to-device transfer when you set up a new phone
+(phone-to-phone, never cloud backup), or a backup file you export
+yourself.
 
 Permissions, complete list:
 
