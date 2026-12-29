@@ -142,3 +142,139 @@ internal class VoiceSegmentTracker {
         return hadComposing
     }
 }
+
+/**
+ * What a hide / field switch / superseding session does to the
+ * pending tail (unit-tested).
+ *
+ * Stop-then-hide root cause: the user tapped stop, then hid the
+ * keyboard before the finish pass delivered, and cancel discarded
+ * the tail. Once stop was requested the tail is the user's finished
+ * text, so it is finalized synchronously instead of discarded.
+ * Cancel without stop still discards only the composing partial.
+ */
+internal object VoiceCancelDecision {
+    enum class Action { FINALIZE_TAIL, DISCARD_PARTIAL, NONE }
+
+    fun decide(
+        stopRequested: Boolean,
+        cancelled: Boolean,
+        alreadyNotified: Boolean,
+    ): Action = when {
+        alreadyNotified -> Action.NONE
+        stopRequested && !cancelled -> Action.FINALIZE_TAIL
+        else -> Action.DISCARD_PARTIAL
+    }
+}
+
+/**
+ * Typing while listening (unit-tested). A manual key must never edit
+ * inside the composing dictation partial: that corrupts both texts.
+ * The visible partial is committed as the finished tail, dictation
+ * is cancelled, and only then is the key processed. The mic key
+ * (stop) and hide keep their own meaning.
+ */
+internal object VoiceTypingInterrupt {
+    enum class Action { ALLOW, COMMIT_PARTIAL_AND_CANCEL }
+
+    fun decide(voiceActive: Boolean, isMicOrHide: Boolean): Action =
+        if (voiceActive && !isMicOrHide) {
+            Action.COMMIT_PARTIAL_AND_CANCEL
+        } else {
+            Action.ALLOW
+        }
+}
+
+/**
+ * Per-utterance language choice (unit-tested). The featured bundle
+ * is not locked to the first language spoken: a Bangla/Hindi
+ * keyboard starts its first utterance directly, and every later
+ * utterance is language-detected again among all bundle languages,
+ * so switching English to Bangla to Hindi mid-session works.
+ * Multi-language single packs re-detect every utterance too.
+ */
+internal object VoiceUtterancePlanner {
+    sealed interface Plan {
+        data class Direct(val code: String) : Plan
+        data class Detect(val candidates: List<String>) : Plan
+    }
+
+    fun bundlePlan(
+        segmentIndex: Int,
+        preferredLanguage: String?,
+        candidates: List<String>,
+    ): Plan {
+        val preferred = preferredLanguage?.lowercase()
+            ?.takeIf { it in candidates && it != "en" }
+        return if (segmentIndex == 0 && preferred != null) {
+            Plan.Direct(preferred)
+        } else {
+            Plan.Detect(candidates)
+        }
+    }
+
+    fun singlePlan(codes: List<String>): Plan =
+        if (codes.size > 1) Plan.Detect(codes) else Plan.Direct(codes.first())
+}
+
+/**
+ * When language detection runs on buffered audio (unit-tested).
+ * A short utterance ("হ্যাঁ", one second) ends in silence long
+ * before the normal three-second buffer, and a stop tap can arrive
+ * even sooner; both must detect on what was actually spoken
+ * instead of waiting, erroring, and losing the words.
+ */
+internal object VoiceLidBuffer {
+    const val NORMAL_BUFFER_SAMPLES = 16000 * 3
+    const val MAX_BUFFER_SAMPLES = 16000 * 10
+    const val MIN_SHORT_SAMPLES = 16000 / 2
+    const val SILENCE_CHUNKS = 10
+
+    fun shouldDetect(
+        bufferedSamples: Int,
+        speechSeen: Boolean,
+        silenceChunks: Int,
+        stopRequested: Boolean,
+        nextDetectAt: Int,
+    ): Boolean = when {
+        bufferedSamples <= 0 -> false
+        stopRequested -> true
+        speechSeen && silenceChunks >= SILENCE_CHUNKS &&
+            bufferedSamples >= MIN_SHORT_SAMPLES -> true
+        bufferedSamples >= MAX_BUFFER_SAMPLES -> true
+        else -> bufferedSamples >= nextDetectAt
+    }
+
+    /** The utterance is over: accept the best guess, never lose it. */
+    fun isFinalAttempt(
+        bufferedSamples: Int,
+        speechSeen: Boolean,
+        silenceChunks: Int,
+        stopRequested: Boolean,
+    ): Boolean =
+        stopRequested ||
+            bufferedSamples >= MAX_BUFFER_SAMPLES ||
+            (speechSeen && silenceChunks >= SILENCE_CHUNKS &&
+                bufferedSamples >= MIN_SHORT_SAMPLES)
+}
+
+/**
+ * Ten-minute open-microphone limit (unit-tested). The mic never
+ * stays open silently forever: a plain warning shows one minute
+ * before the limit, then dictation stops and commits the tail.
+ */
+internal object VoiceSessionLimit {
+    const val WARN_AFTER_SAMPLES = 16000L * 540
+    const val MAX_SAMPLES = 16000L * 600
+    const val WARNING_TEXT =
+        "Voice stops in 1 minute. Tap the mic to stop now."
+    const val STOPPED_TEXT =
+        "Voice stopped after 10 minutes. Tap the mic to continue."
+
+    fun shouldWarn(totalSamples: Long, alreadyWarned: Boolean): Boolean =
+        !alreadyWarned && totalSamples >= WARN_AFTER_SAMPLES &&
+            totalSamples < MAX_SAMPLES
+
+    fun shouldStop(totalSamples: Long): Boolean =
+        totalSamples >= MAX_SAMPLES
+}

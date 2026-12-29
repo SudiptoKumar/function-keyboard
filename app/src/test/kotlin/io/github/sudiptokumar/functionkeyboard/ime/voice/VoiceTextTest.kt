@@ -51,4 +51,17 @@ class VoiceTextTest : FunSpec({
         VoiceText.prepare(listOf("It works."), '।') shouldBe " It works."
         VoiceText.prepare(listOf("কাজ হচ্ছে।"), '.') shouldBe " কাজ হচ্ছে।"
     }
+
+    test("gate4: Bangla vowel sign ending still gets next segment space") {
+        // "কাজে" ends with the vowel sign ে, "কাজ্" with virama:
+        // neither is a letter, both end a word.
+        VoiceText.prepare(listOf("এখন ঠিক আছে।"), 'ে') shouldBe
+            " এখন ঠিক আছে।"
+        VoiceText.prepare(listOf("এখন"), '্') shouldBe " এখন"
+        VoiceText.prepare(listOf("अब ठीक है।"), 'े') shouldBe
+            " अब ठीक है।"
+        // A segment starting with a vowel sign attaches, no space.
+        VoiceText.prepare(listOf("ে"), 'জ') shouldBe "ে"
+        VoiceText.prepare(listOf("ামি"), 'আ') shouldBe "ামি"
+    }
 })

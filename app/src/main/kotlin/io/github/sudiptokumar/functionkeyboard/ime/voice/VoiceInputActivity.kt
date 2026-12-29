@@ -42,15 +42,33 @@ object VoiceText {
         // A segment that itself starts with closing punctuation
         // (including the Bangla danda) attaches to the text before
         // it, never after a space: "কাজ হচ্ছে।" stays one sentence.
-        if (text.first() in ".,!?;:%)]}।") return text
+        // Same for a segment starting with a combining mark: a
+        // Bangla/Hindi vowel sign belongs to the letter before it.
+        if (text.first() in ".,!?;:%)]}।" ||
+            text.first().isCombiningMark()
+        ) {
+            return text
+        }
+        // A word ending in a vowel sign or virama ("কাজে", "কাজ্")
+        // is still a word: the next segment needs its space, or
+        // the sentences merge into one broken word. Combining
+        // marks are not letters, so isLetterOrDigit alone misses
+        // exactly the Bangla/Hindi case.
         val needsSpace = charBeforeCursor != null && (
             charBeforeCursor.isLetterOrDigit() ||
+                charBeforeCursor.isCombiningMark() ||
                 charBeforeCursor in ".,!?;:%)]}।" ||
                 charBeforeCursor.category == CharCategory.SURROGATE
             )
         return if (needsSpace) " $text" else text
     }
 }
+
+/** Bangla/Hindi vowel signs, virama, nukta and other combining marks. */
+internal fun Char.isCombiningMark(): Boolean =
+    category == CharCategory.NON_SPACING_MARK ||
+        category == CharCategory.SPACING_MARK ||
+        category == CharCategory.COMBINING_SPACING_MARK
 
 /**
  * Karn v1.2.3: "Voice not working it's ok?" — it was not.

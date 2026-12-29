@@ -89,10 +89,18 @@ fun VoiceListeningBar(
                 }
                 SnyggText(
                     elementName = FlorisImeUi.SmartbarCandidateWordText.elementName,
-                    text = state.partialText.ifBlank { "Listening… $languageName" },
+                    // Plain ten-minute warning replaces the partial
+                    // in the bar; the partial itself stays composing
+                    // in the field.
+                    text = state.notice
+                        ?: state.partialText.ifBlank {
+                            "Listening… $languageName"
+                        },
                     modifier = Modifier.weight(1f),
                 )
-                if (languageName.isNotBlank() && state.partialText.isNotBlank()) {
+                if (state.notice == null && languageName.isNotBlank() &&
+                    state.partialText.isNotBlank()
+                ) {
                     SnyggText(
                         elementName = FlorisImeUi.SmartbarCandidateWordText.elementName,
                         text = languageName,

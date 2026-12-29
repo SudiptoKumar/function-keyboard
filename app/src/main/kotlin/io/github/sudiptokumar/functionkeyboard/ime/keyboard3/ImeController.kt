@@ -67,6 +67,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTypingInterrupt
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
 import kotlinx.coroutines.CoroutineScope
@@ -138,6 +139,17 @@ class ImeController(
      * own commit and are ignored; a selection outside it is a real move.
      */
     private var pendingCommitRange: IntRange? = null
+
+    /**
+     * Typing-while-listening guard for the active dictation
+     * session, run inside the current update scope before any
+     * manual key edits the field: commits the visible composing
+     * partial as the finished tail and cancels dictation, so a
+     * typed key can never corrupt the partial (or be corrupted
+     * by the next partial replacing it). Null when not dictating.
+     */
+    private var voiceTypingInterrupt:
+        (UpdateImeStateScope.() -> Unit)? = null
 
     private data class LastAutocorrect(
         val originalWord: String,
@@ -452,7 +464,29 @@ class ImeController(
             return offset == 0 || surroundingText.textBefore.length > 8
         }
 
+        /**
+         * Runs the typing-while-listening guard once, unless the
+         * key is the mic (stop) or hide, which keep their meaning.
+         */
+        private fun interruptVoiceForTyping(isMicOrHide: Boolean = false) {
+            val handler = voiceTypingInterrupt ?: return
+            val action = VoiceTypingInterrupt.decide(
+                voiceActive = true, isMicOrHide = isMicOrHide,
+            )
+            if (action ==
+                VoiceTypingInterrupt.Action.COMMIT_PARTIAL_AND_CANCEL
+            ) {
+                voiceTypingInterrupt = null
+                handler()
+            }
+        }
+
         override fun emit(value: K3StringOrDescriptor) {
+            interruptVoiceForTyping(
+                isMicOrHide = value is K3Descriptor &&
+                    (value == ImeActions.ExternalVoiceInput ||
+                        value == ImeActions.HideImeWindow),
+            )
             val interceptor = emitInterceptor.load()
             if (interceptor != null) {
                 interceptor.onEmit(value)
@@ -471,6 +505,7 @@ class ImeController(
          * sticky state (see [onModifierKeyTap]) and are ignored here.
          */
         fun dispatchFunctionKey(key: FunctionKey) {
+            interruptVoiceForTyping()
             val insertText = key.insertText
             if (insertText != null) {
                 // Macro preset key: insert its text verbatim. Sticky
@@ -500,6 +535,7 @@ class ImeController(
          * fields, mirroring [tryHandleStickyModifierChar].
          */
         fun dispatchCustomMacro(macro: CustomMacro) {
+            interruptVoiceForTyping()
             val plan = macro.dispatchPlan()
             if (plan.isEmpty()) return
             stickyModifiers.consumeOneShots()
@@ -694,6 +730,7 @@ class ImeController(
         }
 
         override fun emitText(value: K3String) {
+            interruptVoiceForTyping()
             val separator = SEPARATORS_BY_K3_STRING[value]
             if (separator != null && tryAutocorrect(separator)) {
                 requestSuggestions()
@@ -892,40 +929,87 @@ class ImeController(
             var segmentCharBefore = state.editor
                 .getSurroundingText(1, 0).textBefore.lastOrNull()
             var composingShown = false
+            var lastPartial = ""
 
             fun discardComposing() {
+                voiceTypingInterrupt = null
                 if (!composingShown) return
                 composingShown = false
+                lastPartial = ""
                 updateStateBlocking {
                     state.editor.discardVoiceComposingText()
                 }
             }
 
-            fun commitSegment(text: String) {
+            // Commit core, run inside a caller-provided update
+            // scope so the typing guard can use the scope it is
+            // already in instead of nesting updateStateBlocking.
+            fun UpdateImeStateScope.commitSegmentCore(text: String) {
                 if (text.isBlank()) {
-                    discardComposing()
+                    if (composingShown) {
+                        composingShown = false
+                        lastPartial = ""
+                        state.editor.discardVoiceComposingText()
+                    }
                     return
                 }
-                updateStateBlocking {
-                    // Commit only into the exact field dictation
-                    // started in, never a switched-to/password field.
-                    if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
-                        return@updateStateBlocking
-                    }
-                    val prepared = VoiceText.prepare(
-                        listOf(text), segmentCharBefore,
-                    ) ?: return@updateStateBlocking
-                    // commitText replaces the composing partial, so
-                    // the segment lands exactly once.
-                    state.editor.commitVoiceText(prepared)
-                    composingShown = false
-                    segmentCursor += prepared.length
-                    segmentCharBefore = prepared.lastOrNull()
-                    resetContent(
-                        K3TextRange(segmentCursor, segmentCursor),
-                        state.editor.getSurroundingText(50, 10),
-                    )
+                // Commit only into the exact field dictation
+                // started in, never a switched-to/password field.
+                if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
+                    return
                 }
+                val prepared = VoiceText.prepare(
+                    listOf(text), segmentCharBefore,
+                ) ?: return
+                // commitText replaces the composing partial, so
+                // the segment lands exactly once.
+                state.editor.commitVoiceText(prepared)
+                composingShown = false
+                lastPartial = ""
+                segmentCursor += prepared.length
+                segmentCharBefore = prepared.lastOrNull()
+                resetContent(
+                    K3TextRange(segmentCursor, segmentCursor),
+                    state.editor.getSurroundingText(50, 10),
+                )
+            }
+
+            fun commitSegment(text: String) {
+                updateStateBlocking { commitSegmentCore(text) }
+            }
+
+            fun commitFinal(text: String) {
+                voiceTypingInterrupt = null
+                commitSegment(text)
+            }
+
+            // Stop-then-hide: stop was tapped, then the keyboard
+            // hid before the finish pass delivered. Commit the
+            // visible partial synchronously, exactly once; the
+            // manager cancels the session right after, so no
+            // second delivery can follow.
+            fun finalizeStoppedTail() {
+                voiceTypingInterrupt = null
+                if (composingShown && lastPartial.isNotBlank()) {
+                    commitSegment(lastPartial)
+                } else if (composingShown) {
+                    discardComposing()
+                }
+            }
+
+            // Typing while listening: commit the visible partial,
+            // cancel dictation, then the typed key proceeds in
+            // the same scope. composingShown is already false
+            // when cancel notifies discard, so nothing is removed.
+            voiceTypingInterrupt = {
+                if (composingShown && lastPartial.isNotBlank()) {
+                    commitSegmentCore(lastPartial)
+                } else if (composingShown) {
+                    composingShown = false
+                    lastPartial = ""
+                    state.editor.discardVoiceComposingText()
+                }
+                OfflineVoiceManager.cancelSession()
             }
 
             val onPartial: (String) -> Unit = { text ->
@@ -939,17 +1023,28 @@ class ImeController(
                     if (prepared == null) {
                         if (composingShown) {
                             composingShown = false
+                            lastPartial = ""
                             state.editor.discardVoiceComposingText()
                         }
                     } else {
                         state.editor.setVoiceComposingText(prepared)
                         composingShown = true
+                        lastPartial = text
                     }
                 }
             }
             val onError: (String) -> Unit = { message ->
                 discardComposing()
                 OfflineVoiceManager.showError(message)
+            }
+            // A session that never starts (permission/pack check
+            // in the manager) must not leave the typing guard set.
+            fun clearGuardIfIdle() {
+                if (OfflineVoiceManager.state.value
+                    is OfflineVoiceManager.State.Error
+                ) {
+                    voiceTypingInterrupt = null
+                }
             }
             if (isBundle) {
                 OfflineVoiceManager.startBundle(
@@ -958,20 +1053,24 @@ class ImeController(
                         ?.primaryLocale?.base?.language,
                     onPartial = onPartial,
                     onSegment = ::commitSegment,
-                    onFinal = ::commitSegment,
+                    onFinal = ::commitFinal,
                     onCancelled = ::discardComposing,
                     onError = onError,
+                    onFinalize = ::finalizeStoppedTail,
                 )
+                clearGuardIfIdle()
             } else {
                 OfflineVoiceManager.start(
                     context = context,
                     model = selected!!,
                     onPartial = onPartial,
                     onSegment = ::commitSegment,
-                    onFinal = ::commitSegment,
+                    onFinal = ::commitFinal,
                     onCancelled = ::discardComposing,
                     onError = onError,
+                    onFinalize = ::finalizeStoppedTail,
                 )
+                clearGuardIfIdle()
             }
         }
 
@@ -1176,6 +1275,7 @@ class ImeController(
         }
 
         override fun emitBackspace() {
+            interruptVoiceForTyping()
             val info = state.editor.info
             if (info.isRawInputEditor) {
                 lastAutocorrect = null
@@ -1213,6 +1313,7 @@ class ImeController(
         }
 
         fun emitForwardDelete() {
+            interruptVoiceForTyping()
             val info = state.editor.info
             if (info.isRawInputEditor) {
                 state.editor.sendDownUpKeyEvent(KeyEvent.KEYCODE_FORWARD_DEL)
@@ -1252,6 +1353,7 @@ class ImeController(
         }
 
         override fun emitEnter() {
+            interruptVoiceForTyping()
             val info = state.editor.info
             val isShiftPressed = false // TODO inputEventDispatcher.isPressed(KeyCode.SHIFT)
             if (info.imeOptions.flagNoEnterAction || info.inputAttributes.flagTextMultiLine && isShiftPressed) {
@@ -1286,6 +1388,7 @@ class ImeController(
         }
 
         fun emitCandidate(candidate: SuggestionCandidate) {
+            interruptVoiceForTyping()
 //            scope.launch {
 //                candidate.sourceProvider?.notifySuggestionAccepted(subtypeManager.activeSubtype, candidate)
 //            }
@@ -1296,6 +1399,7 @@ class ImeController(
         }
 
         fun emitClipboardItem(item: ClipboardItem?): Boolean {
+            interruptVoiceForTyping()
             return item != null && when (item.type) {
                 ItemType.TEXT -> {
                     val text = item.text?.asK3String()
@@ -1319,6 +1423,7 @@ class ImeController(
         }
 
         fun emitCompletion(candidate: SuggestionCandidate): Boolean {
+            interruptVoiceForTyping()
             val text = candidate.text.toString()
             if (text.isEmpty() || state.editor.info.isRawInputEditor) return false
             if (!state.content.selection.isCollapsed()) return false

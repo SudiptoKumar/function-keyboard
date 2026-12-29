@@ -132,8 +132,13 @@ streams words live while you speak, with punctuation and
 capitalization. Bangla and English are listed first; multi-language
 packs detect the spoken language on your phone.
 
-- Bangla (35.8 MB) and English + Spanish + Italian + Portuguese
-  (32.2 MB) first
+- Recommended first: **English + Bangla + Hindi** as one download
+  (99.9 MB with helpers installed), also speaking Spanish, Italian,
+  Portuguese, Marathi and Urdu; dictation detects the spoken
+  language again for every sentence, so switching languages
+  mid-session works. Words appear live in the field and each
+  sentence inserts itself after a short pause. Voice stops by
+  itself after 10 minutes, with a warning one minute before
 - Also: Arabic, Hindi + Marathi + Urdu, Tamil + Telugu + Kannada +
   Malayalam, Gujarati + Bangla + Punjabi + Sinhala + Odia + Assamese,
   French + German, Russian/Ukrainian, Mandarin Chinese, Cantonese,

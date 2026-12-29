@@ -492,10 +492,13 @@ fun VoiceScreen() {
                 installedIds = ids
                 helpersInstalled = helpers
             }
-            // Bundle member packs live only in the featured section
-            // above, never as separate messy rows below.
-            val ordered = VoiceCatalog.displayOrder(installedIds, searchQuery)
-                .filter { it.id !in VoiceCatalog.featuredBundlePackIds }
+            // Bundle member packs live in the featured section
+            // above, never as separate messy rows below, except a
+            // search for an extra pack language (Spanish, Urdu...)
+            // shows that pack row so nothing is hidden.
+            val ordered = VoiceCatalog.visibleModels(
+                installedIds, searchQuery,
+            )
             val installedModels = ordered.filter { it.id in installedIds }
             val availableModels = ordered.filter { it.id !in installedIds }
 
@@ -636,7 +639,9 @@ fun VoiceScreen() {
                     icon = Icons.Default.KeyboardVoice,
                     title = stringRes(R.string.pref__voice__test__label),
                     summary = when {
-                        listening -> testPartial.ifBlank {
+                        listening -> (voiceState as?
+                            OfflineVoiceManager.State.Listening)
+                            ?.notice ?: testPartial.ifBlank {
                             stringRes(R.string.pref__voice__test_listening)
                         }
                         testText != null -> testText
@@ -710,6 +715,14 @@ fun VoiceScreen() {
                             testText = message
                             testPartial = ""
                         }
+                        // Stop-then-leave: the visible partial is
+                        // the finished tail, kept exactly once.
+                        val onTestFinalize: () -> Unit = {
+                            testAccumulated = testPartial
+                            testText = testAccumulated
+                                .ifBlank { "(nothing heard)" }
+                            testPartial = ""
+                        }
                         if (bundleReady) {
                             OfflineVoiceManager.startBundle(
                                 context = context,
@@ -721,6 +734,7 @@ fun VoiceScreen() {
                                     testPartial = testAccumulated
                                 },
                                 onError = onTestError,
+                                onFinalize = onTestFinalize,
                             )
                         } else {
                             OfflineVoiceManager.start(
@@ -733,6 +747,7 @@ fun VoiceScreen() {
                                     testPartial = testAccumulated
                                 },
                                 onError = onTestError,
+                                onFinalize = onTestFinalize,
                             )
                         }
                     },
@@ -908,6 +923,10 @@ private fun FeaturedBundleSection(
                             partlyInstalled -> "Partly installed · $sizeLabel"
                             else -> sizeLabel
                         },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        VoiceCatalog.FEATURED_BUNDLE_ALSO_TEXT,
                         style = MaterialTheme.typography.bodySmall,
                     )
                     if (progress != null) {

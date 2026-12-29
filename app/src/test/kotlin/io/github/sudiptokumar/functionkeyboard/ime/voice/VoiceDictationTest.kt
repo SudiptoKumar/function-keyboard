@@ -191,4 +191,114 @@ class VoiceDictationTest : FunSpec({
         field shouldBe "কাজ হচ্ছে। এখন ঠিক আছে। It works now."
         tracker.deliveredSegments shouldBe 3
     }
+
+    test("gate4: typing while listening commits partial, mic and hide keep meaning") {
+        VoiceTypingInterrupt.decide(true, isMicOrHide = false) shouldBe
+            VoiceTypingInterrupt.Action.COMMIT_PARTIAL_AND_CANCEL
+        VoiceTypingInterrupt.decide(true, isMicOrHide = true) shouldBe
+            VoiceTypingInterrupt.Action.ALLOW
+        VoiceTypingInterrupt.decide(false, isMicOrHide = false) shouldBe
+            VoiceTypingInterrupt.Action.ALLOW
+        // Field assembly: partial committed once, typed key after it,
+        // a late dictation tail can never replace the typed text.
+        val tracker = VoiceSegmentTracker()
+        tracker.onPartial("কাজ হচ্ছে")
+        val committed = tracker.onStop("কাজ হচ্ছে")
+        committed shouldBe "কাজ হচ্ছে"
+        tracker.onStop("কাজ হচ্ছে আরো") shouldBe null
+        (committed + "x") shouldBe "কাজ হচ্ছেx"
+    }
+
+    test("gate4: stop-then-hide finalizes tail, plain cancel discards") {
+        VoiceCancelDecision.decide(
+            stopRequested = true, cancelled = false,
+            alreadyNotified = false,
+        ) shouldBe VoiceCancelDecision.Action.FINALIZE_TAIL
+        VoiceCancelDecision.decide(
+            stopRequested = false, cancelled = false,
+            alreadyNotified = false,
+        ) shouldBe VoiceCancelDecision.Action.DISCARD_PARTIAL
+        VoiceCancelDecision.decide(
+            stopRequested = true, cancelled = true,
+            alreadyNotified = false,
+        ) shouldBe VoiceCancelDecision.Action.DISCARD_PARTIAL
+        VoiceCancelDecision.decide(
+            stopRequested = true, cancelled = false,
+            alreadyNotified = true,
+        ) shouldBe VoiceCancelDecision.Action.NONE
+    }
+
+    test("gate4: short utterance detects on silence or stop, not 3 seconds") {
+        // One second spoken, one second quiet: detect now.
+        VoiceLidBuffer.shouldDetect(
+            bufferedSamples = 32000, speechSeen = true,
+            silenceChunks = 10, stopRequested = false,
+            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+        ) shouldBe true
+        VoiceLidBuffer.isFinalAttempt(32000, true, 10, false) shouldBe true
+        // Stop after half a second: detect on what was spoken.
+        VoiceLidBuffer.shouldDetect(
+            bufferedSamples = 8000, speechSeen = true,
+            silenceChunks = 0, stopRequested = true,
+            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+        ) shouldBe true
+        // Still speaking at one second: keep buffering.
+        VoiceLidBuffer.shouldDetect(
+            bufferedSamples = 16000, speechSeen = true,
+            silenceChunks = 0, stopRequested = false,
+            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+        ) shouldBe false
+        // Nothing buffered: nothing to detect.
+        VoiceLidBuffer.shouldDetect(
+            bufferedSamples = 0, speechSeen = false,
+            silenceChunks = 0, stopRequested = true,
+            nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES,
+        ) shouldBe false
+        // Best guess above chance saves the short utterance.
+        val candidates = VoiceCatalog.featuredBundleAllLanguages
+        LidResult.bestForShortUtterance(
+            LidResult("bn", 0.40f), candidates,
+        ) shouldBe "bn"
+        LidResult.bestForShortUtterance(
+            LidResult("bn", 0.10f), candidates,
+        ) shouldBe null
+        LidResult.bestForShortUtterance(
+            LidResult("fr", 0.90f), candidates,
+        ) shouldBe null
+    }
+
+    test("gate4: bundle language re-detected per utterance, never locked") {
+        val candidates = VoiceCatalog.featuredBundleAllLanguages
+        // Bangla keyboard: first utterance direct, then detection
+        // every utterance so English/Hindi switches work.
+        VoiceUtterancePlanner.bundlePlan(0, "bn", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Direct("bn")
+        VoiceUtterancePlanner.bundlePlan(1, "bn", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(candidates)
+        VoiceUtterancePlanner.bundlePlan(2, "bn", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(candidates)
+        // English keyboard detects from the first utterance.
+        VoiceUtterancePlanner.bundlePlan(0, "en", candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(candidates)
+        VoiceUtterancePlanner.bundlePlan(0, null, candidates) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(candidates)
+        // Multi-language pack re-detects; single pack is direct.
+        VoiceUtterancePlanner.singlePlan(listOf("en", "es")) shouldBe
+            VoiceUtterancePlanner.Plan.Detect(listOf("en", "es"))
+        VoiceUtterancePlanner.singlePlan(listOf("bn")) shouldBe
+            VoiceUtterancePlanner.Plan.Direct("bn")
+    }
+
+    test("gate4: ten minute limit warns at nine and stops at ten") {
+        val nine = VoiceSessionLimit.WARN_AFTER_SAMPLES
+        val ten = VoiceSessionLimit.MAX_SAMPLES
+        VoiceSessionLimit.shouldWarn(nine - 1, false) shouldBe false
+        VoiceSessionLimit.shouldWarn(nine, false) shouldBe true
+        VoiceSessionLimit.shouldWarn(nine, true) shouldBe false
+        VoiceSessionLimit.shouldWarn(ten, false) shouldBe false
+        VoiceSessionLimit.shouldStop(ten - 1) shouldBe false
+        VoiceSessionLimit.shouldStop(ten) shouldBe true
+        VoiceSessionLimit.WARNING_TEXT.contains("1 minute") shouldBe true
+        VoiceSessionLimit.STOPPED_TEXT.contains("10 minutes") shouldBe true
+    }
 })

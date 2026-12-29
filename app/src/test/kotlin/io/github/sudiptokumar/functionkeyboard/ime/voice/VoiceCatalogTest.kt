@@ -462,4 +462,51 @@ class VoiceCatalogTest : FunSpec({
         VoiceCatalog.featuredBundleMatches("Arabic") shouldBe false
         VoiceCatalog.featuredBundleMatches("zzz") shouldBe false
     }
+
+    test("gate4: extra bundle languages are never hidden") {
+        VoiceCatalog.featuredBundleExtraLanguages shouldBe
+            listOf("es", "it", "pt", "mr", "ur")
+        VoiceCatalog.featuredBundleAllLanguages shouldBe
+            listOf("en", "es", "it", "pt", "bn", "hi", "mr", "ur")
+        // Every bundle language maps to a pack that really speaks it.
+        for (code in VoiceCatalog.featuredBundleAllLanguages) {
+            (code in VoiceCatalog.featuredBundlePackFor(code)!!
+                .languageCodes) shouldBe true
+        }
+        VoiceCatalog.featuredBundlePackFor("es")?.id shouldBe "en-es-it-pt"
+        VoiceCatalog.featuredBundlePackFor("ur")?.id shouldBe "hi-mr-ur"
+        // Featured section answers extra-language searches.
+        for (query in listOf(
+            "Spanish", "Italian", "Portuguese", "Marathi", "Urdu",
+            "es", "it", "pt", "mr", "ur", "اردو", "मराठी",
+        )) {
+            VoiceCatalog.featuredBundleMatches(query) shouldBe true
+        }
+        // Plain list stays clean: no bundle pack rows.
+        val plain = VoiceCatalog.visibleModels(emptySet()).map { it.id }
+        plain.contains("en-es-it-pt") shouldBe false
+        plain.contains("bn") shouldBe false
+        plain.contains("hi-mr-ur") shouldBe false
+        // Extra-language search shows that pack row, selectable alone.
+        VoiceCatalog.visibleModels(emptySet(), "Spanish")
+            .map { it.id } shouldBe listOf("en-es-it-pt")
+        VoiceCatalog.visibleModels(emptySet(), "Urdu")
+            .map { it.id } shouldBe listOf("hi-mr-ur")
+        VoiceCatalog.visibleModels(emptySet(), "ur")
+            .map { it.id } shouldBe listOf("hi-mr-ur")
+        // Main-language search is answered by the featured section.
+        VoiceCatalog.visibleModels(emptySet(), "Hindi")
+            .map { it.id } shouldBe emptyList()
+        VoiceCatalog.FEATURED_BUNDLE_ALSO_TEXT
+            .contains("Urdu") shouldBe true
+    }
+
+    test("gate4: joinWords attaches vowel sign and danda words") {
+        fun w(text: String) = TinyAsrEvents.Word(text)
+        TinyAsrEvents.joinWords(listOf(w("কাজ"), w("ে"))) shouldBe "কাজে"
+        TinyAsrEvents.joinWords(
+            listOf(w("কাজ"), w("হচ্ছে"), w("।")),
+        ) shouldBe "কাজ হচ্ছে।"
+        TinyAsrEvents.joinWords(listOf(w("काम"), w("े"))) shouldBe "कामे"
+    }
 })

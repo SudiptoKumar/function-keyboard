@@ -710,15 +710,27 @@ object VoiceCatalog {
     val featuredBundlePackIds: List<String> =
         listOf("en-es-it-pt", "bn", "hi-mr-ur")
 
+    /**
+     * The bundle packs also speak these languages. They are not
+     * hidden: the featured row says so, search finds them, their
+     * pack row appears for those searches, and bundle dictation
+     * language-detects them per utterance like the main three.
+     */
+    val featuredBundleExtraLanguages: List<String> =
+        listOf("es", "it", "pt", "mr", "ur")
+    const val FEATURED_BUNDLE_ALSO_TEXT =
+        "Also Spanish, Italian, Portuguese, Marathi, Urdu"
+    val featuredBundleAllLanguages: List<String> =
+        listOf("en", "es", "it", "pt", "bn", "hi", "mr", "ur")
+
     fun featuredBundleModels(): List<VoiceLanguageModel> =
         featuredBundlePackIds.mapNotNull { byId(it) }
 
     /** Pack that speaks [code] inside the bundle, or null. */
-    fun featuredBundlePackFor(code: String): VoiceLanguageModel? {
-        val index = featuredBundleLanguages.indexOf(code.lowercase())
-        if (index < 0) return null
-        return byId(featuredBundlePackIds[index])
-    }
+    fun featuredBundlePackFor(code: String): VoiceLanguageModel? =
+        featuredBundleModels().firstOrNull {
+            code.lowercase() in it.languageCodes
+        }
 
     /** Total download size; helpers count only when not installed. */
     fun featuredBundleTotalBytes(helpersInstalled: Boolean): Long =
@@ -768,17 +780,56 @@ object VoiceCatalog {
         return (done / total).toFloat().coerceIn(0f, 1f)
     }
 
-    /** The featured section answers searches for its three languages. */
+    /**
+     * The featured section answers searches for its three main
+     * languages and for the extra languages its packs also speak,
+     * so Spanish/Marathi/Urdu searches never come up empty.
+     */
     fun featuredBundleMatches(query: String): Boolean {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return true
         val haystacks = listOf(
             FEATURED_BUNDLE_TITLE.lowercase(),
+            FEATURED_BUNDLE_ALSO_TEXT.lowercase(),
             "english", "bangla", "bengali", "hindi",
+            "spanish", "italian", "portuguese", "marathi", "urdu",
             "বাংলা", "हिन्दी", "हिंदी",
-        ) + featuredBundleLanguages
+            "español", "italiano", "português", "मराठी", "اردو",
+        ) + featuredBundleAllLanguages
         return haystacks.any { it.contains(q) || q == it }
     }
+
+    /**
+     * Rows shown under the featured section. Bundle packs stay out
+     * of the plain list (one clean featured section, no duplicate
+     * messy rows), except when the search names an extra language
+     * only that pack speaks: searching Urdu shows the Hindi +
+     * Marathi + Urdu pack row, selectable on its own.
+     */
+    fun visibleModels(
+        installedIds: Set<String>,
+        query: String = "",
+    ): List<VoiceLanguageModel> {
+        val q = query.trim().lowercase()
+        return displayOrder(installedIds, query).filter { model ->
+            model.id !in featuredBundlePackIds ||
+                (q.isNotEmpty() && model.languageCodes.any { code ->
+                    code in featuredBundleExtraLanguages &&
+                        (code.startsWith(q) ||
+                            extraLanguageNames[code]?.any {
+                                it.contains(q)
+                            } == true)
+                })
+        }
+    }
+
+    private val extraLanguageNames: Map<String, List<String>> = mapOf(
+        "es" to listOf("spanish", "español"),
+        "it" to listOf("italian", "italiano"),
+        "pt" to listOf("portuguese", "português"),
+        "mr" to listOf("marathi", "मराठी"),
+        "ur" to listOf("urdu", "اردو"),
+    )
 
     /**
      * Maps a v1.4.2 selected language id (for example "hi", "en") to the
