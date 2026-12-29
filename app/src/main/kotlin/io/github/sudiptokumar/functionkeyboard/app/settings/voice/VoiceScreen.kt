@@ -47,7 +47,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,14 +70,13 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceLanguageModel
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDownloadManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -104,7 +102,6 @@ fun VoiceScreen() {
     var micGranted by remember { mutableStateOf(OfflineVoiceManager.hasMicPermission(context)) }
     var showExplain by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
-    var downloadError by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var deleteTarget by remember { mutableStateOf<VoiceLanguageModel?>(null) }
     var deleteBundleModels by remember {
@@ -114,9 +111,22 @@ fun VoiceScreen() {
     var testPartial by remember { mutableStateOf("") }
     var testAccumulated by remember { mutableStateOf("") }
 
-    val downloadJobs = remember { mutableStateMapOf<String, Job>() }
-    val downloadProgress = remember { mutableStateMapOf<String, Float>() }
-    val verifying = remember { mutableStateMapOf<String, Boolean>() }
+    // Download jobs live in VoiceDownloadManager (application
+    // scope): rotation or leaving this screen does not kill them,
+    // and this screen simply re-collects their progress.
+    val downloadEntries by VoiceDownloadManager.entries.collectAsState()
+    val downloadRevision by VoiceDownloadManager.revision.collectAsState()
+    val downloadError by VoiceDownloadManager.error.collectAsState()
+    val downloadProgress = downloadEntries.mapValues { it.value.progress }
+    val verifying = downloadEntries.mapValues { it.value.verifying }
+    LaunchedEffect(downloadRevision) {
+        if (downloadRevision > 0) refreshTick++
+    }
+    LaunchedEffect(Unit) {
+        VoiceDownloadManager.events.collect { message ->
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+        }
+    }
 
     val micLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -158,7 +168,6 @@ fun VoiceScreen() {
     }
 
     val onDownload: (VoiceLanguageModel) -> Unit = download@{ model ->
-        if (downloadJobs.containsKey(model.packId)) return@download
         if (wifiOnly && !VoiceModelDownloader.isOnWifi(context)) {
             Toast.makeText(
                 context,
@@ -167,91 +176,29 @@ fun VoiceScreen() {
             ).show()
             return@download
         }
-        downloadProgress[model.packId] = 0f
-        lateinit var job: Job
-        job = scope.launch {
-            try {
-                // Shared helper models (VAD, language ID, paragraph)
-                // download once, with the first pack.
-                if (!VoiceModelStore.helpersInstalled(context)) {
-                    VoiceModelDownloader.downloadFiles(
-                        files = VoiceCatalog.helperFiles,
-                        targetDir = VoiceModelStore.helpersDir(context),
-                        shouldContinue = {
-                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
-                        },
-                    ) { progress ->
-                        when (progress) {
-                            is VoiceModelDownloader.Progress.Downloading -> {
-                                verifying[model.packId] = false
-                                downloadProgress[model.packId] = progress.fraction * 0.15f
-                            }
-                            VoiceModelDownloader.Progress.Verifying -> {
-                                verifying[model.packId] = true
-                            }
-                        }
-                    }
-                }
-                VoiceModelDownloader.download(
-                    model = model,
-                    targetDir = VoiceModelStore.modelDir(context, model),
-                    shouldContinue = {
-                        !wifiOnly || VoiceModelDownloader.isOnWifi(context)
-                    },
-                ) { progress ->
-                    when (progress) {
-                        is VoiceModelDownloader.Progress.Downloading -> {
-                            verifying[model.packId] = false
-                            downloadProgress[model.packId] = 0.15f + progress.fraction * 0.85f
-                        }
-                        VoiceModelDownloader.Progress.Verifying -> {
-                            verifying[model.packId] = true
-                        }
-                    }
-                }
-                prefs.voice.language.set(model.id)
-                Toast.makeText(
-                    context,
-                    "${model.englishName} voice installed",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            } catch (e: CancellationException) {
-                // User cancelled: no failure toast, no error row.
-                throw e
-            } catch (e: Exception) {
-                downloadError =
-                    "Download failed: ${e.message ?: "check connection and retry"}"
-                Toast.makeText(
-                    context,
-                    "Download failed: ${e.message ?: "check connection and retry"}",
-                    Toast.LENGTH_LONG,
-                ).show()
-            } finally {
-                // Only clean up our own entries: a restarted download for
-                // the same pack must not lose its progress/job to us.
-                if (downloadJobs[model.packId] === job) {
-                    downloadProgress.remove(model.packId)
-                    verifying.remove(model.packId)
-                    downloadJobs.remove(model.packId)
-                }
-                refreshTick++
-            }
+        val started = VoiceDownloadManager.startSingle(
+            context = context,
+            model = model,
+            wifiOnly = { prefs.voice.downloadWifiOnly.get() },
+            getSelection = { prefs.voice.language.get() },
+            setSelection = { prefs.voice.language.set(it) },
+        )
+        if (!started) {
+            Toast.makeText(
+                context,
+                "That voice is already downloading",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
-        downloadJobs[model.packId] = job
     }
     val onCancelDownload: (VoiceLanguageModel) -> Unit = { model ->
-        // Entries are removed by the job's finally once it has actually
-        // stopped, so an immediate restart cannot share its .part file.
-        downloadJobs[model.packId]?.cancel()
+        VoiceDownloadManager.cancel(model.packId)
     }
 
-    // Featured bundle: one Download button fetches the helpers (once)
-    // and every missing bundle pack in order, with one overall
-    // progress bar weighted by size. Already-installed packs are
-    // skipped, so a partly installed bundle only downloads the rest.
-    val onDownloadBundle: (Set<String>) -> Unit = downloadBundle@{ installedIds ->
-        val bundleKey = VoiceCatalog.FEATURED_BUNDLE_ID
-        if (downloadJobs.containsKey(bundleKey)) return@downloadBundle
+    // Featured bundle: one Download button fetches the helpers
+    // (once) and every missing bundle pack, in the application-
+    // scope manager so rotation cannot kill it.
+    val onDownloadBundle: (Set<String>) -> Unit = downloadBundle@{ _ ->
         if (wifiOnly && !VoiceModelDownloader.isOnWifi(context)) {
             Toast.makeText(
                 context,
@@ -260,93 +207,22 @@ fun VoiceScreen() {
             ).show()
             return@downloadBundle
         }
-        val missing = VoiceCatalog.featuredBundleMissing(installedIds)
-        if (missing.isEmpty()) return@downloadBundle
-        downloadProgress[bundleKey] =
-            VoiceCatalog.featuredBundleProgress(installedIds, emptyMap())
-        lateinit var job: Job
-        job = scope.launch {
-            try {
-                val helpersMissing = !VoiceModelStore.helpersInstalled(context)
-                val totalBytes = VoiceCatalog.featuredBundleTotalBytes(
-                    helpersInstalled = !helpersMissing,
-                ).toDouble()
-                var doneBytes = VoiceCatalog.featuredBundleModels()
-                    .filter { it.id in installedIds }
-                    .sumOf { it.totalBytes }.toDouble()
-                fun report(fraction: Float, currentBytes: Long) {
-                    verifying[bundleKey] = false
-                    downloadProgress[bundleKey] =
-                        ((doneBytes + fraction * currentBytes) / totalBytes)
-                            .toFloat().coerceIn(0f, 1f)
-                }
-                if (helpersMissing) {
-                    val helperBytes =
-                        VoiceCatalog.helperFiles.sumOf { it.sizeBytes }
-                    VoiceModelDownloader.downloadFiles(
-                        files = VoiceCatalog.helperFiles,
-                        targetDir = VoiceModelStore.helpersDir(context),
-                        shouldContinue = {
-                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
-                        },
-                    ) { progress ->
-                        when (progress) {
-                            is VoiceModelDownloader.Progress.Downloading ->
-                                report(progress.fraction, helperBytes)
-                            VoiceModelDownloader.Progress.Verifying ->
-                                verifying[bundleKey] = true
-                        }
-                    }
-                    doneBytes += helperBytes
-                }
-                for (model in missing) {
-                    VoiceModelDownloader.download(
-                        model = model,
-                        targetDir = VoiceModelStore.modelDir(context, model),
-                        shouldContinue = {
-                            !wifiOnly || VoiceModelDownloader.isOnWifi(context)
-                        },
-                    ) { progress ->
-                        when (progress) {
-                            is VoiceModelDownloader.Progress.Downloading ->
-                                report(progress.fraction, model.totalBytes)
-                            VoiceModelDownloader.Progress.Verifying ->
-                                verifying[bundleKey] = true
-                        }
-                    }
-                    doneBytes += model.totalBytes
-                    downloadProgress[bundleKey] =
-                        (doneBytes / totalBytes).toFloat().coerceIn(0f, 1f)
-                }
-                prefs.voice.language.set(VoiceCatalog.FEATURED_BUNDLE_ID)
-                Toast.makeText(
-                    context,
-                    "English + Bangla + Hindi voice installed",
-                    Toast.LENGTH_SHORT,
-                ).show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                downloadError =
-                    "Download failed: ${e.message ?: "check connection and retry"}"
-                Toast.makeText(
-                    context,
-                    "Download failed: ${e.message ?: "check connection and retry"}",
-                    Toast.LENGTH_LONG,
-                ).show()
-            } finally {
-                if (downloadJobs[bundleKey] === job) {
-                    downloadProgress.remove(bundleKey)
-                    verifying.remove(bundleKey)
-                    downloadJobs.remove(bundleKey)
-                }
-                refreshTick++
-            }
+        val started = VoiceDownloadManager.startBundle(
+            context = context,
+            wifiOnly = { prefs.voice.downloadWifiOnly.get() },
+            getSelection = { prefs.voice.language.get() },
+            setSelection = { prefs.voice.language.set(it) },
+        )
+        if (!started) {
+            Toast.makeText(
+                context,
+                "That voice is already downloading",
+                Toast.LENGTH_SHORT,
+            ).show()
         }
-        downloadJobs[bundleKey] = job
     }
     val onCancelBundleDownload: () -> Unit = {
-        downloadJobs[VoiceCatalog.FEATURED_BUNDLE_ID]?.cancel()
+        VoiceDownloadManager.cancel(VoiceCatalog.FEATURED_BUNDLE_ID)
     }
 
     deleteTarget?.let { target ->
@@ -361,13 +237,16 @@ fun VoiceScreen() {
             },
             confirmButton = {
                 Button(onClick = {
-                    OfflineVoiceManager.cancelSession()
                     deleteTarget = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            VoiceModelStore.delete(context, target)
-                        }
-                        refreshTick++
+                    if (!VoiceDownloadManager.deletePacks(
+                            context, listOf(target),
+                        )
+                    ) {
+                        Toast.makeText(
+                            context,
+                            "Wait for the download to finish first",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }) { Text("Delete") }
             },
@@ -389,13 +268,13 @@ fun VoiceScreen() {
             },
             confirmButton = {
                 Button(onClick = {
-                    OfflineVoiceManager.cancelSession()
                     deleteBundleModels = null
-                    scope.launch {
-                        withContext(Dispatchers.IO) {
-                            targets.forEach { VoiceModelStore.delete(context, it) }
-                        }
-                        refreshTick++
+                    if (!VoiceDownloadManager.deletePacks(context, targets)) {
+                        Toast.makeText(
+                            context,
+                            "Wait for the download to finish first",
+                            Toast.LENGTH_SHORT,
+                        ).show()
                     }
                 }) { Text("Delete") }
             },
@@ -605,7 +484,7 @@ fun VoiceScreen() {
                     Preference(
                         shapes = ListItemDefaults.segmentedShapes(0, 1),
                         title = err,
-                        onClick = { downloadError = null },
+                        onClick = { VoiceDownloadManager.clearError() },
                     )
                 }
             }
@@ -712,7 +591,9 @@ fun VoiceScreen() {
                             testPartial = ""
                         }
                         val onTestError: (String) -> Unit = { message ->
-                            testText = message
+                            // Keep the visible partial on error;
+                            // it is what the user just said.
+                            testText = testPartial.ifBlank { message }
                             testPartial = ""
                         }
                         // Stop-then-leave: the visible partial is

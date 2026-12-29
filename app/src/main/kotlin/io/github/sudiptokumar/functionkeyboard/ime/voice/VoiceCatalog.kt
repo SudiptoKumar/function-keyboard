@@ -16,6 +16,7 @@ package io.github.sudiptokumar.functionkeyboard.ime.voice
 
 import android.content.Context
 import java.io.File
+import java.text.Normalizer
 import java.util.Locale
 
 /** One downloadable model file, pinned by size and SHA-256. */
@@ -785,18 +786,41 @@ object VoiceCatalog {
      * languages and for the extra languages its packs also speak,
      * so Spanish/Marathi/Urdu searches never come up empty.
      */
+    /**
+     * Search normalization: lowercase, accents stripped ("espanol"
+     * finds "español", "portugues" finds "português"). Non-Latin
+     * scripts pass through unchanged apart from case.
+     */
+    fun normalizeSearch(text: String): String =
+        Normalizer.normalize(text.trim().lowercase(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+
+    /**
+     * Multi-word search: every word of the query must match some
+     * haystack, so "hindi urdu" and "bangla english" both work
+     * instead of demanding one exact substring.
+     */
+    fun searchMatches(query: String, haystacks: List<String>): Boolean {
+        val tokens = normalizeSearch(query)
+            .split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.isEmpty()) return true
+        val normalized = haystacks.map { normalizeSearch(it) }
+        return tokens.all { token ->
+            normalized.any { it.contains(token) }
+        }
+    }
+
     fun featuredBundleMatches(query: String): Boolean {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return true
+        if (query.isBlank()) return true
         val haystacks = listOf(
-            FEATURED_BUNDLE_TITLE.lowercase(),
-            FEATURED_BUNDLE_ALSO_TEXT.lowercase(),
+            FEATURED_BUNDLE_TITLE,
+            FEATURED_BUNDLE_ALSO_TEXT,
             "english", "bangla", "bengali", "hindi",
             "spanish", "italian", "portuguese", "marathi", "urdu",
             "বাংলা", "हिन्दी", "हिंदी",
             "español", "italiano", "português", "मराठी", "اردو",
         ) + featuredBundleAllLanguages
-        return haystacks.any { it.contains(q) || q == it }
+        return searchMatches(query, haystacks)
     }
 
     /**
@@ -810,15 +834,15 @@ object VoiceCatalog {
         installedIds: Set<String>,
         query: String = "",
     ): List<VoiceLanguageModel> {
-        val q = query.trim().lowercase()
+        val q = normalizeSearch(query)
         return displayOrder(installedIds, query).filter { model ->
             model.id !in featuredBundlePackIds ||
                 (q.isNotEmpty() && model.languageCodes.any { code ->
                     code in featuredBundleExtraLanguages &&
-                        (code.startsWith(q) ||
-                            extraLanguageNames[code]?.any {
-                                it.contains(q)
-                            } == true)
+                        searchMatches(
+                            query,
+                            listOf(code) + extraLanguageNames[code].orEmpty(),
+                        )
                 })
         }
     }
@@ -859,14 +883,15 @@ object VoiceCatalog {
         installedIds: Set<String>,
         query: String = "",
     ): List<VoiceLanguageModel> {
-        val q = query.trim().lowercase()
-        val filtered = if (q.isEmpty()) {
+        val filtered = if (query.isBlank()) {
             models
         } else {
-            models.filter {
-                it.englishName.lowercase().contains(q) ||
-                    it.nativeName.lowercase().contains(q) ||
-                    it.languageCodes.any { code -> code.startsWith(q) }
+            models.filter { model ->
+                searchMatches(
+                    query,
+                    listOf(model.englishName, model.nativeName) +
+                        model.languageCodes,
+                )
             }
         }
         fun rank(model: VoiceLanguageModel): Int = when (model.id) {

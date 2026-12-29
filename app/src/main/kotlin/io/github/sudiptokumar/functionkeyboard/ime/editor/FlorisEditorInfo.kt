@@ -21,7 +21,15 @@ import androidx.core.view.inputmethod.EditorInfoCompat
 import androidx.emoji2.text.EmojiCompat
 import org.k3lp.runtime.K3TextRange
 
-class FlorisEditorInfo private constructor(val base: EditorInfo) {
+class FlorisEditorInfo private constructor(
+    val base: EditorInfo,
+    /**
+     * Unique editor-session identity assigned by the IME service on
+     * start-input. Same package/field-id/input-type in a later
+     * session is a different field instance and gets a new id.
+     */
+    val sessionId: Long = 0L,
+) {
     val inputAttributes = InputAttributes.wrap(base.inputType)
 
     val imeOptions = ImeOptions.wrap(base.imeOptions)
@@ -51,6 +59,7 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
             fieldId = base.fieldId,
             inputType = base.inputType,
             isPassword = isPasswordEditor,
+            sessionId = sessionId,
         )
 
     val initialSelection: K3TextRange
@@ -123,6 +132,7 @@ class FlorisEditorInfo private constructor(val base: EditorInfo) {
     companion object {
         val Unspecified = FlorisEditorInfo(EditorInfo())
 
-        fun wrap(editorInfo: EditorInfo) = FlorisEditorInfo(editorInfo)
+        fun wrap(editorInfo: EditorInfo, sessionId: Long = 0L) =
+            FlorisEditorInfo(editorInfo, sessionId)
     }
 }

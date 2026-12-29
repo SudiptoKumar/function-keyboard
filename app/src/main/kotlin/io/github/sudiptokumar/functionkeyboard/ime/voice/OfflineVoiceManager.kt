@@ -21,10 +21,13 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +103,7 @@ internal object TinyAsrEvents {
             // never "কাজ ে".
             val attaches = word.join ||
                 word.text.firstOrNull()?.let {
-                    it.isCombiningMark() || it in ".,!?;:%)]}।"
+                    it.isCombiningMark() || it in ".,!?;:%)]}।،؟؛。！？、"
                 } == true
             if (out.isNotEmpty() && !attaches) out.append(' ')
             out.append(word.text)
@@ -409,9 +412,18 @@ data class VoiceEditorToken(
     val fieldId: Int,
     val inputType: Int,
     val isPassword: Boolean,
+    /**
+     * Unique editor-session identity, incremented by the IME service
+     * on every new start-input (gate round 2). Package + field id +
+     * input type collide when the same app reuses a field id for a
+     * different field instance; the session id never does. Zero
+     * means "no real editor" and can never receive dictation.
+     */
+    val sessionId: Long = 0L,
 ) {
     fun canCommitInto(current: VoiceEditorToken): Boolean =
         !isPassword && !current.isPassword &&
+            sessionId != 0L && sessionId == current.sessionId &&
             packageName == current.packageName &&
             fieldId == current.fieldId &&
             inputType == current.inputType
@@ -460,6 +472,18 @@ object OfflineVoiceManager {
         @Volatile var cancelled = false
         @Volatile var recorder: AudioRecord? = null
         @Volatile var cancelNotified = false
+
+        /**
+         * Stop was requested, then the keyboard hid or the field
+         * switched: the visible partial was finalized synchronously
+         * and decoding of the buffered tail continues detached.
+         * The tail is delivered only into the same editor session;
+         * it is never cancelled away (short utterances whose audio
+         * was still buffered must not be lost) and never committed
+         * into a different field.
+         */
+        @Volatile var detachedFinalize = false
+        @Volatile var finished = false
 
         fun requestStop() {
             stopRequested = true
@@ -581,15 +605,23 @@ object OfflineVoiceManager {
         val gen = generation.incrementAndGet()
         val previousControl = currentControl
         // A superseded session discards its composing text, unless
-        // stop was already requested: then its tail finalizes.
-        previousControl?.notifyEnd()
-        previousControl?.requestCancel()
+        // stop was already requested: then its tail finalizes. A
+        // detached-finalizing session is left to finish decoding;
+        // the new session waits for it on the session mutex, so its
+        // tail is delivered (same editor only) instead of lost.
+        if (previousControl?.detachedFinalize != true) {
+            previousControl?.notifyEnd()
+            previousControl?.requestCancel()
+        }
         val control = SessionControl(gen, onCancelled, onFinalize)
         currentControl = control
         val previousJob = sessionJob
-        previousJob?.cancel()
+        if (previousControl?.detachedFinalize != true) {
+            previousJob?.cancel()
+        }
         val appContext = context.applicationContext
         if (!hasMicPermission(appContext)) {
+            if (currentControl === control) currentControl = null
             _state.value = State.Error("Microphone permission is off")
             onError("Microphone permission is off. Turn on Offline voice in Settings > Voice input.")
             return
@@ -605,6 +637,7 @@ object OfflineVoiceManager {
                 .firstOrNull { !VoiceModelStore.isInstalled(appContext, it) }
         }
         if (missing != null) {
+            if (currentControl === control) currentControl = null
             _state.value = State.Error("Voice language not downloaded")
             onError(
                 "${missing.englishName} voice is not downloaded yet. " +
@@ -613,7 +646,8 @@ object OfflineVoiceManager {
             return
         }
         _state.value = State.Loading(request.labelId)
-        sessionJob = scope.launch {
+        lateinit var job: Job
+        job = scope.launch {
             try {
                 // Serialize: never two recorders / two loaded models.
                 previousJob?.join()
@@ -621,10 +655,18 @@ object OfflineVoiceManager {
                 val result = sessionMutex.withLock {
                     runSession(appContext, request, control, onPartial, onSegment)
                 }
-                if (isCurrent(gen) && !control.cancelled) {
-                    _state.value = State.Idle
+                // A detached-finalizing session still delivers its
+                // decoded tail even though a newer session may have
+                // taken over the generation; the caller commits it
+                // only into the same editor session, suffix-only.
+                if ((isCurrent(gen) || control.detachedFinalize) &&
+                    !control.cancelled
+                ) {
+                    if (isCurrent(gen)) _state.value = State.Idle
                     withContext(Dispatchers.Main) {
-                        if (isCurrent(gen) && !control.cancelled) {
+                        if ((isCurrent(gen) || control.detachedFinalize) &&
+                            !control.cancelled
+                        ) {
                             onFinal(result.tail)
                         }
                     }
@@ -641,27 +683,43 @@ object OfflineVoiceManager {
                 if (isCurrent(gen)) _state.value = State.Idle
                 throw e
             } catch (e: Throwable) {
-                if (isCurrent(gen) && !control.cancelled) {
+                if ((isCurrent(gen) || control.detachedFinalize) &&
+                    !control.cancelled
+                ) {
                     val message = "Voice recognition failed: ${e.message ?: "unknown error"}"
-                    _state.value = State.Error(message)
+                    if (isCurrent(gen)) _state.value = State.Error(message)
                     withContext(Dispatchers.Main) {
-                        if (isCurrent(gen)) onError(message)
+                        if (isCurrent(gen) || control.detachedFinalize) {
+                            onError(message)
+                        }
                     }
                 }
             } finally {
+                control.finished = true
+                // Identity-guarded cleanup (gate 6): a finished or
+                // failed session must never leave a stale control
+                // behind for the next session's typing guard to
+                // trip over, and must never clear a newer session.
+                if (currentControl === control) currentControl = null
+                if (sessionJob === job) sessionJob = null
                 if (isCurrent(gen) && _state.value !is State.Error) {
                     _state.value = State.Idle
                 }
             }
         }
+        sessionJob = job
     }
 
     private fun isCurrent(gen: Int): Boolean = generation.get() == gen
 
     /** Stops listening; the final text is still delivered via onFinal. */
     fun stop() {
-        currentControl?.requestStop()
+        currentControl?.takeIf { !it.detachedFinalize }?.requestStop()
     }
+
+    /** True while a dictation session (not detached decode) is live. */
+    val isSessionLive: Boolean
+        get() = currentControl?.let { !it.finished && !it.cancelled } == true
 
     /**
      * Keyboard hidden / field changed. A merely listening session
@@ -671,11 +729,31 @@ object OfflineVoiceManager {
      * Segments already auto-committed stay either way.
      */
     fun cancelSession() {
-        generation.incrementAndGet()
         val control = currentControl
+        if (control != null && control.stopRequested &&
+            !control.cancelled && !control.finished
+        ) {
+            // Stop-then-hide/switch: finalize the visible partial
+            // synchronously while that editor is still current, then
+            // keep decoding the buffered tail detached. Cancelling
+            // here would lose a short utterance whose audio had not
+            // produced a visible partial yet. The tail reaches the
+            // caller via onFinal and is committed suffix-only, only
+            // into the same editor session.
+            control.detachedFinalize = true
+            control.notifyEnd()
+            if (currentControl === control) currentControl = null
+            if (_state.value is State.Listening ||
+                _state.value is State.Loading
+            ) {
+                _state.value = State.Idle
+            }
+            return
+        }
+        generation.incrementAndGet()
         control?.notifyEnd()
         control?.requestCancel()
-        currentControl = null
+        if (currentControl === control) currentControl = null
         sessionJob?.cancel()
         sessionJob = null
         if (_state.value is State.Listening || _state.value is State.Loading) {
@@ -750,20 +828,39 @@ object OfflineVoiceManager {
         var totalSamples = 0L
 
         fun publishState(text: String) {
-            if (isCurrent(control.generation) && !control.cancelled) {
+            if (isCurrent(control.generation) && !control.cancelled &&
+                !control.detachedFinalize
+            ) {
                 _state.value = State.Listening(labelId, text, notice)
             }
         }
 
+        // Wall-clock session deadline (gate round 2): ten minutes
+        // of open microphone, however much audio was read. Stalls
+        // in language ID or a finish pass cannot stretch it.
+        var sessionStartedElapsedMs = 0L
+        fun elapsedMs(): Long =
+            if (sessionStartedElapsedMs == 0L) {
+                0L
+            } else {
+                SystemClock.elapsedRealtime() - sessionStartedElapsedMs
+            }
+
         /** Ten-minute limit: warn once at nine, stop at ten. */
         fun checkLimit(): Boolean {
-            if (VoiceSessionLimit.shouldWarn(totalSamples, warned)) {
+            if (VoiceSessionLimit.shouldWarnElapsed(elapsedMs(), warned)) {
                 warned = true
                 notice = VoiceSessionLimit.WARNING_TEXT
                 publishState("")
             }
-            if (VoiceSessionLimit.shouldStop(totalSamples)) {
-                capReached = true
+            if (VoiceSessionLimit.shouldStopElapsed(elapsedMs())) {
+                if (!capReached) {
+                    capReached = true
+                    // Stop the recorder promptly so the cap cannot
+                    // overshoot while a detect/finish pass runs;
+                    // buffered audio still drains into the tail.
+                    control.requestStop()
+                }
                 return true
             }
             return false
@@ -775,6 +872,7 @@ object OfflineVoiceManager {
             if (control.stopRequested) return SessionResult("", false)
             recorder = createRecorder()
             control.recorder = recorder
+            sessionStartedElapsedMs = SystemClock.elapsedRealtime()
             recorder.startRecording()
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                 "Microphone could not be opened"
@@ -784,46 +882,143 @@ object OfflineVoiceManager {
             Log.i("FunctionKeyboardVoice", "dictation listening pack=$labelId")
             publishState("")
 
-            val buffer = ShortArray(1600) // 0.1 s at 16 kHz
+            val buffer = ShortArray(VoiceRecorderBuffer.CHUNK_SAMPLES)
             val tracker = VoiceSegmentTracker()
             val endpoint = VoiceSilenceEndpoint()
             var committed = emptyList<TinyAsrEvents.Word>()
             var segmentSamples = 0L
-            var zeroReads = 0
 
-            // Returns samples read; negative AudioRecord codes are errors,
-            // never a busy-spin, and zero reads are bounded too. Except:
-            // stop/cancel stops the recorder from another thread, which
-            // can make this read return a negative code. That is the
-            // stop working, so VoiceMicRead exempts it (returns 0, the
-            // loop exits, final text is still delivered on stop, and
-            // the cancelled check after the loop still throws on cancel).
-            fun readChunk(): Int {
-                val read = recorder!!.read(buffer, 0, buffer.size)
-                val outcome = VoiceMicRead.classify(
-                    read = read,
-                    stopRequested = control.stopRequested,
-                    cancelled = control.cancelled,
-                    zeroReads = zeroReads,
-                    maxZeroReads = MAX_ZERO_READS,
-                )
-                zeroReads = outcome.zeroReads
-                if (outcome.kind == VoiceMicRead.Kind.ERROR) {
-                    throw IllegalStateException(outcome.errorMessage)
+            // Dedicated reader thread (gate round 2): drains the
+            // recorder into a bounded queue continuously, so pack
+            // switches, finish passes and language ID can stall the
+            // dictation loop for seconds without the recorder buffer
+            // overrunning and clipping the next sentence.
+            val chunkQueue = VoiceChunkQueue(VoiceRecorderBuffer.QUEUE_CHUNKS)
+            val readerError = AtomicReference<String?>(null)
+            val readerDone = AtomicBoolean(false)
+            val readerThread = Thread({
+                var zeroReads = 0
+                try {
+                    while (!control.cancelled) {
+                        val chunk = ShortArray(VoiceRecorderBuffer.CHUNK_SAMPLES)
+                        val read = recorder!!.read(chunk, 0, chunk.size)
+                        val outcome = VoiceMicRead.classify(
+                            read = read,
+                            stopRequested = control.stopRequested,
+                            cancelled = control.cancelled,
+                            zeroReads = zeroReads,
+                            maxZeroReads = MAX_ZERO_READS,
+                        )
+                        zeroReads = outcome.zeroReads
+                        when (outcome.kind) {
+                            VoiceMicRead.Kind.SAMPLES -> {
+                                if (outcome.samples > 0) {
+                                    chunkQueue.offer(
+                                        chunk.copyOf(outcome.samples),
+                                    )
+                                }
+                            }
+                            VoiceMicRead.Kind.ERROR -> {
+                                readerError.set(outcome.errorMessage)
+                                break
+                            }
+                            VoiceMicRead.Kind.STOPPED,
+                            VoiceMicRead.Kind.CANCELLED -> break
+                        }
+                    }
+                } catch (e: Throwable) {
+                    if (!control.stopRequested && !control.cancelled) {
+                        readerError.set("Microphone read failed: ${e.message}")
+                    }
+                } finally {
+                    readerDone.set(true)
                 }
-                totalSamples += outcome.samples
-                return outcome.samples
+            }, "FunctionKeyboardVoiceReader").apply {
+                isDaemon = true
+                start()
             }
+
+            /**
+             * Next chunk from the reader queue into [buffer].
+             * Returns samples read, or 0 when stopping/cancelled and
+             * the queue has drained: audio already buffered when the
+             * user tapped stop is always consumed into the tail,
+             * never dropped. Polls briefly so the wall-clock cap and
+             * stop/cancel are honoured promptly even in silence.
+             */
+            fun readChunk(): Int {
+                while (true) {
+                    checkLimit()
+                    val chunk = chunkQueue.poll(100)
+                    if (chunk != null) {
+                        chunk.copyInto(buffer)
+                        totalSamples += chunk.size
+                        return chunk.size
+                    }
+                    readerError.get()?.let { throw IllegalStateException(it) }
+                    if (control.cancelled) return 0
+                    if ((control.stopRequested || capReached) &&
+                        (readerDone.get() || chunkQueue.isEmpty())
+                    ) {
+                        // One last non-blocking drain attempt: the
+                        // reader may have queued a final chunk
+                        // between the poll and the stop check.
+                        val last = chunkQueue.poll(0)
+                        if (last != null) {
+                            last.copyInto(buffer)
+                            totalSamples += last.size
+                            return last.size
+                        }
+                        if (readerDone.get()) return 0
+                        // Recorder stopped but reader not finished:
+                        // wait for its final chunk (bounded, so a
+                        // wedged reader cannot hang the session).
+                        val waitDeadline =
+                            SystemClock.elapsedRealtime() + 2_000
+                        while (!readerDone.get() &&
+                            SystemClock.elapsedRealtime() < waitDeadline
+                        ) {
+                            val waited = chunkQueue.poll(100)
+                            if (waited != null) {
+                                waited.copyInto(buffer)
+                                totalSamples += waited.size
+                                return waited.size
+                            }
+                        }
+                        val lastChunk = chunkQueue.poll(0)
+                        if (lastChunk != null) {
+                            lastChunk.copyInto(buffer)
+                            totalSamples += lastChunk.size
+                            return lastChunk.size
+                        }
+                        return 0
+                    }
+                    if (readerDone.get() && chunkQueue.isEmpty() &&
+                        !control.stopRequested
+                    ) {
+                        throw IllegalStateException(
+                            readerError.get() ?: "Microphone stopped responding",
+                        )
+                    }
+                }
+            }
+
+            /** True while buffered audio still waits to be consumed. */
+            fun hasBufferedAudio(): Boolean = !chunkQueue.isEmpty()
 
             suspend fun publish(partialWords: List<TinyAsrEvents.Word>) {
                 val text = normalize(
                     TinyAsrEvents.joinWords(committed + partialWords),
                 ).removeSuffix("...").trim()
                 val composing = tracker.onPartial(text) ?: return
-                if (isCurrent(control.generation) && !control.cancelled) {
+                if (isCurrent(control.generation) && !control.cancelled &&
+                    !control.detachedFinalize
+                ) {
                     publishState(composing)
                     withContext(Dispatchers.Main) {
-                        if (isCurrent(control.generation) && !control.cancelled) {
+                        if (isCurrent(control.generation) &&
+                            !control.cancelled && !control.detachedFinalize
+                        ) {
                             onPartial(composing)
                         }
                     }
@@ -863,47 +1058,53 @@ object OfflineVoiceManager {
                 try {
                     val buffered = ArrayDeque<FloatArray>()
                     var bufferedSamples = 0
-                    var speechSeen = false
+                    // Adaptive onset (gate round 2): quiet speech
+                    // in a quiet room is speech, not silence to roll
+                    // away. See VoiceSpeechOnset.
+                    val onset = VoiceSpeechOnset()
                     var silenceChunks = 0
-                    var maxRms = 0.0
                     var nextDetectAt = VoiceLidBuffer.NORMAL_BUFFER_SAMPLES
                     while (isActive && !control.cancelled) {
-                        if (checkLimit() && !speechSeen) return null
-                        if (firstSegment && !speechSeen &&
-                            tracker.deliveredSegments == 0 &&
-                            totalSamples > SILENCE_TIMEOUT_SAMPLES
+                        if (checkLimit() && !onset.speechSeen &&
+                            !hasBufferedAudio()
                         ) {
                             return null
                         }
-                        val read = if (control.stopRequested) {
-                            0
-                        } else {
-                            readChunk()
+                        if (firstSegment && !onset.speechSeen &&
+                            tracker.deliveredSegments == 0 &&
+                            totalSamples > SILENCE_TIMEOUT_SAMPLES &&
+                            !control.stopRequested
+                        ) {
+                            return null
                         }
+                        // Always drain the reader queue, even after
+                        // stop: buffered audio is the short
+                        // utterance the user just finished.
+                        val read = readChunk()
                         if (read > 0) {
                             buffered.addLast(
                                 FloatArray(read) { buffer[it] / 32768f },
                             )
                             bufferedSamples += read
                             val rms = VoiceSilenceEndpoint.rms(buffer, read)
-                            if (rms > maxRms) maxRms = rms
-                            if (rms > SPEECH_ONSET_RMS) {
-                                speechSeen = true
+                            if (onset.feed(rms)) {
                                 silenceChunks = 0
-                            } else if (speechSeen) {
+                            } else if (onset.speechSeen) {
                                 silenceChunks++
                             }
-                            // Roll pre-speech silence: keep only the
-                            // last second as pre-roll while waiting.
-                            while (!speechSeen &&
-                                bufferedSamples > SAMPLE_RATE &&
+                            // Roll pre-speech silence only: keep a
+                            // three-second pre-roll while waiting, and
+                            // never roll speech-like audio.
+                            while (!onset.speechSeen &&
+                                bufferedSamples >
+                                VoiceSpeechOnset.PRE_ROLL_SAMPLES &&
                                 buffered.size > 1
                             ) {
                                 bufferedSamples -= buffered.removeFirst().size
                             }
                         }
                         if (!VoiceLidBuffer.shouldDetect(
-                                bufferedSamples, speechSeen, silenceChunks,
+                                bufferedSamples, onset.speechSeen, silenceChunks,
                                 control.stopRequested, nextDetectAt,
                             )
                         ) {
@@ -911,7 +1112,7 @@ object OfflineVoiceManager {
                             continue
                         }
                         val finalAttempt = VoiceLidBuffer.isFinalAttempt(
-                            bufferedSamples, speechSeen, silenceChunks,
+                            bufferedSamples, onset.speechSeen, silenceChunks,
                             control.stopRequested,
                         ) || capReached
                         val audio = flatten(
@@ -926,7 +1127,7 @@ object OfflineVoiceManager {
                         if (trusted != null) {
                             return Detected(
                                 trusted, audio,
-                                endedWithSilence = speechSeen &&
+                                endedWithSilence = onset.speechSeen &&
                                     silenceChunks >=
                                     VoiceLidBuffer.SILENCE_CHUNKS,
                             )
@@ -940,7 +1141,7 @@ object OfflineVoiceManager {
                         // words matter more than the guess. Accept
                         // the best candidate above chance, else the
                         // plain fallback, and log which happened.
-                        if (!speechSeen && maxRms < QUIET_ROOM_RMS) {
+                        if (!onset.speechSeen && onset.maxRms < QUIET_ROOM_RMS) {
                             return null
                         }
                         val best = LidResult.bestForShortUtterance(
@@ -954,7 +1155,7 @@ object OfflineVoiceManager {
                         }
                         return Detected(
                             best ?: fallbackCode, audio,
-                            endedWithSilence = speechSeen &&
+                            endedWithSilence = onset.speechSeen &&
                                 silenceChunks >=
                                 VoiceLidBuffer.SILENCE_CHUNKS,
                         )
@@ -968,7 +1169,10 @@ object OfflineVoiceManager {
             }
 
             /** Loads one pack (cached) and resolves its catalog codes. */
-            fun loadPack(model: VoiceLanguageModel): List<String> {
+            fun loadPack(
+                model: VoiceLanguageModel,
+                updateLabel: Boolean = true,
+            ): List<String> {
                 if (models != 0L && loadedPackId == model.packId) {
                     return loadedCodes
                 }
@@ -1011,7 +1215,10 @@ object OfflineVoiceManager {
                     )
                 }
                 loadedPackId = model.packId
-                labelId = model.id
+                // Bundle sessions keep the bundle label in the
+                // listening bar; the pack loaded for one utterance
+                // must not rename the session to that language.
+                if (updateLabel) labelId = model.id
                 return loadedCodes
             }
 
@@ -1022,6 +1229,11 @@ object OfflineVoiceManager {
              * tail for onFinal. The tracker guarantees each segment
              * is delivered exactly once.
              */
+            // Segments finished while detached (stop-then-hide)
+            // are held for the final tail instead of being
+            // committed into whatever field is current now.
+            var detachedSegmentText = ""
+
             suspend fun finishSegment(deliver: Boolean): String? {
                 val finishJson = TinyAsrNative.sessionFinish(session)
                     ?: throw IllegalStateException(
@@ -1041,11 +1253,19 @@ object OfflineVoiceManager {
                     tracker.onStop(finalText)
                 }
                 if (deliver && text != null) {
-                    withContext(Dispatchers.Main) {
-                        if (isCurrent(control.generation) &&
-                            !control.cancelled
-                        ) {
-                            onSegment(text)
+                    if (control.detachedFinalize) {
+                        detachedSegmentText =
+                            listOf(detachedSegmentText, text)
+                                .filter { it.isNotBlank() }
+                                .joinToString(" ")
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            if (isCurrent(control.generation) &&
+                                !control.cancelled &&
+                                !control.detachedFinalize
+                            ) {
+                                onSegment(text)
+                            }
                         }
                     }
                 }
@@ -1113,7 +1333,7 @@ object OfflineVoiceManager {
                             ?: throw IllegalStateException(
                                 "voice pack does not cover language $code",
                             )
-                        val resolvedCodes = loadPack(model)
+                        val resolvedCodes = loadPack(model, updateLabel = false)
                         language = VoiceLanguageResolver.resolve(
                             code, resolvedCodes,
                         ) ?: resolvedCodes.first()
@@ -1147,16 +1367,19 @@ object OfflineVoiceManager {
                 }
 
                 var endpointHit = false
-                while (isActive && !control.stopRequested) {
+                while (isActive &&
+                    (!control.stopRequested || hasBufferedAudio())
+                ) {
                     // No speech at all yet: do not hold the mic open.
                     if (tracker.deliveredSegments == 0 &&
                         tracker.currentPartial.isBlank() &&
                         committed.isEmpty() &&
-                        totalSamples > SILENCE_TIMEOUT_SAMPLES
+                        totalSamples > SILENCE_TIMEOUT_SAMPLES &&
+                        !control.stopRequested
                     ) {
                         break
                     }
-                    if (checkLimit()) break
+                    if (checkLimit() && !hasBufferedAudio()) break
                     val read = readChunk()
                     if (read <= 0) continue
                     segmentSamples += read
@@ -1174,7 +1397,8 @@ object OfflineVoiceManager {
                         textChanged = tracker.currentPartial != partialBefore,
                         endOfTurn = parsed.endOfTurn,
                     )
-                    if (hasText && (hit ||
+                    if (hasText && !control.stopRequested &&
+                        !capReached && (hit ||
                             segmentSamples > MAX_SEGMENT_SAMPLES)
                     ) {
                         endpointHit = true
@@ -1197,12 +1421,20 @@ object OfflineVoiceManager {
                 } else {
                     ""
                 }
-                return SessionResult(tail, capReached)
+                return SessionResult(
+                    listOf(detachedSegmentText, tail)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" "),
+                    capReached,
+                )
             }
             if (control.cancelled) throw CancellationException()
             return SessionResult("", capReached)
         } finally {
             runCatching { recorder?.stop() }
+            // Reader thread is declared inside the try; stopping
+            // the recorder unblocks its read and it exits on its
+            // own (daemon), releasing no resources of its own.
             recorder?.release()
             if (control.recorder === recorder) control.recorder = null
             if (session != 0L) TinyAsrNative.sessionFree(session)
@@ -1234,7 +1466,7 @@ object OfflineVoiceManager {
             SAMPLE_RATE,
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(minBuffer, SAMPLE_RATE * 2),
+            VoiceRecorderBuffer.bytesFor(minBuffer, SAMPLE_RATE),
         )
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
@@ -1247,6 +1479,5 @@ object OfflineVoiceManager {
     private const val SILENCE_TIMEOUT_SAMPLES = SAMPLE_RATE * 20L
     private const val MAX_SEGMENT_SAMPLES = SAMPLE_RATE * 120L
     private const val MAX_ZERO_READS = 50
-    private const val SPEECH_ONSET_RMS = 250.0
     private const val QUIET_ROOM_RMS = 60.0
 }

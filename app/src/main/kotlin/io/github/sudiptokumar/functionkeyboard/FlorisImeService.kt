@@ -300,6 +300,35 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     private val wallpaperChangeReceiver = WallpaperChangeReceiver()
 
+    /**
+     * Editor-session identity for dictation tokens: incremented on
+     * every new start-input, preserved across a restart of the same
+     * field (rotation), so dictation can tell "same field again"
+     * from "same-looking different field".
+     */
+    private var editorSessionSeq = 0L
+    private var editorSessionKey: Triple<String?, Int, Int>? = null
+
+    private fun editorKey(info: EditorInfo?) =
+        Triple(info?.packageName, info?.fieldId ?: 0, info?.inputType ?: 0)
+
+    /**
+     * Returns the session id for [info], assigning a new one when
+     * this is a new field instance. A restarting start-input for
+     * the identical field keeps its id (and its dictation).
+     */
+    private fun sessionIdFor(info: EditorInfo?, restarting: Boolean): Long {
+        val key = editorKey(info)
+        if (!restarting || key != editorSessionKey || editorSessionSeq == 0L) {
+            editorSessionSeq++
+            editorSessionKey = key
+        }
+        return editorSessionSeq
+    }
+
+    private fun isSameEditorSession(info: EditorInfo?): Boolean =
+        editorSessionSeq != 0L && editorKey(info) == editorSessionKey
+
     init {
         setTheme(R.style.FlorisImeTheme)
     }
@@ -379,6 +408,8 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        // Never leave the microphone open past the service.
+        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         super.onDestroy()
         unregisterReceiver(wallpaperChangeReceiver)
         FlorisImeServiceReference = WeakReference(null)
@@ -386,21 +417,32 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         // Field switch (even within one app, keyboard staying shown):
-        // never keep the microphone open into the new field.
-        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+        // never keep the microphone open into the new field. A
+        // restart of the same field (rotation) preserves dictation
+        // and its composing partial instead of cancelling it.
+        val sameField = restarting && isSameEditorSession(info)
+        if (!sameField) {
+            io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+        }
+        sessionIdFor(info, restarting)
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
         if (info == null) return
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+        val sameField = restarting && isSameEditorSession(info)
+        if (!sameField) {
+            io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+        }
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInputView(info, restarting)
         if (info == null) return
         currentInputConnection?.requestCursorUpdates(ImeEditor.CURSOR_UPDATES)
         val ic = WeakReference(currentInputConnection)
-        val editorInfo = FlorisEditorInfo.wrap(info)
+        val editorInfo = FlorisEditorInfo.wrap(
+            info, sessionIdFor(info, restarting),
+        )
         imeController.updateStateBlocking {
             handleStartInputView(ic, editorInfo)
         }
@@ -486,8 +528,17 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     override fun onUpdateExtractingVisibility(info: EditorInfo?) {
         if (info != null) {
+            // Extracting-view swap to a different field ends
+            // dictation like any field switch; the same field
+            // keeps its session and partial.
+            val sameField = isSameEditorSession(info)
+            if (!sameField) {
+                io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
+            }
             val ic = WeakReference(currentInputConnection)
-            val editorInfo = FlorisEditorInfo.wrap(info)
+            val editorInfo = FlorisEditorInfo.wrap(
+                info, sessionIdFor(info, restarting = sameField),
+            )
             imeController.updateStateBlocking {
                 handleStartInputView(ic, editorInfo)
             }

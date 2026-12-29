@@ -56,7 +56,10 @@ object VoiceModelDownloader {
 
     fun isAllowedUrl(url: String): Boolean {
         val parsed = runCatching { URL(url) }.getOrNull() ?: return false
+        // Userinfo ("https://allowed@evil/") is refused outright:
+        // no model URL or redirect ever carries credentials.
         return parsed.protocol == "https" && parsed.host in ALLOWED_HOSTS &&
+            parsed.userInfo == null &&
             (parsed.port == -1 || parsed.port == 443)
     }
 
@@ -140,10 +143,21 @@ object VoiceModelDownloader {
                     continue
                 }
                 val dest = File(targetDir, file.name)
-                downloadFile(file, dest, shouldContinue) { fileDone ->
-                    onProgress(
-                        Progress.Downloading((doneBytes + fileDone).toFloat() / totalBytes),
-                    )
+                // Reuse a verified .gz already on disk (for example
+                // rotation or process death during decompression):
+                // decompress from it instead of downloading again.
+                // The size + SHA-256 check below still gates install.
+                val reusable = dest.isFile &&
+                    dest.length() == file.sizeBytes &&
+                    sha256Hex(dest).equals(file.sha256, ignoreCase = true)
+                if (!reusable) {
+                    downloadFile(file, dest, shouldContinue) { fileDone ->
+                        onProgress(
+                            Progress.Downloading(
+                                (doneBytes + fileDone).toFloat() / totalBytes,
+                            ),
+                        )
+                    }
                 }
                 ensureActive()
                 onProgress(Progress.Verifying)

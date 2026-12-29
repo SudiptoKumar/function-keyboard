@@ -100,13 +100,22 @@ fun Smartbar() {
     val prefs by FlorisPreferenceStore
     val smartbarEnabled by prefs.smartbar.enabled.collectAsState()
     val extendedActionsPlacement by prefs.smartbar.extendedActionsPlacement.collectAsState()
+    // The listening bar (and its ten-minute warning / errors) must
+    // stay visible even when the Smartbar is turned off: an open
+    // microphone is never invisible.
+    val voiceState by OfflineVoiceManager.state.collectAsState()
+    val voiceVisible = voiceState !is OfflineVoiceManager.State.Idle
 
     AnimatedVisibility(
-        visible = smartbarEnabled,
+        visible = smartbarEnabled || voiceVisible,
         enter = VerticalEnterTransition,
         exit = VerticalExitTransition,
     ) {
-        when (extendedActionsPlacement) {
+        if (!smartbarEnabled) {
+            SnyggColumn(FlorisImeUi.Smartbar.elementName) {
+                SmartbarMainRow()
+            }
+        } else when (extendedActionsPlacement) {
             ExtendedActionsPlacement.ABOVE_CANDIDATES -> {
                 SnyggColumn(FlorisImeUi.Smartbar.elementName) {
                     SmartbarSecondaryRow()

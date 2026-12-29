@@ -74,7 +74,7 @@ internal class VoiceSilenceEndpoint(
     }
 
     companion object {
-        const val MIN_SPEECH_RMS = 300.0
+        const val MIN_SPEECH_RMS = 150.0
 
         /** Root-mean-square energy of one PCM16 chunk. */
         fun rms(buffer: ShortArray, count: Int): Double {
@@ -277,4 +277,273 @@ internal object VoiceSessionLimit {
 
     fun shouldStop(totalSamples: Long): Boolean =
         totalSamples >= MAX_SAMPLES
+
+    // Wall-clock form (gate round 2): the cap is ten minutes of open
+    // microphone, not ten minutes of successfully read samples. A
+    // stalled reader, a long language-ID pass or a finish pass must
+    // not stretch the session past the limit, so the session loop
+    // checks elapsed realtime and stops promptly at the deadline.
+    const val WARN_AFTER_MS = 540_000L
+    const val MAX_MS = 600_000L
+
+    fun shouldWarnElapsed(elapsedMs: Long, alreadyWarned: Boolean): Boolean =
+        !alreadyWarned && elapsedMs >= WARN_AFTER_MS && elapsedMs < MAX_MS
+
+    fun shouldStopElapsed(elapsedMs: Long): Boolean = elapsedMs >= MAX_MS
+}
+
+/**
+ * Adaptive speech onset for language-ID buffering (unit-tested).
+ *
+ * Gate round 2 root cause: a fixed RMS 250 onset rolled quiet speech
+ * (RMS about 150 in a quiet room) away as pre-speech silence, so a
+ * short quiet utterance was gone before detection. The threshold now
+ * adapts to the room: it tracks the quietest recent level and calls
+ * anything clearly above that floor speech, with a low absolute
+ * floor for quiet rooms and a cap so a noisy room cannot raise the
+ * bar past normal speech. Speech-like chunks are never rolled away:
+ * once onset fires, buffering keeps everything.
+ */
+internal class VoiceSpeechOnset {
+    private var noiseFloor: Double? = null
+    var speechSeen: Boolean = false
+        private set
+    var maxRms: Double = 0.0
+        private set
+
+    /** Current onset threshold on the int16 RMS scale. */
+    val threshold: Double
+        get() = ((noiseFloor ?: 0.0) * FLOOR_MULTIPLIER)
+            .coerceIn(MIN_THRESHOLD, MAX_THRESHOLD)
+
+    /**
+     * Feeds one chunk. Returns true when this chunk is speech-like.
+     * The floor only learns from chunks that are not speech-like, so
+     * speech itself never raises the bar against the next word.
+     */
+    fun feed(rms: Double): Boolean {
+        if (rms > maxRms) maxRms = rms
+        val speechLike = rms > threshold
+        if (speechLike) {
+            speechSeen = true
+        } else {
+            val floor = noiseFloor
+            noiseFloor = if (floor == null) {
+                rms
+            } else {
+                minOf(rms, floor * 1.02 + 1.0)
+            }
+        }
+        return speechLike
+    }
+
+    companion object {
+        const val MIN_THRESHOLD = 90.0
+        const val MAX_THRESHOLD = 250.0
+        const val FLOOR_MULTIPLIER = 3.0
+
+        /** Pre-roll kept while waiting for speech (3 s at 16 kHz). */
+        const val PRE_ROLL_SAMPLES = 16000 * 3
+    }
+}
+
+/**
+ * Cursor moves while listening (unit-tested).
+ *
+ * Gate round 2 root cause: tapping elsewhere in the field while a
+ * composing partial was showing moved the cursor, and the next
+ * partial/commit then landed at the new cursor while the old partial
+ * stayed behind, duplicating text. Every selection update caused by
+ * our own composing/commit/discard writes is recorded here first
+ * ([expect]); a selection update that matches none of them is the
+ * user's own cursor move, and dictation must commit its visible
+ * partial and cancel BEFORE the move is processed.
+ */
+internal class VoiceSelectionGuard {
+    private val expected = ArrayDeque<Pair<Int, Int>>()
+
+    /** Records a selection our own editor write will report back. */
+    fun expect(start: Int, end: Int) {
+        if (start < 0 || end < start) return
+        expected.addLast(start to end)
+        while (expected.size > MAX_EXPECTED) expected.removeFirst()
+    }
+
+    fun expectCursor(position: Int) = expect(position, position)
+
+    enum class Decision { SELF_INDUCED, USER_MOVE }
+
+    /**
+     * Classifies one reported selection. Self-induced updates are
+     * consumed in order (intermediate echoes before the final one
+     * are dropped with it); anything else is a user move. Unknown
+     * selections (negative, from editors that do not report) are
+     * not treated as moves.
+     */
+    fun decide(start: Int, end: Int): Decision {
+        if (start < 0 || end < 0) return Decision.SELF_INDUCED
+        val index = expected.indexOf(start to end)
+        if (index < 0) return Decision.USER_MOVE
+        repeat(index + 1) { expected.removeFirst() }
+        return Decision.SELF_INDUCED
+    }
+
+    fun clear() = expected.clear()
+
+    private companion object {
+        const val MAX_EXPECTED = 16
+    }
+}
+
+/**
+ * Bounded chunk queue between the microphone reader thread and the
+ * dictation loop (unit-tested).
+ *
+ * Gate round 2 root cause: the recorder's roughly one-second buffer
+ * clipped audio whenever the loop stalled on a pack switch, finish
+ * pass or language ID. A dedicated reader thread now drains the
+ * recorder into this queue continuously; the queue is bounded
+ * (about fifteen seconds) and drops the oldest chunk rather than
+ * blocking the reader, because a blocked reader overruns the
+ * recorder buffer and loses the newest audio instead.
+ */
+internal class VoiceChunkQueue(private val capacityChunks: Int) {
+    private val lock = Object()
+    private val chunks = ArrayDeque<ShortArray>()
+    var droppedChunks: Int = 0
+        private set
+
+    fun offer(chunk: ShortArray) {
+        synchronized(lock) {
+            while (chunks.size >= capacityChunks) {
+                chunks.removeFirst()
+                droppedChunks++
+            }
+            chunks.addLast(chunk)
+            lock.notifyAll()
+        }
+    }
+
+    /** Next chunk, waiting up to [timeoutMs]; null on timeout. */
+    fun poll(timeoutMs: Long): ShortArray? {
+        synchronized(lock) {
+            var remaining = timeoutMs
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (chunks.isEmpty() && remaining > 0) {
+                lock.wait(remaining)
+                remaining = deadline - System.currentTimeMillis()
+            }
+            return if (chunks.isEmpty()) null else chunks.removeFirst()
+        }
+    }
+
+    fun isEmpty(): Boolean = synchronized(lock) { chunks.isEmpty() }
+
+    fun size(): Int = synchronized(lock) { chunks.size }
+
+    fun clear() = synchronized(lock) { chunks.clear() }
+}
+
+/** Recorder buffer sizing (unit-tested): about twelve seconds. */
+internal object VoiceRecorderBuffer {
+    const val BUFFER_SECONDS = 12
+    const val CHUNK_SAMPLES = 1600
+    const val QUEUE_CHUNKS = 150 // 15 s of 0.1 s chunks
+
+    fun bytesFor(minBufferBytes: Int, sampleRate: Int): Int =
+        maxOf(minBufferBytes, sampleRate * 2 * BUFFER_SECONDS)
+}
+
+/**
+ * Hardware keys while listening (unit-tested). A physical keyboard
+ * bypasses the on-screen key pipeline, so every editing key must
+ * run the same commit-partial-and-cancel guard before the editor
+ * sees it. Pure modifier presses edit nothing; the key they modify
+ * interrupts instead.
+ */
+internal object VoiceHardwareKeyInterrupt {
+    fun shouldInterrupt(voiceActive: Boolean, isModifierOnly: Boolean): Boolean =
+        voiceActive && !isModifierOnly
+}
+
+/**
+ * Composing support for dictation (unit-tested). Web, terminal and
+ * other non-rich editors corrupt or ignore composing text, so
+ * partials stay in the listening bar there and only finished
+ * segments are committed with commitText. A composing write the
+ * editor refuses (returns false) also switches the session to that
+ * fallback instead of desyncing silently.
+ */
+internal object VoiceComposingPolicy {
+    enum class Mode { COMPOSING, COMMIT_ONLY }
+
+    fun initialMode(
+        composingEnabled: Boolean,
+        richInputEditor: Boolean,
+        terminalEditor: Boolean,
+        passwordEditor: Boolean,
+    ): Mode = if (
+        composingEnabled && richInputEditor && !terminalEditor &&
+        !passwordEditor
+    ) {
+        Mode.COMPOSING
+    } else {
+        Mode.COMMIT_ONLY
+    }
+
+    /** A refused composing write downgrades the session, never retries. */
+    fun afterComposingWrite(mode: Mode, accepted: Boolean): Mode =
+        if (mode == Mode.COMPOSING && !accepted) Mode.COMMIT_ONLY else mode
+}
+
+/**
+ * Detached-finalize tail delivery (unit-tested).
+ *
+ * Stop-then-hide: the visible partial is committed synchronously
+ * before the editor goes away, and decoding of the buffered tail
+ * continues detached. When the decoded final arrives it may only
+ * add the part beyond what was already committed visibly, and only
+ * into the same editor; a revised final that no longer starts with
+ * the visible text adds nothing rather than duplicating it.
+ */
+internal object VoiceDetachedTail {
+    /** Text still to commit, or null when nothing safe remains. */
+    fun remainingToCommit(finalText: String, committedVisible: String?): String? {
+        val final = finalText.trim()
+        if (final.isBlank()) return null
+        val visible = committedVisible?.trim().orEmpty()
+        if (visible.isEmpty()) return final
+        if (final == visible) return null
+        if (!final.startsWith(visible)) return null
+        return final.removePrefix(visible).trim().ifBlank { null }
+    }
+}
+
+/**
+ * Identity-guarded slot for the active session's typing guard
+ * (unit-tested). A stale session finishing, erroring or being
+ * cancelled late must never clear the guard of the session that
+ * replaced it: only the exact handler instance that was installed
+ * can clear itself. Finish -> start -> typing therefore always
+ * interrupts the new session, never wipes its guard and lets typed
+ * keys corrupt the new composing partial.
+ */
+internal class VoiceSessionGuardSlot<T> {
+    var current: T? = null
+        private set
+
+    fun set(handler: T) {
+        current = handler
+    }
+
+    /** Clears only if [handler] is still the installed guard. */
+    fun clearIfSame(handler: T): Boolean {
+        if (current !== handler) return false
+        current = null
+        return true
+    }
+
+    fun clearCurrent() {
+        current = null
+    }
 }

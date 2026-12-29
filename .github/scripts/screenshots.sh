@@ -651,9 +651,41 @@ grep -q "English + Bangla + Hindi" /tmp/window_dump.xml || fail "search Bangla d
 # The emulator may report 3G instead of Wi-Fi, and Wi-Fi-only
 # downloads are on by default, which silently blocks the download
 # with only a toast. Turn that toggle off first so the journey is
-# deterministic on any emulator network type.
-tap_text "Wi-Fi only downloads" || true
-sleep 2
+# deterministic on any emulator network type. Idempotent: read
+# the switch state and tap only when it is actually on, so a
+# rerun cannot toggle it back on.
+dump_ui
+wifi_state=$(python3 - <<'WIFIPY'
+import re, sys
+try:
+    data = open("/tmp/window_dump.xml", encoding="utf-8", errors="ignore").read()
+except OSError:
+    print("unknown"); sys.exit(0)
+nodes = re.findall(r"<node [^>]+>", data)
+def bounds(node):
+    b = re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', node)
+    return tuple(map(int, b.groups())) if b else None
+label = None
+for node in nodes:
+    text = re.search(r'text="([^"]*)"', node)
+    if text and "wi-fi only" in text.group(1).lower():
+        label = bounds(node)
+        break
+if label is None:
+    print("unknown"); sys.exit(0)
+for node in nodes:
+    checked = re.search(r'checked="(true|false)"', node)
+    b = bounds(node)
+    if checked and b and b[1] < label[3] and b[3] > label[1]:
+        print(checked.group(1)); sys.exit(0)
+print("unknown")
+WIFIPY
+)
+echo "Wi-Fi only switch state: $wifi_state"
+if [ "$wifi_state" = "true" ]; then
+  tap_text "Wi-Fi only downloads" || true
+  sleep 2
+fi
 tap_first_exact "Download" || fail "featured bundle Download button not found"
 sleep 5
 shot 27h-voice-bundle-downloading

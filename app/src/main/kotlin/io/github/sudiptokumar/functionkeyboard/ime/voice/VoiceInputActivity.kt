@@ -1,17 +1,15 @@
 /*
- * Copyright (C) 2026 The FlorisBoard Contributors
+ * Copyright (C) 2026 The Function Keyboard Contributors
  *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
  *
- * http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
  */
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
@@ -44,8 +42,15 @@ object VoiceText {
         // it, never after a space: "কাজ হচ্ছে।" stays one sentence.
         // Same for a segment starting with a combining mark: a
         // Bangla/Hindi vowel sign belongs to the letter before it.
-        if (text.first() in ".,!?;:%)]}।" ||
+        if (text.first() in ".,!?;:%)]}।،؟؛。！？、" ||
             text.first().isCombiningMark()
+        ) {
+            return text
+        }
+        // Chinese/Japanese segments join without a space; Korean
+        // and Arabic keep their normal word spacing.
+        if (charBeforeCursor != null &&
+            charBeforeCursor.isCjkNoSpace() && text.first().isCjkNoSpace()
         ) {
             return text
         }
@@ -57,7 +62,7 @@ object VoiceText {
         val needsSpace = charBeforeCursor != null && (
             charBeforeCursor.isLetterOrDigit() ||
                 charBeforeCursor.isCombiningMark() ||
-                charBeforeCursor in ".,!?;:%)]}।" ||
+                charBeforeCursor in ".,!?;:%)]}।،؟؛。！？、" ||
                 charBeforeCursor.category == CharCategory.SURROGATE
             )
         return if (needsSpace) " $text" else text
@@ -96,6 +101,9 @@ class VoiceInputActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak now")
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            // Prefer on-device recognition where the system offers
+            // it; never send audio to a server by choice.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         try {
             @Suppress("DEPRECATION")
@@ -121,7 +129,11 @@ class VoiceInputActivity : Activity() {
             null
         }
         when {
-            text != null && connection != null -> connection.commitText(text, 1)
+            text != null && connection != null -> {
+                if (!connection.commitText(text, 1)) {
+                    toast("Voice text could not be inserted")
+                }
+            }
             resultCode == RESULT_OK -> toast("Voice text could not be inserted")
             else -> toast("Voice input cancelled")
         }
@@ -157,3 +169,12 @@ class VoiceInputActivity : Activity() {
         const val REQUEST_CODE = 4711
     }
 }
+
+/** Han / Hiragana / Katakana: scripts written without word spaces. */
+internal fun Char.isCjkNoSpace(): Boolean =
+    when (Character.UnicodeScript.of(code)) {
+        Character.UnicodeScript.HAN,
+        Character.UnicodeScript.HIRAGANA,
+        Character.UnicodeScript.KATAKANA -> true
+        else -> false
+    }

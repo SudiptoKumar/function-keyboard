@@ -67,6 +67,11 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceComposingPolicy
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceHardwareKeyInterrupt
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSelectionGuard
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSessionGuardSlot
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTypingInterrupt
 import io.github.sudiptokumar.functionkeyboard.lib.FlorisLocale
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.flogDebug
@@ -148,8 +153,17 @@ class ImeController(
      * typed key can never corrupt the partial (or be corrupted
      * by the next partial replacing it). Null when not dictating.
      */
-    private var voiceTypingInterrupt:
-        (UpdateImeStateScope.() -> Unit)? = null
+    private val voiceGuardSlot =
+        VoiceSessionGuardSlot<UpdateImeStateScope.() -> Unit>()
+
+    /**
+     * Expected self-induced selection echoes of the active
+     * dictation session. A selection update matching none of them
+     * is the user's own cursor move: commit the visible partial
+     * and cancel before the move, or the next partial duplicates
+     * text at the new cursor. Null when not dictating.
+     */
+    private var voiceSelectionGuard: VoiceSelectionGuard? = null
 
     private data class LastAutocorrect(
         val originalWord: String,
@@ -269,6 +283,18 @@ class ImeController(
     fun onHardwareKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (event == null) {
             return false
+        }
+        // Physical keyboards bypass the on-screen key pipeline:
+        // every editing key runs the typing-while-listening guard
+        // before the editor sees it, not only Delete. Pure
+        // modifier presses edit nothing; the modified key guards.
+        val isModifierOnly = keyCode in HARDWARE_MODIFIER_KEYCODES
+        if (VoiceHardwareKeyInterrupt.shouldInterrupt(
+                voiceActive = voiceGuardSlot.current != null,
+                isModifierOnly = isModifierOnly,
+            ) && event.repeatCount == 0
+        ) {
+            updateStateBlocking { interruptVoiceForTyping() }
         }
         return when (keyCode) {
             // TODO KeyEvent.KEYCODE_SPACE (auto-commit candidate)
@@ -437,6 +463,21 @@ class ImeController(
         }
 
         fun handleUpdateSelection(newSelection: K3TextRange) {
+            // Cursor tap / selection move while listening: our own
+            // composing/commit echoes are ignored; a real user move
+            // commits the visible partial and cancels dictation
+            // BEFORE the move is processed, so text can never
+            // duplicate at the new cursor.
+            val voiceGuard = voiceSelectionGuard
+            if (voiceGuard != null && voiceGuardSlot.current != null) {
+                when (
+                    voiceGuard.decide(newSelection.min, newSelection.max)
+                ) {
+                    VoiceSelectionGuard.Decision.SELF_INDUCED -> return
+                    VoiceSelectionGuard.Decision.USER_MOVE ->
+                        interruptVoiceForTyping()
+                }
+            }
             val pending = pendingCommitRange
             if (pending != null) {
                 if (newSelection.min in pending && newSelection.max in pending) {
@@ -469,14 +510,15 @@ class ImeController(
          * key is the mic (stop) or hide, which keep their meaning.
          */
         private fun interruptVoiceForTyping(isMicOrHide: Boolean = false) {
-            val handler = voiceTypingInterrupt ?: return
+            val handler = voiceGuardSlot.current ?: return
             val action = VoiceTypingInterrupt.decide(
                 voiceActive = true, isMicOrHide = isMicOrHide,
             )
             if (action ==
                 VoiceTypingInterrupt.Action.COMMIT_PARTIAL_AND_CANCEL
             ) {
-                voiceTypingInterrupt = null
+                voiceGuardSlot.clearIfSame(handler)
+                voiceSelectionGuard = null
                 handler()
             }
         }
@@ -930,13 +972,40 @@ class ImeController(
                 .getSurroundingText(1, 0).textBefore.lastOrNull()
             var composingShown = false
             var lastPartial = ""
+            // Visible partial already committed by finalize/error,
+            // so the detached decoded final can only add its suffix.
+            var committedVisible: String? = null
+            // Web/terminal/non-rich editors: no composing text in
+            // the field, partials in the bar only, finished
+            // segments committed with commitText.
+            var composingMode = VoiceComposingPolicy.initialMode(
+                composingEnabled = state.flags.isComposingEnabled,
+                richInputEditor = state.editor.info.isRichInputEditor,
+                terminalEditor = isTerminalEditor(),
+                passwordEditor = state.editor.info.isPasswordEditor,
+            )
+            val selectionGuard = VoiceSelectionGuard()
+            voiceSelectionGuard = selectionGuard
+
+            // Identity-guarded guard cleanup (gate 6): a stale
+            // session finishing late must never clear the typing
+            // guard of the session that replaced it.
+            lateinit var guardHandler: UpdateImeStateScope.() -> Unit
+            fun clearGuardIdentity() {
+                if (voiceGuardSlot.clearIfSame(guardHandler) &&
+                    voiceSelectionGuard === selectionGuard
+                ) {
+                    voiceSelectionGuard = null
+                }
+            }
 
             fun discardComposing() {
-                voiceTypingInterrupt = null
-                if (!composingShown) return
+                clearGuardIdentity()
+                if (!composingShown || committedVisible != null) return
                 composingShown = false
                 lastPartial = ""
                 updateStateBlocking {
+                    selectionGuard.expectCursor(segmentCursor)
                     state.editor.discardVoiceComposingText()
                 }
             }
@@ -944,54 +1013,100 @@ class ImeController(
             // Commit core, run inside a caller-provided update
             // scope so the typing guard can use the scope it is
             // already in instead of nesting updateStateBlocking.
-            fun UpdateImeStateScope.commitSegmentCore(text: String) {
+            // Returns true when the segment landed in the field.
+            fun UpdateImeStateScope.commitSegmentCore(text: String): Boolean {
                 if (text.isBlank()) {
-                    if (composingShown) {
+                    if (composingShown && committedVisible == null) {
                         composingShown = false
                         lastPartial = ""
+                        selectionGuard.expectCursor(segmentCursor)
                         state.editor.discardVoiceComposingText()
                     }
-                    return
+                    return false
                 }
                 // Commit only into the exact field dictation
                 // started in, never a switched-to/password field.
                 if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
-                    return
+                    return false
                 }
                 val prepared = VoiceText.prepare(
                     listOf(text), segmentCharBefore,
-                ) ?: return
+                ) ?: return false
                 // commitText replaces the composing partial, so
-                // the segment lands exactly once.
-                state.editor.commitVoiceText(prepared)
+                // the segment lands exactly once. A refused commit
+                // is a desync: say so plainly and stop dictation
+                // instead of pretending the text landed.
+                selectionGuard.expectCursor(segmentCursor + prepared.length)
+                if (!state.editor.commitVoiceText(prepared)) {
+                    composingShown = false
+                    lastPartial = ""
+                    clearGuardIdentity()
+                    OfflineVoiceManager.showError(
+                        "Voice text could not be inserted in this field",
+                    )
+                    OfflineVoiceManager.cancelSession()
+                    resetContent(
+                        state.content.selection,
+                        state.editor.getSurroundingText(50, 10),
+                    )
+                    return false
+                }
                 composingShown = false
                 lastPartial = ""
+                committedVisible = null
                 segmentCursor += prepared.length
                 segmentCharBefore = prepared.lastOrNull()
                 resetContent(
                     K3TextRange(segmentCursor, segmentCursor),
                     state.editor.getSurroundingText(50, 10),
                 )
+                return true
             }
 
             fun commitSegment(text: String) {
                 updateStateBlocking { commitSegmentCore(text) }
             }
 
-            fun commitFinal(text: String) {
-                voiceTypingInterrupt = null
-                commitSegment(text)
+            // Commit the visible partial exactly once (finalize on
+            // stop-then-hide, or mid-session error). In commit-only
+            // mode the partial was never in the field, so this is
+            // its first and only insertion.
+            fun commitVisibleOnce() {
+                if (lastPartial.isBlank() || committedVisible != null) {
+                    return
+                }
+                val visible = lastPartial
+                var landed = false
+                updateStateBlocking {
+                    landed = commitSegmentCore(visible)
+                }
+                if (landed) {
+                    // commitSegmentCore cleared lastPartial; keep
+                    // the visible text for detached-suffix checks.
+                    committedVisible = visible
+                    lastPartial = visible
+                }
             }
 
-            // Stop-then-hide: stop was tapped, then the keyboard
-            // hid before the finish pass delivered. Commit the
-            // visible partial synchronously, exactly once; the
-            // manager cancels the session right after, so no
-            // second delivery can follow.
+            fun commitFinal(text: String) {
+                clearGuardIdentity()
+                // Detached tail: only the part beyond the visible
+                // partial committed at hide time, only into the
+                // same editor (checked in commitSegmentCore).
+                val remaining = VoiceDetachedTail.remainingToCommit(
+                    text, committedVisible,
+                ) ?: return
+                commitSegment(remaining)
+            }
+
+            // Stop-then-hide/switch: commit the visible partial
+            // synchronously while this editor is still current.
+            // Decoding of the buffered tail continues detached in
+            // the manager; commitFinal adds only its suffix.
             fun finalizeStoppedTail() {
-                voiceTypingInterrupt = null
-                if (composingShown && lastPartial.isNotBlank()) {
-                    commitSegment(lastPartial)
+                clearGuardIdentity()
+                if (lastPartial.isNotBlank()) {
+                    commitVisibleOnce()
                 } else if (composingShown) {
                     discardComposing()
                 }
@@ -1001,20 +1116,34 @@ class ImeController(
             // cancel dictation, then the typed key proceeds in
             // the same scope. composingShown is already false
             // when cancel notifies discard, so nothing is removed.
-            voiceTypingInterrupt = {
-                if (composingShown && lastPartial.isNotBlank()) {
-                    commitSegmentCore(lastPartial)
-                } else if (composingShown) {
+            guardHandler = {
+                if (lastPartial.isNotBlank() && committedVisible == null) {
+                    val visible = lastPartial
+                    if (commitSegmentCore(visible)) {
+                        committedVisible = visible
+                        lastPartial = visible
+                    }
+                } else if (composingShown && committedVisible == null) {
                     composingShown = false
                     lastPartial = ""
+                    selectionGuard.expectCursor(segmentCursor)
                     state.editor.discardVoiceComposingText()
                 }
                 OfflineVoiceManager.cancelSession()
             }
+            voiceGuardSlot.set(guardHandler)
 
             val onPartial: (String) -> Unit = { text ->
                 updateStateBlocking {
                     if (!editorToken.canCommitInto(state.editor.info.voiceEditorToken)) {
+                        return@updateStateBlocking
+                    }
+                    lastPartial = text
+                    if (composingMode ==
+                        VoiceComposingPolicy.Mode.COMMIT_ONLY
+                    ) {
+                        // Partial stays in the listening bar; the
+                        // field only receives finished segments.
                         return@updateStateBlocking
                     }
                     val prepared = VoiceText.prepare(
@@ -1023,18 +1152,28 @@ class ImeController(
                     if (prepared == null) {
                         if (composingShown) {
                             composingShown = false
-                            lastPartial = ""
+                            selectionGuard.expectCursor(segmentCursor)
                             state.editor.discardVoiceComposingText()
                         }
                     } else {
-                        state.editor.setVoiceComposingText(prepared)
-                        composingShown = true
-                        lastPartial = text
+                        selectionGuard.expectCursor(
+                            segmentCursor + prepared.length,
+                        )
+                        val accepted =
+                            state.editor.setVoiceComposingText(prepared)
+                        composingMode =
+                            VoiceComposingPolicy.afterComposingWrite(
+                                composingMode, accepted,
+                            )
+                        composingShown = accepted
                     }
                 }
             }
             val onError: (String) -> Unit = { message ->
-                discardComposing()
+                // Mid-session error: the visible partial is the
+                // user's words, commit it instead of discarding.
+                clearGuardIdentity()
+                commitVisibleOnce()
                 OfflineVoiceManager.showError(message)
             }
             // A session that never starts (permission/pack check
@@ -1043,7 +1182,7 @@ class ImeController(
                 if (OfflineVoiceManager.state.value
                     is OfflineVoiceManager.State.Error
                 ) {
-                    voiceTypingInterrupt = null
+                    clearGuardIdentity()
                 }
             }
             if (isBundle) {
@@ -1232,10 +1371,18 @@ class ImeController(
          * characters from it (negative = before), release deletes via
          * [commitSelectionDelete]. Clamped to the known surrounding text.
          */
-        fun selectionDeleteAnchor(): Int? =
-            state.content.selection.takeIf { it.isCollapsed() }?.min
+        fun selectionDeleteAnchor(): Int? {
+            // Selection-delete bypassed the typing guard: sliding
+            // to delete while listening would highlight and delete
+            // across the composing partial. Commit the visible
+            // partial and cancel first; the anchor (composing end)
+            // is still the cursor after that commit.
+            interruptVoiceForTyping()
+            return state.content.selection.takeIf { it.isCollapsed() }?.min
+        }
 
         fun updateSelectionDelete(anchor: Int, steps: Int) {
+            interruptVoiceForTyping()
             val surrounding = state.content.surroundingText
             val knownStart = anchor - surrounding.textBefore.length
             val knownEnd = anchor + surrounding.textAfter.length
@@ -1262,6 +1409,7 @@ class ImeController(
         }
 
         fun commitSelectionDelete() {
+            interruptVoiceForTyping()
             if (state.content.selection.isCollapsed()) return
             lastAutocorrect = null
             state.editor.replaceSelection("", null)
@@ -1588,6 +1736,14 @@ class ImeController(
     }
 
     companion object {
+        private val HARDWARE_MODIFIER_KEYCODES = setOf(
+            KeyEvent.KEYCODE_SHIFT_LEFT, KeyEvent.KEYCODE_SHIFT_RIGHT,
+            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT,
+            KeyEvent.KEYCODE_ALT_LEFT, KeyEvent.KEYCODE_ALT_RIGHT,
+            KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
+            KeyEvent.KEYCODE_CAPS_LOCK, KeyEvent.KEYCODE_FUNCTION,
+        )
+
         private val NEWLINE_SEQ = "\n".asK3String()
 
         /** Separator emissions that finish a word and trigger autocorrect. */

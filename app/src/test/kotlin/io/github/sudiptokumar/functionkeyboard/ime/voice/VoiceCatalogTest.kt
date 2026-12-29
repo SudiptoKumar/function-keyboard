@@ -358,7 +358,9 @@ class VoiceCatalogTest : FunSpec({
     }
 
     test("editor token refuses password and switched fields") {
-        val start = VoiceEditorToken("com.example", 7, 1, isPassword = false)
+        val start = VoiceEditorToken(
+            "com.example", 7, 1, isPassword = false, sessionId = 1,
+        )
         start.canCommitInto(start.copy()) shouldBe true
         start.canCommitInto(start.copy(fieldId = 8)) shouldBe false
         start.canCommitInto(start.copy(packageName = "com.other")) shouldBe false

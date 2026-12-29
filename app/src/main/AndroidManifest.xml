@@ -39,7 +39,7 @@
     <application
         android:name="io.github.sudiptokumar.functionkeyboard.FlorisApplication"
         android:allowBackup="true"
-        android:dataExtractionRules="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/function_app_icon"
         android:label="@string/function_app_name"

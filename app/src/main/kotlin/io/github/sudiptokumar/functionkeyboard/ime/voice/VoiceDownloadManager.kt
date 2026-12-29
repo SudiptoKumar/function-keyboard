@@ -1,0 +1,363 @@
+/*
+ * Copyright (C) 2026 The Function Keyboard Contributors
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ */
+
+package io.github.sudiptokumar.functionkeyboard.ime.voice
+
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Per-pack download/delete locks (unit-tested).
+ *
+ * Gate round 2 root causes: the featured bundle and a single pack
+ * used different job keys, so the same pack could download twice at
+ * once; delete could run during a download of the same pack (and
+ * the reverse), corrupting install state. Every job now claims the
+ * unified set of pack ids it touches (plus the shared helpers), and
+ * any overlapping download or delete is refused until it finishes.
+ */
+internal class VoiceDownloadRegistry {
+    private val downloading = mutableSetOf<String>()
+    private val deleting = mutableSetOf<String>()
+
+    @Synchronized
+    fun tryStartDownload(keys: Set<String>): Boolean {
+        if (keys.any { it in downloading || it in deleting }) return false
+        downloading.addAll(keys)
+        return true
+    }
+
+    @Synchronized
+    fun finishDownload(keys: Set<String>) {
+        downloading.removeAll(keys)
+    }
+
+    @Synchronized
+    fun tryStartDelete(keys: Set<String>): Boolean {
+        if (keys.any { it in downloading || it in deleting }) return false
+        deleting.addAll(keys)
+        return true
+    }
+
+    @Synchronized
+    fun finishDelete(keys: Set<String>) {
+        deleting.removeAll(keys)
+    }
+
+    @Synchronized
+    fun isBusy(keys: Set<String>): Boolean =
+        keys.any { it in downloading || it in deleting }
+
+    companion object {
+        const val HELPERS_KEY = "tinyasr-helpers"
+
+        fun keysForSingle(packId: String, helpersNeeded: Boolean): Set<String> =
+            if (helpersNeeded) setOf(HELPERS_KEY, packId) else setOf(packId)
+
+        fun keysForBundle(
+            packIds: List<String>,
+            helpersNeeded: Boolean,
+        ): Set<String> =
+            packIds.toSet() + if (helpersNeeded) setOf(HELPERS_KEY) else emptySet()
+    }
+}
+
+/**
+ * A finished download selects its language only when the user has
+ * not changed the selection since tapping Download (unit-tested):
+ * a slow download must never overwrite a newer choice.
+ */
+internal object VoiceDownloadSelection {
+    fun shouldApply(startSelection: String, currentSelection: String): Boolean =
+        startSelection == currentSelection
+}
+
+/**
+ * Application-scope voice download jobs.
+ *
+ * Jobs live here, not in the settings composition, so rotating the
+ * phone or leaving the voice screen does not kill a download;
+ * progress state is a StateFlow the screen re-collects after
+ * rotation, and partial files resume as before. One entry per UI
+ * key (pack id, or the featured bundle id); the registry above
+ * locks the underlying packs so bundle/single/delete races refuse
+ * instead of corrupting each other.
+ */
+object VoiceDownloadManager {
+
+    data class Entry(val progress: Float, val verifying: Boolean)
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val registry = VoiceDownloadRegistry()
+    private val jobs = mutableMapOf<String, Job>()
+
+    private val _entries = MutableStateFlow<Map<String, Entry>>(emptyMap())
+    val entries: StateFlow<Map<String, Entry>> = _entries
+
+    /** Bumped whenever install state may have changed. */
+    private val _revision = MutableStateFlow(0)
+    val revision: StateFlow<Int> = _revision
+
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error
+
+    /** One-shot user messages (installed / failed) for toasts. */
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events: SharedFlow<String> = _events
+
+    fun clearError() {
+        _error.value = null
+    }
+
+    fun cancel(uiKey: String) {
+        synchronized(jobs) { jobs[uiKey] }?.cancel()
+    }
+
+    /**
+     * Starts one pack download. Returns false when the pack (or the
+     * shared helpers it needs) is already downloading or deleting.
+     */
+    fun startSingle(
+        context: Context,
+        model: VoiceLanguageModel,
+        wifiOnly: () -> Boolean,
+        getSelection: () -> String,
+        setSelection: suspend (String) -> Unit,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
+        val keys = VoiceDownloadRegistry.keysForSingle(
+            model.packId, helpersNeeded,
+        )
+        if (!registry.tryStartDownload(keys)) return false
+        val startSelection = getSelection()
+        launchJob(model.packId, keys) {
+            if (helpersNeeded) {
+                VoiceModelDownloader.downloadFiles(
+                    files = VoiceCatalog.helperFiles,
+                    targetDir = VoiceModelStore.helpersDir(appContext),
+                    shouldContinue = {
+                        !wifiOnly() || VoiceModelDownloader.isOnWifi(appContext)
+                    },
+                ) { progress ->
+                    report(model.packId, progress, base = 0f, span = 0.15f)
+                }
+            }
+            VoiceModelDownloader.download(
+                model = model,
+                targetDir = VoiceModelStore.modelDir(appContext, model),
+                shouldContinue = {
+                    !wifiOnly() || VoiceModelDownloader.isOnWifi(appContext)
+                },
+            ) { progress ->
+                report(model.packId, progress, base = 0.15f, span = 0.85f)
+            }
+            if (VoiceDownloadSelection.shouldApply(
+                    startSelection, getSelection(),
+                )
+            ) {
+                setSelection(model.id)
+            }
+            _events.tryEmit("${model.englishName} voice installed")
+        }
+        return true
+    }
+
+    /** Starts the featured bundle download (missing packs only). */
+    fun startBundle(
+        context: Context,
+        wifiOnly: () -> Boolean,
+        getSelection: () -> String,
+        setSelection: suspend (String) -> Unit,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
+        val keys = VoiceDownloadRegistry.keysForBundle(
+            VoiceCatalog.featuredBundlePackIds, helpersNeeded,
+        )
+        if (!registry.tryStartDownload(keys)) return false
+        val startSelection = getSelection()
+        val uiKey = VoiceCatalog.FEATURED_BUNDLE_ID
+        launchJob(uiKey, keys) {
+            val installedIds = withContext(Dispatchers.IO) {
+                VoiceCatalog.models
+                    .filter { VoiceModelStore.isPackInstalled(appContext, it) }
+                    .map { it.id }
+                    .toSet()
+            }
+            val missing = VoiceCatalog.featuredBundleMissing(installedIds)
+            val totalBytes = VoiceCatalog.featuredBundleTotalBytes(
+                helpersInstalled = !helpersNeeded,
+            ).toDouble()
+            var doneBytes = VoiceCatalog.featuredBundleModels()
+                .filter { it.id in installedIds }
+                .sumOf { it.totalBytes }.toDouble()
+            fun reportBundle(fraction: Float, currentBytes: Long) {
+                setEntry(
+                    uiKey,
+                    Entry(
+                        progress = ((doneBytes + fraction * currentBytes) /
+                            totalBytes).toFloat().coerceIn(0f, 1f),
+                        verifying = false,
+                    ),
+                )
+            }
+            if (helpersNeeded) {
+                val helperBytes =
+                    VoiceCatalog.helperFiles.sumOf { it.sizeBytes }
+                VoiceModelDownloader.downloadFiles(
+                    files = VoiceCatalog.helperFiles,
+                    targetDir = VoiceModelStore.helpersDir(appContext),
+                    shouldContinue = {
+                        !wifiOnly() || VoiceModelDownloader.isOnWifi(appContext)
+                    },
+                ) { progress ->
+                    when (progress) {
+                        is VoiceModelDownloader.Progress.Downloading ->
+                            reportBundle(progress.fraction, helperBytes)
+                        VoiceModelDownloader.Progress.Verifying ->
+                            setVerifying(uiKey)
+                    }
+                }
+                doneBytes += helperBytes
+            }
+            for (model in missing) {
+                VoiceModelDownloader.download(
+                    model = model,
+                    targetDir = VoiceModelStore.modelDir(appContext, model),
+                    shouldContinue = {
+                        !wifiOnly() || VoiceModelDownloader.isOnWifi(appContext)
+                    },
+                ) { progress ->
+                    when (progress) {
+                        is VoiceModelDownloader.Progress.Downloading ->
+                            reportBundle(progress.fraction, model.totalBytes)
+                        VoiceModelDownloader.Progress.Verifying ->
+                            setVerifying(uiKey)
+                    }
+                }
+                doneBytes += model.totalBytes
+                setEntry(
+                    uiKey,
+                    Entry(
+                        progress = (doneBytes / totalBytes)
+                            .toFloat().coerceIn(0f, 1f),
+                        verifying = false,
+                    ),
+                )
+            }
+            if (VoiceDownloadSelection.shouldApply(
+                    startSelection, getSelection(),
+                )
+            ) {
+                setSelection(VoiceCatalog.FEATURED_BUNDLE_ID)
+            }
+            _events.tryEmit("English + Bangla + Hindi voice installed")
+        }
+        return true
+    }
+
+    /**
+     * Deletes packs, refusing while any of them is downloading (or
+     * already deleting). Returns false when refused.
+     */
+    fun deletePacks(
+        context: Context,
+        models: List<VoiceLanguageModel>,
+    ): Boolean {
+        val appContext = context.applicationContext
+        val keys = models.map { it.packId }.toSet()
+        if (!registry.tryStartDelete(keys)) return false
+        OfflineVoiceManager.cancelSession()
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    models.forEach { VoiceModelStore.delete(appContext, it) }
+                }
+            } finally {
+                registry.finishDelete(keys)
+                _revision.value++
+            }
+        }
+        return true
+    }
+
+    private fun launchJob(
+        uiKey: String,
+        keys: Set<String>,
+        block: suspend () -> Unit,
+    ) {
+        setEntry(uiKey, Entry(progress = 0f, verifying = false))
+        lateinit var job: Job
+        job = scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message =
+                    "Download failed: ${e.message ?: "check connection and retry"}"
+                _error.value = message
+                _events.tryEmit(message)
+            } finally {
+                // Only clean up our own entries: a restarted
+                // download for the same key keeps its state.
+                synchronized(jobs) {
+                    if (jobs[uiKey] === job) jobs.remove(uiKey)
+                }
+                registry.finishDownload(keys)
+                _entries.value = _entries.value - uiKey
+                _revision.value++
+            }
+        }
+        synchronized(jobs) { jobs[uiKey] = job }
+    }
+
+    private fun report(
+        uiKey: String,
+        progress: VoiceModelDownloader.Progress,
+        base: Float,
+        span: Float,
+    ) {
+        when (progress) {
+            is VoiceModelDownloader.Progress.Downloading -> setEntry(
+                uiKey,
+                Entry(
+                    progress = base + progress.fraction * span,
+                    verifying = false,
+                ),
+            )
+            VoiceModelDownloader.Progress.Verifying -> setVerifying(uiKey)
+        }
+    }
+
+    private fun setEntry(uiKey: String, entry: Entry) {
+        _entries.value = _entries.value + (uiKey to entry)
+    }
+
+    private fun setVerifying(uiKey: String) {
+        val current = _entries.value[uiKey] ?: Entry(0f, false)
+        setEntry(uiKey, current.copy(verifying = true))
+    }
+}
