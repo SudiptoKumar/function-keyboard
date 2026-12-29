@@ -37,21 +37,43 @@ import kotlinx.coroutines.withContext
  * the reverse), corrupting install state. Every job now claims the
  * unified set of pack ids it touches (plus the shared helpers), and
  * any overlapping download or delete is refused until it finishes.
+ *
+ * Claim scope split (gate round 8): the claim above is the
+ * delete/download exclusion scope. A bundle claim covers every
+ * bundle pack plus the helpers, installed or not, so no delete can
+ * race its completeness recheck. The dictation-busy scope is
+ * narrower: only packs actually downloading (plus the helpers
+ * only while they download) refuse a dictation start. An installed
+ * English pack therefore stays usable while the bundle downloads
+ * the missing Bangla/Hindi packs around it.
  */
 internal class VoiceDownloadRegistry {
+    /** Exclusion scope: overlapping download/delete refused. */
     private val downloading = mutableSetOf<String>()
+
+    /** Busy scope: dictation for these packs is refused. */
+    private val downloadingBusy = mutableSetOf<String>()
     private val deleting = mutableSetOf<String>()
 
     @Synchronized
-    fun tryStartDownload(keys: Set<String>): Boolean {
+    fun tryStartDownload(
+        keys: Set<String>,
+        busyKeys: Set<String> = keys,
+    ): Boolean {
         if (keys.any { it in downloading || it in deleting }) return false
         downloading.addAll(keys)
+        // Busy is always a subset of the exclusion claim.
+        downloadingBusy.addAll(busyKeys.intersect(keys))
         return true
     }
 
     @Synchronized
-    fun finishDownload(keys: Set<String>) {
+    fun finishDownload(
+        keys: Set<String>,
+        busyKeys: Set<String> = keys,
+    ) {
         downloading.removeAll(keys)
+        downloadingBusy.removeAll(busyKeys)
     }
 
     @Synchronized
@@ -66,8 +88,19 @@ internal class VoiceDownloadRegistry {
         deleting.removeAll(keys)
     }
 
+    /**
+     * Dictation-busy scope (round 8): only packs actually
+     * downloading, or deleting, refuse dictation. A pack merely
+     * inside a bundle exclusion claim (installed, not
+     * downloading) is not busy.
+     */
     @Synchronized
     fun isBusy(keys: Set<String>): Boolean =
+        keys.any { it in downloadingBusy || it in deleting }
+
+    /** Exclusion scope: a download/delete claim covers [keys]. */
+    @Synchronized
+    fun isClaimed(keys: Set<String>): Boolean =
         keys.any { it in downloading || it in deleting }
 
     companion object {
@@ -141,7 +174,11 @@ object VoiceDownloadManager {
         _error.value = null
     }
 
-    /** True while any of [keys] is downloading or deleting. */
+    /**
+     * True while any of [keys] is actually downloading or
+     * deleting (dictation-busy scope, round 8). A pack inside a
+     * bundle exclusion claim but already installed is not busy.
+     */
     fun isBusy(keys: Set<String>): Boolean = registry.isBusy(keys)
 
     fun cancel(uiKey: String) {
@@ -225,11 +262,16 @@ object VoiceDownloadManager {
         val helpersNeeded = !VoiceModelStore.helpersInstalled(appContext)
         // Freeze the missing set at claim time (gate round 5):
         // the job downloads exactly that frozen set and never
-        // expands past it. The claim covers every bundle pack
-        // plus the helpers (round 7), installed or not, so a
-        // delete in flight refuses this claim and a delete
-        // starting later refuses against it; no delete can
-        // race the completeness recheck below.
+        // expands past it. The exclusion claim covers every
+        // bundle pack plus the helpers (round 7), installed or
+        // not, so a delete in flight refuses this claim and a
+        // delete starting later refuses against it; no delete
+        // can race the completeness recheck below. The voice
+        // wait and dictation-busy scope is narrower (round 8):
+        // only the packs actually downloading, plus the helpers
+        // only while they download, so dictation with an
+        // installed bundle pack is neither waited for nor
+        // refused while the missing packs download.
         val bundleModels = VoiceCatalog.featuredBundleModels()
         val installedPackIds = bundleModels
             .filter { VoiceModelStore.isPackInstalled(appContext, it) }
@@ -239,16 +281,18 @@ object VoiceDownloadManager {
             bundleModels, installedPackIds, helpersNeeded,
         )
         val keys = plan.keys
-        if (!registry.tryStartDownload(keys)) return false
+        if (!registry.tryStartDownload(keys, plan.busyKeys)) {
+            return false
+        }
         val startSelection = getSelection()
         val uiKey = VoiceCatalog.FEATURED_BUNDLE_ID
-        if (OfflineVoiceManager.isVoiceBusyFor(keys)) {
+        if (OfflineVoiceManager.isVoiceBusyFor(plan.busyKeys)) {
             _events.tryEmit(
                 "Download will start after voice finishes",
             )
         }
-        launchJob(uiKey, keys) {
-            OfflineVoiceManager.awaitVoiceIdleFor(keys)
+        launchJob(uiKey, keys, plan.busyKeys) {
+            OfflineVoiceManager.awaitVoiceIdleFor(plan.busyKeys)
             // Frozen set only (round 5): no recompute, no
             // expansion past the claim, whatever changed while
             // waiting for voice to finish.
@@ -313,9 +357,10 @@ object VoiceDownloadManager {
             }
             // Completeness recheck (round 6 M1, round 7): runs
             // inside the job, before the completion cleanup
-            // releases the all-bundle claim, so the installed
-            // set it reads cannot change under it. A pack or
-            // the helpers missing now (including an empty plan)
+            // releases the all-bundle exclusion claim, so the
+            // installed set it reads cannot change under it.
+            // A pack or the helpers missing now (including an
+            // empty plan)
             // means a plain notice, no selection change and no
             // false installed.
             val installedNow = bundleModels
@@ -449,6 +494,7 @@ object VoiceDownloadManager {
     private fun launchJob(
         uiKey: String,
         keys: Set<String>,
+        busyKeys: Set<String> = keys,
         block: suspend () -> Unit,
     ) {
         setEntry(uiKey, Entry(progress = 0f, verifying = false))
@@ -475,7 +521,7 @@ object VoiceDownloadManager {
             }
         }
         jobs.publish(uiKey, job) {
-            registry.finishDownload(keys)
+            registry.finishDownload(keys, busyKeys)
             // Only our own progress entry: a restarted download
             // for the same key keeps its entry.
             if (jobs.get(uiKey) == null) {

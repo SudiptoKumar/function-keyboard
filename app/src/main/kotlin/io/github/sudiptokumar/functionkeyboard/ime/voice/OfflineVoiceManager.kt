@@ -393,6 +393,18 @@ internal object VoiceMicRead {
     const val SAMPLES_PER_MS = 16
 
     /**
+     * Longest plausible capture backlog: the recorder buffer
+     * itself (round 8 low). A cumulative estimate lagging the
+     * wall clock by more than the buffer cannot be buffered
+     * audio; the recorder must have overrun and dropped
+     * samples (or started late), so the estimate resyncs
+     * forward instead of stamping new speech as pre-stop
+     * audio forever.
+     */
+    const val MAX_CAPTURE_BACKLOG_MS =
+        VoiceRecorderBuffer.BUFFER_SECONDS * 1_000L
+
+    /**
      * Estimated capture start of a chunk (round 7 low). The
      * wall clock before read() is not the capture time of a
      * buffered drain chunk: after stop, reads return pre-stop
@@ -400,7 +412,8 @@ internal object VoiceMicRead {
      * buffered tail away. Capture time is estimated from the
      * cumulative samples read since the recorder started,
      * clamped so a chunk never starts after the instant its
-     * samples finished arriving.
+     * samples finished arriving, and resynced forward when
+     * the lag exceeds the recorder buffer (overrun, round 8).
      */
     fun captureStartEstimateMs(
         cumulativeStartMs: Long,
@@ -410,7 +423,9 @@ internal object VoiceMicRead {
         if (samplesRead <= 0) return cumulativeStartMs
         val latestStartMs = readReturnedAtMs -
             samplesRead / SAMPLES_PER_MS
+        val earliestStartMs = latestStartMs - MAX_CAPTURE_BACKLOG_MS
         return minOf(cumulativeStartMs, latestStartMs)
+            .coerceAtLeast(earliestStartMs)
     }
 
     /** Cumulative capture start of the next chunk. */
@@ -729,8 +744,8 @@ object OfflineVoiceManager {
      * never change under a decoding tail; unrelated dictation is
      * neither waited for nor cancelled, and cannot starve the
      * claimed work by starting again and again. New dictation
-     * for claimed packs is refused by the download/delete claim,
-     * so the waited set only shrinks.
+     * for packs actually downloading/deleting is refused by
+     * the busy scope, so the waited set only shrinks.
      */
     suspend fun awaitVoiceIdleFor(
         packIds: Set<String>,
@@ -901,9 +916,13 @@ object OfflineVoiceManager {
         // or discard a detached tail, or steal the generation.
         val helpersInstalled =
             VoiceModelStore.helpersInstalled(appContext)
-        // Claim scope (M4): this request's packs, plus the shared
-        // helpers only when they are actually missing/downloading.
-        // A download of an unrelated pack never blocks this start.
+        // Busy scope (M4, round 8 split): this request's packs,
+        // plus the shared helpers only when they are actually
+        // missing/downloading. The registry answers busy only
+        // for packs actually downloading or deleting, never for
+        // an installed pack inside a bundle exclusion claim, so
+        // installed English dictation runs while the bundle
+        // downloads its missing packs.
         val busyKeys = request.packIds + if (helpersInstalled) {
             emptySet()
         } else {
@@ -960,11 +979,12 @@ object OfflineVoiceManager {
         var gen = 0
         var refusedBusy = false
         val joinJobs = sessions.withLock {
-            // Recheck the claim inside the install lock (M4): a
-            // download/delete that claimed these packs after
-            // validation refuses this start before it supersedes
-            // anything; a start installed first is visible to
-            // the claim's scoped wait from install onwards.
+            // Recheck the busy scope inside the install lock
+            // (M4): a download/delete that started on these
+            // packs after validation refuses this start before
+            // it supersedes anything; a start installed first
+            // is visible to the scoped voice wait from install
+            // onwards.
             if (VoiceDownloadManager.isBusy(busyKeys)) {
                 refusedBusy = true
                 return@withLock emptyList<Job>()

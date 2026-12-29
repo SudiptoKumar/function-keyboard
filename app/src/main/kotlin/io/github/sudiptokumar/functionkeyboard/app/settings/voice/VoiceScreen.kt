@@ -74,6 +74,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDownloadManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelDownloader
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedTail
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSelectGate
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTestLeaveDecision
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceTestSessionGuard
@@ -471,12 +472,22 @@ fun VoiceScreen() {
                     verifying = verifying[
                         VoiceCatalog.FEATURED_BUNDLE_ID
                     ] == true,
-                    deleting = deleting[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true,
+                    // Cross-row (round 8 low): a member pack
+                    // deleting blocks bundle select too, and
+                    // the bundle row shows the delete.
+                    deleting = VoiceSelectGate.bundleSelectBlocked(
+                        deletingKeys = deleting
+                            .filterValues { it }.keys,
+                        bundleId = VoiceCatalog.FEATURED_BUNDLE_ID,
+                        bundlePackIds =
+                            VoiceCatalog.featuredBundlePackIds,
+                    ),
                     deleteWaiting = deleteWaiting[
                         VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true,
+                    ] == true ||
+                        VoiceCatalog.featuredBundlePackIds.any {
+                            deleteWaiting[it] == true
+                        },
                     helpersInstalled = helpersInstalled,
                     onSelect = {
                         scope.launch {
@@ -526,6 +537,9 @@ fun VoiceScreen() {
                     verifying = verifying,
                     deleting = deleting,
                     deleteWaiting = deleteWaiting,
+                    bundleDeleteWaiting = deleteWaiting[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true,
                     onSelect = { model ->
                         scope.launch { prefs.voice.language.set(model.id) }
                     },
@@ -548,6 +562,9 @@ fun VoiceScreen() {
                     verifying = verifying,
                     deleting = deleting,
                     deleteWaiting = deleteWaiting,
+                    bundleDeleteWaiting = deleteWaiting[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true,
                     onSelect = { model ->
                         scope.launch { prefs.voice.language.set(model.id) }
                     },
@@ -822,7 +839,7 @@ private fun VoiceLanguageRow(
     onDelete: () -> Unit,
 ) {
     SegmentedListItem(
-        // Select disabled while deleting (round 7 low): a pack
+        // Select disabled while deleting (round 7/8 low): a pack
         // being removed must not become the selected voice.
         onClick = { if (installed && !deleting) onSelect() },
         shapes = shapes,
@@ -919,6 +936,7 @@ private fun VoiceLanguageGroup(
     verifying: Map<String, Boolean>,
     deleting: Map<String, Boolean> = emptyMap(),
     deleteWaiting: Map<String, Boolean> = emptyMap(),
+    bundleDeleteWaiting: Boolean = false,
     onSelect: (VoiceLanguageModel) -> Unit,
     onDownload: (VoiceLanguageModel) -> Unit,
     onCancel: (VoiceLanguageModel) -> Unit,
@@ -933,8 +951,20 @@ private fun VoiceLanguageGroup(
                 selected = selectedLanguage == model.id,
                 progress = downloadProgress[model.packId],
                 verifying = verifying[model.packId] == true,
-                deleting = deleting[model.packId] == true,
-                deleteWaiting = deleteWaiting[model.packId] == true,
+                // Cross-row (round 8 low): the bundle
+                // deleting blocks member-pack select too.
+                deleting = VoiceSelectGate.memberSelectBlocked(
+                    deletingKeys = deleting
+                        .filterValues { it }.keys,
+                    packId = model.packId,
+                    bundleId = VoiceCatalog.FEATURED_BUNDLE_ID,
+                    bundlePackIds =
+                        VoiceCatalog.featuredBundlePackIds,
+                ),
+                deleteWaiting = deleteWaiting[model.packId] == true ||
+                    (bundleDeleteWaiting &&
+                        model.packId in
+                        VoiceCatalog.featuredBundlePackIds),
                 onSelect = { onSelect(model) },
                 onDownload = { onDownload(model) },
                 onCancel = { onCancel(model) },
@@ -970,7 +1000,7 @@ private fun FeaturedBundleSection(
     val sizeLabel = VoiceCatalog.featuredBundleSizeLabel(helpersInstalled)
     SegmentedListColumn(title = "Recommended") {
         SegmentedListItem(
-            // Select disabled while deleting (round 7 low).
+            // Select disabled while deleting (round 7/8 low).
             onClick = { if (installed && !deleting) onSelect() },
             shapes = ListItemDefaults.segmentedShapes(0, 1),
             verticalAlignment = Alignment.CenterVertically,

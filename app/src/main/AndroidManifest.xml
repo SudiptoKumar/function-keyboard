@@ -145,7 +145,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Voice input fallback (system recognizer, no mic permission) -->
+        <!-- Voice input fallback (system recognizer owns the mic for this path) -->
         <activity
             android:name="io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity"
             android:theme="@style/FlorisAppTheme.Transparent"

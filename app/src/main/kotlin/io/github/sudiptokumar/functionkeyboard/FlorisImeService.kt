@@ -57,8 +57,11 @@ import io.github.sudiptokumar.functionkeyboard.ime.smartbar.createInlineSuggesti
 import io.github.sudiptokumar.functionkeyboard.ime.theme.WallpaperChangeReceiver
 import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceAnchorProofCheck
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorChangeAction
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorIdentity
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorStartTracker
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorToken
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeRootView
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowController
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -140,18 +143,40 @@ class FlorisImeService : LifecycleInputMethodService() {
         }
 
         /**
-         * Karn v1.2.3 voice fallback: no enabled voice IME -> system
-         * speech recognizer UI via VoiceInputActivity (no RECORD_AUDIO
-         * or INTERNET permission for this app). Never a silent no-op:
-         * the activity shows a guide if no recognizer exists.
+         * Editor token of the field dictation would land in
+         * now, with the tracker's session id (gate round 8).
+         * The system recognizer captures it at launch and
+         * rechecks it before committing, so recognized text
+         * can never land in a field switched to meanwhile, or
+         * in a password field.
+         */
+        fun currentVoiceEditorToken(): VoiceEditorToken? {
+            val ims = FlorisImeServiceReference.get() ?: return null
+            val info = ims.currentInputEditorInfo ?: return null
+            return FlorisEditorInfo.wrap(
+                info, ims.editorStartTracker.currentSessionId,
+            ).voiceEditorToken
+        }
+
+        /**
+         * Karn v1.2.3 voice fallback: no enabled voice IME ->
+         * system speech recognizer UI via VoiceInputActivity.
+         * The system app owns the microphone for this path;
+         * this app's RECORD_AUDIO/INTERNET permissions are for
+         * opt-in offline voice only. Never a silent no-op: the
+         * activity shows a guide if no recognizer exists, and
+         * refuses plainly if the field changed or is a
+         * password field when the result returns (round 8).
          */
         fun launchVoiceRecognizer(): Boolean {
             val ims = FlorisImeServiceReference.get() ?: return false
+            val token = currentVoiceEditorToken()
             return try {
-                ims.launchActivity(
-                    io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity::class,
-                ) {
+                ims.launchActivity(VoiceInputActivity::class) {
                     it.flags = Intent.FLAG_ACTIVITY_NEW_TASK
+                    if (token != null) {
+                        VoiceInputActivity.putEditorToken(it, token)
+                    }
                 }
                 true
             } catch (_: Exception) {
@@ -320,17 +345,28 @@ class FlorisImeService : LifecycleInputMethodService() {
      * same field. A restart (rotation) whose identity could
      * not be proven finalizes the visible partial and decodes
      * the tail detached instead of discarding it; a genuine
-     * field switch cancels as before.
+     * field switch cancels as before. At onStartInput the
+     * restart finalize is deferred (round 8 low): the anchor
+     * proof may only become readable at the view callback,
+     * and finalizing first would end dictation before that
+     * proof could preserve it.
      */
     private fun endVoiceForEditorChange(
         sameField: Boolean,
         restarting: Boolean,
+        finalCallback: Boolean,
     ) {
-        if (sameField) return
-        if (restarting) {
-            OfflineVoiceManager.finalizeSessionForEditorChange()
-        } else {
-            OfflineVoiceManager.cancelSession()
+        when (
+            VoiceEditorChangeAction.decide(
+                sameField, restarting, finalCallback,
+            )
+        ) {
+            VoiceEditorChangeAction.Action.NONE,
+            VoiceEditorChangeAction.Action.DEFER -> Unit
+            VoiceEditorChangeAction.Action.FINALIZE ->
+                OfflineVoiceManager.finalizeSessionForEditorChange()
+            VoiceEditorChangeAction.Action.CANCEL ->
+                OfflineVoiceManager.cancelSession()
         }
     }
 
@@ -550,6 +586,7 @@ class FlorisImeService : LifecycleInputMethodService() {
         }
         endVoiceForEditorChange(
             decision?.preserveSession == true, restarting,
+            finalCallback = false,
         )
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
@@ -565,6 +602,7 @@ class FlorisImeService : LifecycleInputMethodService() {
         }
         endVoiceForEditorChange(
             decision?.preserveSession == true, restarting,
+            finalCallback = true,
         )
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInputView(info, restarting)
@@ -701,9 +739,14 @@ class FlorisImeService : LifecycleInputMethodService() {
                     current, detachedPending, proof,
                 )
             }
-            if (decision?.preserveSession != true) {
-                io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
-            }
+            // Final callback for a deferred restart (round 8):
+            // an unproven field finalizes its tail detached
+            // instead of discarding the visible partial.
+            endVoiceForEditorChange(
+                decision?.preserveSession == true,
+                restarting = true,
+                finalCallback = true,
+            )
             val ic = WeakReference(currentInputConnection)
             val editorInfo = FlorisEditorInfo.wrap(
                 info,

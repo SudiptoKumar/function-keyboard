@@ -54,9 +54,11 @@ class FlorisEditorInfo private constructor(
 
     /**
      * View identity where the platform exposes it (autofill id,
-     * API 36+; EditorInfo has no public window token). Positive
-     * preservation proof only: rotation recreates the view and
-     * legitimately changes it (gate round 4 H3).
+     * API 36+; EditorInfo has no public window token). It counts
+     * only for a true restart of the same editor: rotation
+     * recreates the view and legitimately changes it, and it
+     * collides across conversations, so for a detached reopen
+     * it is neither proof nor veto (gate round 7).
      */
     val viewIdentity: String?
         get() = if (android.os.Build.VERSION.SDK_INT >= 36) {

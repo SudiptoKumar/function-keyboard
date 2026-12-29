@@ -84,15 +84,58 @@ internal fun Char.isCombiningMark(): Boolean =
  *
  * This activity is the fallback: it launches the system speech
  * recognizer UI (RecognizerIntent.ACTION_RECOGNIZE_SPEECH). The system
- * app owns the microphone and its permission, so Function Keyboard
- * needs neither RECORD_AUDIO nor INTERNET. Recognized text is committed
- * into the current field. If no recognizer exists on the device, a
- * plain guide dialog offers the system input-method settings instead of
- * failing silently.
+ * app owns the microphone and its permission for this path; this
+ * app's RECORD_AUDIO/INTERNET permissions are for opt-in offline
+ * voice only. Recognized text is committed only into the exact
+ * field the recognizer was launched from: the editor token
+ * captured at launch is rechecked before commit (gate round 8),
+ * so a field switch (or a switch into a password field) while
+ * the recognizer was open refuses with a plain notice instead
+ * of landing the words in the wrong field. If no recognizer
+ * exists on the device, a plain guide dialog offers the system
+ * input-method settings instead of failing silently.
  */
 class VoiceInputActivity : Activity() {
+
+    /** Editor this recognizer was launched from, if captured. */
+    private fun startedInToken(): VoiceEditorToken? {
+        val sessionId = intent.getLongExtra(EXTRA_SESSION_ID, 0L)
+        if (sessionId == 0L) return null
+        return VoiceEditorToken(
+            packageName = intent.getStringExtra(EXTRA_PACKAGE_NAME),
+            fieldId = intent.getIntExtra(EXTRA_FIELD_ID, 0),
+            inputType = intent.getIntExtra(EXTRA_INPUT_TYPE, 0),
+            isPassword = intent.getBooleanExtra(
+                EXTRA_IS_PASSWORD, false,
+            ),
+            fieldName = intent.getStringExtra(EXTRA_FIELD_NAME),
+            privateImeOptions = intent.getStringExtra(
+                EXTRA_PRIVATE_IME_OPTIONS,
+            ),
+            imeOptions = intent.getIntExtra(EXTRA_IME_OPTIONS, 0),
+            sessionId = sessionId,
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Defence in depth (round 8): the mic action refuses
+        // password fields before the mode branch, and this
+        // activity refuses again before opening the recognizer
+        // if it was somehow launched from one, or with no
+        // captured editor to commit back into.
+        val startedIn = startedInToken()
+        if (startedIn == null || startedIn.isPassword) {
+            toast(
+                if (startedIn?.isPassword == true) {
+                    VoicePasswordGate.REFUSAL_TEXT
+                } else {
+                    VoiceSystemVoiceCommit.FIELD_CHANGED_TEXT
+                },
+            )
+            finish()
+            return
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -121,21 +164,32 @@ class VoiceInputActivity : Activity() {
             return
         }
         val results = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+        if (resultCode != RESULT_OK) {
+            toast("Voice input cancelled")
+            finish()
+            return
+        }
+        // Recheck editor identity and password state before
+        // reading or committing anything (round 8): the field
+        // may have changed while the recognizer was open.
+        val refusal = VoiceSystemVoiceCommit.refusalText(
+            startedIn = startedInToken(),
+            current = FlorisImeService.currentVoiceEditorToken(),
+        )
+        if (refusal != null) {
+            toast(refusal)
+            finish()
+            return
+        }
         val connection = FlorisImeService.currentInputConnection()
         val charBefore = connection?.getTextBeforeCursor(1, 0)?.lastOrNull()
-        val text = if (resultCode == RESULT_OK) {
-            VoiceText.prepare(results, charBefore)
-        } else {
-            null
-        }
-        when {
-            text != null && connection != null -> {
-                if (!connection.commitText(text, 1)) {
-                    toast("Voice text could not be inserted")
-                }
+        val text = VoiceText.prepare(results, charBefore)
+        if (text != null && connection != null) {
+            if (!connection.commitText(text, 1)) {
+                toast("Voice text could not be inserted")
             }
-            resultCode == RESULT_OK -> toast("Voice text could not be inserted")
-            else -> toast("Voice input cancelled")
+        } else {
+            toast("Voice text could not be inserted")
         }
         finish()
     }
@@ -165,8 +219,31 @@ class VoiceInputActivity : Activity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
-    private companion object {
-        const val REQUEST_CODE = 4711
+    companion object {
+        private const val REQUEST_CODE = 4711
+        private const val EXTRA_PACKAGE_NAME = "voice_editor_package"
+        private const val EXTRA_FIELD_ID = "voice_editor_field_id"
+        private const val EXTRA_INPUT_TYPE = "voice_editor_input_type"
+        private const val EXTRA_IS_PASSWORD = "voice_editor_is_password"
+        private const val EXTRA_FIELD_NAME = "voice_editor_field_name"
+        private const val EXTRA_PRIVATE_IME_OPTIONS =
+            "voice_editor_private_ime_options"
+        private const val EXTRA_IME_OPTIONS = "voice_editor_ime_options"
+        private const val EXTRA_SESSION_ID = "voice_editor_session_id"
+
+        /** Captures the launch editor into the activity intent. */
+        fun putEditorToken(intent: Intent, token: VoiceEditorToken) {
+            intent.putExtra(EXTRA_PACKAGE_NAME, token.packageName)
+            intent.putExtra(EXTRA_FIELD_ID, token.fieldId)
+            intent.putExtra(EXTRA_INPUT_TYPE, token.inputType)
+            intent.putExtra(EXTRA_IS_PASSWORD, token.isPassword)
+            intent.putExtra(EXTRA_FIELD_NAME, token.fieldName)
+            intent.putExtra(
+                EXTRA_PRIVATE_IME_OPTIONS, token.privateImeOptions,
+            )
+            intent.putExtra(EXTRA_IME_OPTIONS, token.imeOptions)
+            intent.putExtra(EXTRA_SESSION_ID, token.sessionId)
+        }
     }
 }
 

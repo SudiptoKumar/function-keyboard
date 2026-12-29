@@ -1555,6 +1555,106 @@ internal object VoiceStartValidation {
 }
 
 /**
+ * Password-field voice gate (unit-tested, gate round 8). The
+ * refusal runs before the voice-mode branch, so System voice
+ * (the default) and Offline voice are refused alike in a
+ * password field; previously only the offline branch checked.
+ * A live offline session is never refused: tapping the mic to
+ * stop it must always work.
+ */
+internal object VoicePasswordGate {
+    const val REFUSAL_TEXT = "Voice input is off in password fields"
+
+    fun shouldRefuse(
+        isPasswordEditor: Boolean,
+        voiceActive: Boolean,
+    ): Boolean = isPasswordEditor && !voiceActive
+}
+
+/**
+ * System-recognizer commit gate (unit-tested, gate round 8).
+ * The editor token captured when the recognizer was launched
+ * is rechecked against the current editor before any text is
+ * committed: a field switch (or a switch into a password
+ * field) while the system recognizer was open refuses the
+ * commit with a plain notice instead of landing the words in
+ * the wrong field.
+ */
+internal object VoiceSystemVoiceCommit {
+    const val FIELD_CHANGED_TEXT =
+        "Voice text was not inserted because the field changed"
+
+    /** Plain refusal notice, or null when the commit may land. */
+    fun refusalText(
+        startedIn: VoiceEditorToken?,
+        current: VoiceEditorToken?,
+    ): String? = when {
+        startedIn?.isPassword == true ||
+            current?.isPassword == true ->
+            VoicePasswordGate.REFUSAL_TEXT
+        startedIn == null || current == null ||
+            !startedIn.canCommitInto(current) ->
+            FIELD_CHANGED_TEXT
+        else -> null
+    }
+}
+
+/**
+ * Editor-change voice action (unit-tested, gate round 8 low).
+ * A restart whose same-field proof is not readable yet at
+ * onStartInput may still be upgraded by the anchor proof at
+ * the view callback, so finalizing the session is deferred
+ * until that final callback instead of ending dictation
+ * before the proof can arrive. A genuine field switch (not a
+ * restart) still cancels at once, and a proven same field
+ * never ends dictation.
+ */
+internal object VoiceEditorChangeAction {
+    enum class Action { NONE, DEFER, FINALIZE, CANCEL }
+
+    fun decide(
+        sameField: Boolean,
+        restarting: Boolean,
+        finalCallback: Boolean,
+    ): Action = when {
+        sameField -> Action.NONE
+        restarting && !finalCallback -> Action.DEFER
+        restarting -> Action.FINALIZE
+        else -> Action.CANCEL
+    }
+}
+
+/**
+ * Cross-row select gate while deleting (unit-tested, gate
+ * round 8 low). Delete entries are keyed by the row that
+ * started them (bundle id, or one pack id), so checking only
+ * a row's own key left the other row selectable: deleting the
+ * bundle still let a member-pack row become the selected
+ * voice, and deleting one member pack still let the bundle
+ * row be selected. Both directions now block selection.
+ */
+internal object VoiceSelectGate {
+    /** Bundle row: blocked while it or any member deletes. */
+    fun bundleSelectBlocked(
+        deletingKeys: Set<String>,
+        bundleId: String,
+        bundlePackIds: Collection<String>,
+    ): Boolean =
+        bundleId in deletingKeys ||
+            bundlePackIds.any { it in deletingKeys }
+
+    /** Member row: blocked while it or the bundle deletes. */
+    fun memberSelectBlocked(
+        deletingKeys: Set<String>,
+        packId: String,
+        bundleId: String,
+        bundlePackIds: Collection<String>,
+    ): Boolean =
+        packId in deletingKeys ||
+            (packId in bundlePackIds && bundleId in deletingKeys)
+}
+
+/**
  * Error-salvage plan (unit-tested, gate round 4 M1). When a
  * session fails before a native session exists (pack load,
  * language ID, session creation), buffered/queued audio is still
@@ -1760,20 +1860,27 @@ internal class VoiceJobRegistry<K> {
 
 /**
  * Frozen bundle-download plan (unit-tested, gate round 5,
- * round 7). The missing-pack set is frozen at claim time and
- * the job downloads exactly that frozen set, never expanding
- * to a pack that became missing later. The claim, however,
- * covers every bundle pack plus the shared helpers, installed
- * or not: a delete of an installed bundle pack (or the
- * helpers) in flight then refuses the bundle claim, and a
- * delete starting later refuses against it, so no delete can
- * race the completeness recheck that runs while the claims
- * are still held.
+ * round 7, round 8). The missing-pack set is frozen at claim
+ * time and the job downloads exactly that frozen set, never
+ * expanding to a pack that became missing later. The
+ * exclusion claim, however, covers every bundle pack plus the
+ * shared helpers, installed or not: a delete of an installed
+ * bundle pack (or the helpers) in flight then refuses the
+ * bundle claim, and a delete starting later refuses against
+ * it, so no delete can race the completeness recheck that
+ * runs while the claims are still held. The busy scope is
+ * split from that claim (round 8): only the missing packs
+ * actually downloading, plus the helpers only while they
+ * download, wait for voice and refuse dictation, so an
+ * installed bundle pack (English) stays usable throughout.
  */
 internal data class VoiceBundleDownloadPlan(
     val models: List<VoiceLanguageModel>,
     val helpersNeeded: Boolean,
+    /** Delete/download exclusion scope: all bundle + helpers. */
     val keys: Set<String>,
+    /** Voice-wait/dictation-busy scope: downloading only. */
+    val busyKeys: Set<String>,
     val installedBytesAtClaim: Long,
 )
 
@@ -1793,6 +1900,12 @@ internal object VoiceBundleFreeze {
                 bundleModels.map { it.packId },
                 helpersNeeded = true,
             ),
+            busyKeys = missing.map { it.packId }.toSet() +
+                if (helpersNeeded) {
+                    setOf(VoiceDownloadRegistry.HELPERS_KEY)
+                } else {
+                    emptySet()
+                },
             installedBytesAtClaim = bundleModels
                 .filter { it.packId in installedPackIds }
                 .sumOf { it.totalBytes },

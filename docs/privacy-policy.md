@@ -27,10 +27,22 @@ backup), or a backup file you export yourself, as described below.
 
 None of this is uploaded by the app, and Android cloud backup is
 excluded for this app, so learned words, macros and settings are not
-copied to Google cloud backup. Two user-controlled exceptions: the
-in-app backup/restore writes a file only where you choose, and Android
-direct device-to-device transfer (when you set up a new phone) can
-move settings, extensions and your personal dictionary phone-to-phone.
+copied to Google cloud backup. Two user-controlled exceptions:
+
+- In-app backup/restore: when you tap Back up, the app creates a
+  backup file named
+  `backup_io.github.sudiptokumar.functionkeyboard_<version code>_<timestamp>.zip`
+  and writes it only where you choose, or shares it to an app you
+  choose. It contains only the items you select on the backup
+  screen (settings, extensions and personal dictionary by default;
+  clipboard history only if you select it), so keep it somewhere
+  private.
+- Android direct device-to-device transfer: when you set up a new
+  phone on Android 12 or later, settings, learned words and your
+  personal dictionary can move phone-to-phone. Extensions,
+  clipboard history and downloaded voice models do not transfer,
+  and on older Android versions nothing is transferred or backed
+  up automatically.
 
 ## Microphone and voice
 

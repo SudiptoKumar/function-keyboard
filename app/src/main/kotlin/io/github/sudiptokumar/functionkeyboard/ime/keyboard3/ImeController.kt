@@ -67,6 +67,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoicePasswordGate
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceComposingPolicy
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedInsert
@@ -944,7 +945,7 @@ class ImeController(
                 OfflineVoiceManager.State.Idle -> Unit
             }
             if (state.editor.info.isPasswordEditor) {
-                OfflineVoiceManager.showError("Voice input is off in password fields")
+                OfflineVoiceManager.showError(VoicePasswordGate.REFUSAL_TEXT)
                 return
             }
             val context = FlorisApplication.getHack()
@@ -1731,7 +1732,26 @@ class ImeController(
                 ImeActions.CompactLayoutToLeft -> windowController?.actions?.compactLayoutToLeft()
                 ImeActions.CompactLayoutToRight -> windowController?.actions?.compactLayoutToRight()
                 ImeActions.ExternalVoiceInput -> {
-                    if (prefs.voice.mode.get() == VoiceMode.OFFLINE) {
+                    // Password refusal before the mode branch
+                    // (gate round 8): System voice is the
+                    // default and previously had no password
+                    // check at all, so both modes are refused
+                    // here, plainly. Stopping a live offline
+                    // session is never refused.
+                    val voiceActive =
+                        OfflineVoiceManager.state.value.let {
+                            it is OfflineVoiceManager.State.Listening ||
+                                it is OfflineVoiceManager.State.Loading
+                        }
+                    if (VoicePasswordGate.shouldRefuse(
+                            state.editor.info.isPasswordEditor,
+                            voiceActive,
+                        )
+                    ) {
+                        OfflineVoiceManager.showError(
+                            VoicePasswordGate.REFUSAL_TEXT,
+                        )
+                    } else if (prefs.voice.mode.get() == VoiceMode.OFFLINE) {
                         toggleOfflineVoice()
                     } else if (!FlorisImeService.switchToVoiceInputMethod()) {
                         // Preferred: enabled system voice IME. Fallback:
