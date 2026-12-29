@@ -144,7 +144,8 @@ class VoiceGateRound3Test : FunSpec({
             "kotlin/io/github/sudiptokumar/functionkeyboard/" +
                 "FlorisImeService.kt",
         )
-        service.contains("shouldPreserveEditorSession") shouldBe true
+        service.contains("editorStartDecision") shouldBe true
+        service.contains("VoiceEditorStartTracker") shouldBe true
         service.contains("isDetachedFinalizePending") shouldBe true
         // Anchor location: typing before shifts, typing after does not.
         VoiceDetachedInsert.locateAnchorEnd(

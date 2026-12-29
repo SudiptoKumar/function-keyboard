@@ -72,13 +72,20 @@ class VoiceGateRound5Test : FunSpec({
         preserve(
             VoiceAnchorProof(strong, strong.length, false), strong,
         ) shouldBe true
-        // Strong identity still preserves an empty field.
+        // Round 6 H1: name + hint looks no longer preserve a
+        // detached reopen (every empty composer shares them);
+        // they count only for a true restart.
         val named = identity.copy(
             fieldName = "message", hintText = "Message",
         )
         VoiceEditorPreservation.shouldPreserve(
             named, named.copy(), restarting = false,
             detachedPending = true,
+            proof = VoiceAnchorProofCheck.Proof.NONE,
+        ) shouldBe false
+        VoiceEditorPreservation.shouldPreserve(
+            named, named.copy(), restarting = true,
+            detachedPending = false,
             proof = VoiceAnchorProofCheck.Proof.NONE,
         ) shouldBe true
     }
@@ -340,7 +347,9 @@ class VoiceGateRound5Test : FunSpec({
         salvage.hasAudio shouldBe false
         salvage.bufferedAudio shouldBe null
         salvage.detectedCode shouldBe null
-        salvage.fallbackCode shouldBe null
+        // Round 6 low: fallback language is preserved, audio
+        // and detected code are not.
+        salvage.fallbackCode shouldBe "en"
         // A later error plans partial-only, never re-decode.
         VoiceSalvagePlanner.plan(
             hasNativeSession = false,

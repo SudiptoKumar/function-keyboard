@@ -58,7 +58,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.theme.WallpaperChangeReceiver
 import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceAnchorProofCheck
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorIdentity
-import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorPreservation
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorStartTracker
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeRootView
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowController
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -306,21 +306,14 @@ class FlorisImeService : LifecycleInputMethodService() {
     private val wallpaperChangeReceiver = WallpaperChangeReceiver()
 
     /**
-     * Editor-session identity for dictation tokens: incremented on
-     * every new start-input, preserved across a restart of the same
-     * field (rotation), so dictation can tell "same field again"
-     * from "same-looking different field".
+     * Editor-session tracker for dictation tokens (round 6 M2):
+     * the previous identity is overwritten only at the final
+     * start callback, a refused restart is recorded from both
+     * callbacks under the normalized identity, and a preserved
+     * field (true restart, or detached reopen with strong proof)
+     * keeps its session id and its dictation.
      */
-    private var editorSessionSeq = 0L
-    private var editorSessionIdentity: VoiceEditorIdentity? = null
-
-    /**
-     * Identity whose restart preservation was refused in
-     * onStartInput (round 5): onStartInputView for the same
-     * restart must not re-decide against the already-updated
-     * identity and preserve what was just refused/finalized.
-     */
-    private var restartRefusedIdentity: VoiceEditorIdentity? = null
+    private val editorStartTracker = VoiceEditorStartTracker()
 
     /**
      * Ends dictation for an editor change that is not a proven
@@ -343,21 +336,6 @@ class FlorisImeService : LifecycleInputMethodService() {
 
     private fun editorIdentity(info: EditorInfo?): VoiceEditorIdentity? =
         info?.let { FlorisEditorInfo.wrap(it).voiceEditorIdentity }
-
-    /**
-     * Returns the session id for [info], assigning a new one when
-     * this is a new field instance. A preserved field (restart of
-     * the same field, or reopen with a detached tail and proof)
-     * keeps its id and its dictation.
-     */
-    private fun sessionIdFor(info: EditorInfo?, restarting: Boolean): Long {
-        val identity = editorIdentity(info)
-        if (!restarting || editorSessionSeq == 0L) {
-            editorSessionSeq++
-        }
-        if (identity != null) editorSessionIdentity = identity
-        return editorSessionSeq
-    }
 
     /**
      * Extracted-text anchor proof for an ambiguous fieldId-0
@@ -416,36 +394,39 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     /**
-     * Same field again: a restart (rotation) preserves the editor
-     * session, and so does hide/reopen of the same field while a
-     * detached voice tail is still decoding, so the tail's editor
-     * token still matches and its suffix can land. Gate round 4
-     * H3: same-looking fields (same package/input type, fieldId
-     * 0) no longer preserve on looks alone; they need strong
-     * identity or a strong, unique anchor proof, and IME
-     * options must match. A different field never preserves it;
-     * a refused restart finalizes the partial instead.
+     * Same field again: a true restart (rotation) preserves the
+     * editor session on field identity, and hide/reopen while a
+     * detached voice tail is still decoding preserves it only
+     * with a strong, unique anchor proof or a genuine view
+     * identity (round 6 H1) - fieldId, name and hint are looks
+     * every empty composer shares, so a different conversation
+     * refuses and the tail drops with a plain notice. The
+     * tracker decides both start callbacks against the same
+     * previous identity and finalizes only at the last one.
      */
-    private fun shouldPreserveEditorSession(
+    private fun editorStartDecision(
         info: EditorInfo?,
         restarting: Boolean,
-    ): Boolean {
-        val current = editorIdentity(info) ?: return false
+        callback: (
+            VoiceEditorIdentity,
+            Boolean,
+            VoiceAnchorProofCheck.Proof,
+        ) -> VoiceEditorStartTracker.Decision,
+    ): VoiceEditorStartTracker.Decision? {
+        val current = editorIdentity(info) ?: return null
         val detachedPending =
             OfflineVoiceManager.isDetachedFinalizePending
-        if (!restarting && !detachedPending) return false
-        val proof = if (current.fieldId == 0) {
+        // Anchor proof is checked for ambiguous fieldId-0
+        // editors and for every detached reopen, whatever the
+        // field id: there it is one of only two proofs allowed.
+        val proof = if (current.fieldId == 0 ||
+            (!restarting && detachedPending)
+        ) {
             anchorProofFor(info)
         } else {
             VoiceAnchorProofCheck.Proof.NONE
         }
-        return VoiceEditorPreservation.shouldPreserve(
-            previous = editorSessionIdentity,
-            current = current,
-            restarting = restarting,
-            detachedPending = detachedPending,
-            proof = proof,
-        )
+        return callback(current, detachedPending, proof)
     }
 
     // Last selection report from either cursor callback, so the
@@ -556,35 +537,43 @@ class FlorisImeService : LifecycleInputMethodService() {
         // Field switch (even within one app, keyboard staying shown):
         // never keep the microphone open into the new field. A
         // restart of the same field (rotation) preserves dictation
-        // and its composing partial instead of cancelling it.
-        val sameField = shouldPreserveEditorSession(info, restarting)
-        restartRefusedIdentity = if (restarting && !sameField) {
-            editorIdentity(info)
-        } else {
-            null
+        // and its composing partial instead of cancelling it. The
+        // previous identity is not overwritten here (round 6 M2):
+        // onStartInputView decides against the same previous field
+        // and finalizes the session id there.
+        val decision = editorStartDecision(info, restarting) {
+                current, detachedPending, proof ->
+            editorStartTracker.onStartInput(
+                current, restarting, detachedPending, proof,
+            )
         }
-        endVoiceForEditorChange(sameField, restarting)
-        sessionIdFor(info, sameField)
+        endVoiceForEditorChange(
+            decision?.preserveSession == true, restarting,
+        )
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInput(info, restarting)
         if (info == null) return
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
-        val refusedRestart = restarting &&
-            restartRefusedIdentity != null &&
-            restartRefusedIdentity == editorIdentity(info)
-        if (refusedRestart) restartRefusedIdentity = null
-        val sameField = !refusedRestart &&
-            shouldPreserveEditorSession(info, restarting)
-        endVoiceForEditorChange(sameField, restarting)
+        val decision = editorStartDecision(info, restarting) {
+                current, detachedPending, proof ->
+            editorStartTracker.onStartInputView(
+                current, restarting, detachedPending, proof,
+            )
+        }
+        endVoiceForEditorChange(
+            decision?.preserveSession == true, restarting,
+        )
         flogInfo { "info=${info?.debugSummarize()} restarting=$restarting" }
         super.onStartInputView(info, restarting)
         if (info == null) return
         currentInputConnection?.requestCursorUpdates(ImeEditor.CURSOR_UPDATES)
         val ic = WeakReference(currentInputConnection)
         val editorInfo = FlorisEditorInfo.wrap(
-            info, sessionIdFor(info, sameField),
+            info,
+            decision?.sessionId
+                ?: editorStartTracker.currentSessionId,
         )
         imeController.updateStateBlocking {
             handleStartInputView(ic, editorInfo)
@@ -640,7 +629,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
-        restartRefusedIdentity = null
+        editorStartTracker.onFinish()
         // Never keep the microphone open after leaving a field.
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "finishing=$finishingInput" }
@@ -652,7 +641,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onFinishInput() {
-        restartRefusedIdentity = null
+        editorStartTracker.onFinish()
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         flogInfo { "(no args)" }
         super.onFinishInput()
@@ -669,7 +658,7 @@ class FlorisImeService : LifecycleInputMethodService() {
     }
 
     override fun onWindowHidden() {
-        restartRefusedIdentity = null
+        editorStartTracker.onFinish()
         io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
         super.onWindowHidden()
         if (windowController.onWindowHidden()) {
@@ -704,15 +693,21 @@ class FlorisImeService : LifecycleInputMethodService() {
             // Extracting-view swap to a different field ends
             // dictation like any field switch; the same field
             // keeps its session and partial.
-            val sameField = shouldPreserveEditorSession(
+            val decision = editorStartDecision(
                 info, restarting = true,
-            )
-            if (!sameField) {
+            ) { current, detachedPending, proof ->
+                editorStartTracker.onExtractingVisibility(
+                    current, detachedPending, proof,
+                )
+            }
+            if (decision?.preserveSession != true) {
                 io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager.cancelSession()
             }
             val ic = WeakReference(currentInputConnection)
             val editorInfo = FlorisEditorInfo.wrap(
-                info, sessionIdFor(info, restarting = sameField),
+                info,
+                decision?.sessionId
+                    ?: editorStartTracker.currentSessionId,
             )
             imeController.updateStateBlocking {
                 handleStartInputView(ic, editorInfo)

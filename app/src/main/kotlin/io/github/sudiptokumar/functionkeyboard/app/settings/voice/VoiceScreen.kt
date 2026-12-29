@@ -164,6 +164,11 @@ fun VoiceScreen() {
     val downloadError by VoiceDownloadManager.error.collectAsState()
     val downloadProgress = downloadEntries.mapValues { it.value.progress }
     val verifying = downloadEntries.mapValues { it.value.verifying }
+    // Delete waiting/progress entries (round 6 M3): the row
+    // shows Waiting/Deleting with a Cancel button, same entry
+    // map and cancel path as downloads.
+    val deleting = downloadEntries.mapValues { it.value.deleting }
+    val deleteWaiting = downloadEntries.mapValues { it.value.waiting }
     LaunchedEffect(downloadRevision) {
         if (downloadRevision > 0) refreshTick++
     }
@@ -309,7 +314,7 @@ fun VoiceScreen() {
                 Button(onClick = {
                     deleteTarget = null
                     if (!VoiceDownloadManager.deletePacks(
-                            context, listOf(target),
+                            context, listOf(target), target.packId,
                         )
                     ) {
                         Toast.makeText(
@@ -339,7 +344,11 @@ fun VoiceScreen() {
             confirmButton = {
                 Button(onClick = {
                     deleteBundleModels = null
-                    if (!VoiceDownloadManager.deletePacks(context, targets)) {
+                    if (!VoiceDownloadManager.deletePacks(
+                            context, targets,
+                            VoiceCatalog.FEATURED_BUNDLE_ID,
+                        )
+                    ) {
                         Toast.makeText(
                             context,
                             "Wait for the download to finish first",
@@ -462,6 +471,12 @@ fun VoiceScreen() {
                     verifying = verifying[
                         VoiceCatalog.FEATURED_BUNDLE_ID
                     ] == true,
+                    deleting = deleting[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true,
+                    deleteWaiting = deleteWaiting[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true,
                     helpersInstalled = helpersInstalled,
                     onSelect = {
                         scope.launch {
@@ -509,6 +524,8 @@ fun VoiceScreen() {
                     selectedLanguage = selectedLanguage,
                     downloadProgress = downloadProgress,
                     verifying = verifying,
+                    deleting = deleting,
+                    deleteWaiting = deleteWaiting,
                     onSelect = { model ->
                         scope.launch { prefs.voice.language.set(model.id) }
                     },
@@ -529,6 +546,8 @@ fun VoiceScreen() {
                     selectedLanguage = selectedLanguage,
                     downloadProgress = downloadProgress,
                     verifying = verifying,
+                    deleting = deleting,
+                    deleteWaiting = deleteWaiting,
                     onSelect = { model ->
                         scope.launch { prefs.voice.language.set(model.id) }
                     },
@@ -795,6 +814,8 @@ private fun VoiceLanguageRow(
     selected: Boolean,
     progress: Float?,
     verifying: Boolean,
+    deleting: Boolean = false,
+    deleteWaiting: Boolean = false,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
     onCancel: () -> Unit,
@@ -818,6 +839,8 @@ private fun VoiceLanguageRow(
             Column {
                 Text(
                     when {
+                        deleteWaiting -> "Waiting for voice to finish"
+                        deleting -> "Deleting…"
                         verifying -> "Verifying…"
                         progress != null -> "Downloading ${(progress * 100).toInt()}%"
                         installed -> "Installed · ${model.sizeLabel}"
@@ -825,7 +848,13 @@ private fun VoiceLanguageRow(
                     },
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (progress != null) {
+                if (deleting) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp),
+                    )
+                } else if (progress != null) {
                     LinearProgressIndicator(
                         progress = { progress.coerceIn(0f, 1f) },
                         modifier = Modifier
@@ -882,6 +911,8 @@ private fun VoiceLanguageGroup(
     selectedLanguage: String,
     downloadProgress: Map<String, Float>,
     verifying: Map<String, Boolean>,
+    deleting: Map<String, Boolean> = emptyMap(),
+    deleteWaiting: Map<String, Boolean> = emptyMap(),
     onSelect: (VoiceLanguageModel) -> Unit,
     onDownload: (VoiceLanguageModel) -> Unit,
     onCancel: (VoiceLanguageModel) -> Unit,
@@ -896,6 +927,8 @@ private fun VoiceLanguageGroup(
                 selected = selectedLanguage == model.id,
                 progress = downloadProgress[model.packId],
                 verifying = verifying[model.packId] == true,
+                deleting = deleting[model.packId] == true,
+                deleteWaiting = deleteWaiting[model.packId] == true,
                 onSelect = { onSelect(model) },
                 onDownload = { onDownload(model) },
                 onCancel = { onCancel(model) },
@@ -917,6 +950,8 @@ private fun FeaturedBundleSection(
     selected: Boolean,
     progress: Float?,
     verifying: Boolean,
+    deleting: Boolean = false,
+    deleteWaiting: Boolean = false,
     helpersInstalled: Boolean,
     onSelect: () -> Unit,
     onDownload: () -> Unit,
@@ -946,6 +981,9 @@ private fun FeaturedBundleSection(
                 Column {
                     Text(
                         when {
+                            deleteWaiting ->
+                                "Waiting for voice to finish"
+                            deleting -> "Deleting…"
                             verifying -> "Verifying…"
                             progress != null ->
                                 "Downloading ${(progress * 100).toInt()}%"
@@ -959,7 +997,13 @@ private fun FeaturedBundleSection(
                         VoiceCatalog.FEATURED_BUNDLE_ALSO_TEXT,
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    if (progress != null) {
+                    if (deleting) {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                        )
+                    } else if (progress != null) {
                         LinearProgressIndicator(
                             progress = { progress.coerceIn(0f, 1f) },
                             modifier = Modifier

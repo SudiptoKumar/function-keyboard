@@ -389,6 +389,9 @@ internal object VoiceMicRead {
      */
     const val POST_STOP_GRACE_MS = 150L
 
+    /** Samples per millisecond at the 16 kHz recorder rate. */
+    const val SAMPLES_PER_MS = 16
+
     fun classify(
         read: Int,
         stopRequested: Boolean,
@@ -398,52 +401,80 @@ internal object VoiceMicRead {
         drainChunksAfterStop: Int = 0,
         chunkStartedAtMs: Long = 0L,
         stopRequestedAtMs: Long = 0L,
-    ): Outcome = when {
-        // Timestamp cutoff: speech that started after the stop
-        // tap (past a small grace for the chunk in flight) is
-        // not the tail the user stopped; deliver none of it.
-        stopRequested && stopRequestedAtMs > 0L &&
-            chunkStartedAtMs > stopRequestedAtMs + POST_STOP_GRACE_MS ->
-            Outcome(
+    ): Outcome {
+        // Sample-accurate drain trim (round 6 low): a chunk
+        // straddling the stop+grace cutoff keeps only the
+        // samples up to the cutoff instant, instead of the whole
+        // 100 ms chunk (new speech after the stop tap) or none
+        // of it (tail speech before the cutoff). A chunk that
+        // starts at or after the cutoff contributes nothing.
+        val cutoffMs = stopRequestedAtMs + POST_STOP_GRACE_MS
+        val trimmedSamples = if (
+            stopRequested && stopRequestedAtMs > 0L && read > 0
+        ) {
+            val allowedMs = cutoffMs - chunkStartedAtMs
+            when {
+                allowedMs <= 0L -> 0
+                else -> minOf(
+                    read.toLong(),
+                    allowedMs * SAMPLES_PER_MS,
+                ).toInt()
+            }
+        } else {
+            read
+        }
+        val trimmed = stopRequested &&
+            stopRequestedAtMs > 0L && read > 0 &&
+            trimmedSamples < read
+        return when {
+            // Speech that started after the stop tap (past the
+            // grace for the chunk in flight) is not the tail the
+            // user stopped; deliver none of it.
+            trimmed && trimmedSamples == 0 -> Outcome(
                 Kind.STOPPED, 0, zeroReads, exitAfter = true,
             )
-        cancelled -> Outcome(
-            Kind.CANCELLED, 0, zeroReads, exitAfter = true,
-        )
-        stopRequested && read <= 0 -> Outcome(
-            Kind.STOPPED, 0, zeroReads, exitAfter = true,
-        )
-        read < 0 -> Outcome(
-            Kind.ERROR, 0, zeroReads,
-            "Microphone read failed (code $read)",
-            exitAfter = true,
-        )
-        read == 0 -> {
-            val zeros = zeroReads + 1
-            if (zeros > maxZeroReads) {
-                Outcome(
-                    Kind.ERROR, 0, zeros,
-                    "Microphone stopped responding",
-                    exitAfter = true,
-                )
-            } else {
-                Outcome(
-                    Kind.SAMPLES, 0, zeros,
-                    exitAfter = stopRequested &&
-                        drainChunksAfterStop >=
-                        MAX_DRAIN_CHUNKS_AFTER_STOP,
-                )
+            cancelled -> Outcome(
+                Kind.CANCELLED, 0, zeroReads, exitAfter = true,
+            )
+            stopRequested && read <= 0 -> Outcome(
+                Kind.STOPPED, 0, zeroReads, exitAfter = true,
+            )
+            read < 0 -> Outcome(
+                Kind.ERROR, 0, zeroReads,
+                "Microphone read failed (code $read)",
+                exitAfter = true,
+            )
+            read == 0 -> {
+                val zeros = zeroReads + 1
+                if (zeros > maxZeroReads) {
+                    Outcome(
+                        Kind.ERROR, 0, zeros,
+                        "Microphone stopped responding",
+                        exitAfter = true,
+                    )
+                } else {
+                    Outcome(
+                        Kind.SAMPLES, 0, zeros,
+                        exitAfter = stopRequested &&
+                            drainChunksAfterStop >=
+                            MAX_DRAIN_CHUNKS_AFTER_STOP,
+                    )
+                }
             }
+            else -> Outcome(
+                Kind.SAMPLES, trimmedSamples, 0,
+                // Stop during recorder startup / a stop the
+                // recorder did not honour (gate round 4 H1):
+                // samples already read are delivered (drain),
+                // then the reader exits instead of holding the
+                // microphone open forever. A trimmed chunk has
+                // reached the cutoff, so the reader exits after
+                // delivering its pre-cutoff samples.
+                exitAfter = trimmed || (stopRequested &&
+                    drainChunksAfterStop >=
+                    MAX_DRAIN_CHUNKS_AFTER_STOP),
+            )
         }
-        else -> Outcome(
-            Kind.SAMPLES, read, 0,
-            // Stop during recorder startup / a stop the recorder
-            // did not honour (gate round 4 H1): samples already
-            // read are delivered (drain), then the reader exits
-            // instead of holding the microphone open forever.
-            exitAfter = stopRequested &&
-                drainChunksAfterStop >= MAX_DRAIN_CHUNKS_AFTER_STOP,
-        )
     }
 }
 
@@ -714,10 +745,14 @@ object OfflineVoiceManager {
     private val anchorProofSlot = VoiceAnchorProofSlot()
 
     private fun activeAnchorProofOwners(): Set<Int> =
-        sessions.activeControls()
-            .filter { !it.finished }
-            .map { it.generation }
-            .toSet() + listOfNotNull(currentControl?.generation)
+        // Finished filter on every owner, current included
+        // (round 6 low).
+        VoiceAnchorOwners.activeGenerations(
+            controls = sessions.activeControls(),
+            current = currentControl,
+            generationOf = { it.generation },
+            finishedOf = { it.finished },
+        )
 
     fun setEditorAnchorProof(sessionId: Int, proof: VoiceAnchorProof) {
         // Atomic set with active recheck (round 5 low): a proof
@@ -1192,9 +1227,13 @@ object OfflineVoiceManager {
 
     /**
      * Plain error, identity-guarded: never overwrites a live or
-     * queued session's listening bar.
+     * queued session's listening bar. Shows the error in the bar
+     * when it is free and returns
+     * false when a live session owns the bar, so the caller can
+     * still give the plain notice another way (toast) instead
+     * of dropping it silently (round 6 H1).
      */
-    fun showError(message: String) {
+    fun showError(message: String): Boolean {
         if (_state.value is State.Listening ||
             _state.value is State.Loading
         ) {
@@ -1202,9 +1241,10 @@ object OfflineVoiceManager {
                 "FunctionKeyboardVoice",
                 "error suppressed over live session: $message",
             )
-            return
+            return false
         }
         _state.value = State.Error(message)
+        return true
     }
 
     /** Shows [message] only when [sessionId] owns the bar. */
@@ -2026,6 +2066,10 @@ object OfflineVoiceManager {
                                     bufferedAudio = detected.audio
                                     salvage.bufferedAudio = detected.audio
                                     salvage.detectedCode = detected.code
+                                    // Preserve the detect fallback
+                                    // for error salvage (round 6 low).
+                                    salvage.fallbackCode =
+                                        resolvedCodes.first()
                                     endedWithSilence = detected.endedWithSilence
                                 }
                             }
@@ -2033,6 +2077,11 @@ object OfflineVoiceManager {
                         is Request.Bundle -> {
                             val candidates =
                                 VoiceCatalog.featuredBundleAllLanguages
+                            val detectFallbackCode =
+                                request.preferredLanguage
+                                    ?.lowercase()
+                                    ?.takeIf { it in candidates }
+                                    ?: "en"
                             val code: String
                             when (
                                 val plan = VoiceUtterancePlanner.bundlePlan(
@@ -2049,16 +2098,15 @@ object OfflineVoiceManager {
                                 is VoiceUtterancePlanner.Plan.Detect -> {
                                     val detected = detectLanguage(
                                         plan.candidates,
-                                        fallbackCode = request.preferredLanguage
-                                            ?.lowercase()
-                                            ?.takeIf { it in candidates }
-                                            ?: "en",
+                                        fallbackCode = detectFallbackCode,
                                         firstSegment = segmentIndex == 0,
                                     ) ?: return result(detachedSegmentText)
                                     code = detected.code
                                     bufferedAudio = detected.audio
                                     salvage.bufferedAudio = detected.audio
                                     salvage.detectedCode = detected.code
+                                    salvage.fallbackCode =
+                                        detectFallbackCode
                                     endedWithSilence = detected.endedWithSilence
                                 }
                             }

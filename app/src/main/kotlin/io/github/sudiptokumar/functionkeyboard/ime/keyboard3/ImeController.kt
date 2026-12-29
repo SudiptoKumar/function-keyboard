@@ -1182,12 +1182,18 @@ class ImeController(
                         )
                     ) {
                         // Tail drops rather than landing in a
-                        // possibly wrong field (round 5 H3):
-                        // plain notice where the bar is free.
-                        OfflineVoiceManager.showError(
-                            "Voice text was not inserted " +
-                                "because the field changed",
-                        )
+                        // possibly wrong field (round 5 H3,
+                        // round 6 H1 empty composer in another
+                        // conversation): plain notice in the bar,
+                        // or a toast when a live session owns it,
+                        // never a silent drop.
+                        val notice = "Voice text was not inserted " +
+                            "because the field changed"
+                        if (!OfflineVoiceManager.showError(notice)) {
+                            Toast.makeText(
+                                context, notice, Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                         return@updateStateBlocking
                     }
                     val originalEnd = when {
@@ -1248,9 +1254,13 @@ class ImeController(
                             userSelection,
                             state.editor.getSurroundingText(50, 10),
                         )
-                        OfflineVoiceManager.showError(
-                            "Voice text could not be inserted in this field",
-                        )
+                        val notice =
+                            "Voice text could not be inserted in this field"
+                        if (!OfflineVoiceManager.showError(notice)) {
+                            Toast.makeText(
+                                context, notice, Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                         return@updateStateBlocking
                     }
                     val insertText = if (committedVisible == null &&
@@ -1342,10 +1352,13 @@ class ImeController(
                     ) {
                         // Field changed under the tail: drop it
                         // with a plain notice, never wrong-field.
-                        OfflineVoiceManager.showError(
-                            "Voice text was not inserted " +
-                                "because the field changed",
-                        )
+                        val notice = "Voice text was not inserted " +
+                            "because the field changed"
+                        if (!OfflineVoiceManager.showError(notice)) {
+                            Toast.makeText(
+                                context, notice, Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     }
                     return
                 }

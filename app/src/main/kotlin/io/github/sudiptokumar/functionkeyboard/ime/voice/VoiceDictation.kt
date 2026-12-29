@@ -14,6 +14,7 @@
 
 package io.github.sudiptokumar.functionkeyboard.ime.voice
 
+import kotlinx.coroutines.flow.update
 import kotlin.math.sqrt
 
 /**
@@ -867,7 +868,7 @@ internal object VoiceImeOptionsIdentity {
 }
 
 internal object VoiceAnchorProofCheck {
-    enum class Proof { ANCHOR_MATCH, EMPTY_FIELD, NONE }
+    enum class Proof { ANCHOR_MATCH, NONE }
 
     /**
      * Shortest anchor that can identify a field (gate round 5
@@ -982,15 +983,17 @@ internal object VoiceEditorPreservation {
     private fun conflicting(a: String?, b: String?): Boolean =
         !a.isNullOrEmpty() && !b.isNullOrEmpty() && a != b
 
-    private fun strongMatch(
+    private fun viewIdentityMatch(
+        previous: VoiceEditorIdentity,
+        current: VoiceEditorIdentity,
+    ): Boolean =
+        !previous.viewIdentity.isNullOrEmpty() &&
+            previous.viewIdentity == current.viewIdentity
+
+    private fun nameHintMatch(
         previous: VoiceEditorIdentity,
         current: VoiceEditorIdentity,
     ): Boolean {
-        if (!previous.viewIdentity.isNullOrEmpty() &&
-            previous.viewIdentity == current.viewIdentity
-        ) {
-            return true
-        }
         // Field name plus hint/label together distinguish fields
         // that share package, input type and a zero field id.
         val nameMatches = !previous.fieldName.isNullOrEmpty() &&
@@ -1008,6 +1011,18 @@ internal object VoiceEditorPreservation {
      * the same field, or a reopen while a detached tail decodes.
      * A normal reopen is always a new session. IME options must
      * match for every field, real id or not (round 5).
+     *
+     * Round 6 H1: a detached reopen (restarting = false) is a
+     * field the user left and came back to, possibly a different
+     * conversation with the same fieldId, name and hint (every
+     * empty composer in a chat app looks alike). Looks never
+     * preserve there: only a strong, unique anchor proof or a
+     * genuine view-identity match does. FieldId / name / hint
+     * identity counts only for a true restart, where the system
+     * itself says the same editor is restarting. An empty
+     * composer in a different conversation therefore refuses,
+     * and its tail drops with a plain notice instead of landing
+     * in the wrong conversation.
      */
     fun shouldPreserve(
         previous: VoiceEditorIdentity?,
@@ -1018,35 +1033,266 @@ internal object VoiceEditorPreservation {
     ): Boolean {
         if (previous == null) return false
         if (!restarting && !detachedPending) return false
-        if (previous.packageName != current.packageName) return false
-        if (previous.inputType != current.inputType) return false
-        if (!VoiceImeOptionsIdentity.matches(
-                previous.imeOptions, current.imeOptions,
-            )
-        ) {
-            return false
-        }
-        if (conflicting(previous.fieldName, current.fieldName) ||
-            conflicting(previous.hintText, current.hintText) ||
-            conflicting(previous.label, current.label) ||
+        val prev = previous.normalized()
+        val cur = current.normalized()
+        if (prev.packageName != cur.packageName) return false
+        if (prev.inputType != cur.inputType) return false
+        if (prev.imeOptions != cur.imeOptions) return false
+        if (conflicting(prev.fieldName, cur.fieldName) ||
+            conflicting(prev.hintText, cur.hintText) ||
+            conflicting(prev.label, cur.label) ||
             conflicting(
-                previous.privateImeOptions, current.privateImeOptions,
+                prev.privateImeOptions, cur.privateImeOptions,
             )
         ) {
             return false
         }
-        if (previous.fieldId != 0 || current.fieldId != 0) {
+        if (!restarting) {
+            // Detached reopen: strong unique anchor or genuine
+            // view identity only. A conflicting real field id or
+            // view identity is a different field, anchor or not.
+            if (prev.fieldId != 0 && cur.fieldId != 0 &&
+                prev.fieldId != cur.fieldId
+            ) {
+                return false
+            }
+            if (conflicting(prev.viewIdentity, cur.viewIdentity)) {
+                return false
+            }
+            return proof ==
+                VoiceAnchorProofCheck.Proof.ANCHOR_MATCH ||
+                viewIdentityMatch(prev, cur)
+        }
+        if (prev.fieldId != 0 || cur.fieldId != 0) {
             // A real field id must match exactly; 0 vs non-zero is
             // a different (or differently reported) field.
-            return previous.fieldId != 0 &&
-                previous.fieldId == current.fieldId
+            return prev.fieldId != 0 && prev.fieldId == cur.fieldId
         }
-        // Ambiguous fieldId 0: strong identity or a strong,
-        // unique anchor match. An empty field, a short anchor
-        // and looks alone all refuse (round 5).
-        return strongMatch(previous, current) ||
+        // Ambiguous fieldId 0 restart: strong identity or a
+        // strong, unique anchor match. An empty field, a short
+        // anchor and looks alone all refuse (round 5).
+        return viewIdentityMatch(prev, cur) ||
+            nameHintMatch(prev, cur) ||
             proof == VoiceAnchorProofCheck.Proof.ANCHOR_MATCH
     }
+}
+
+/**
+ * Normalized editor identity (unit-tested, gate round 6 M2):
+ * volatile IME-option flags masked, blank strings folded to
+ * null, surrounding whitespace trimmed. Two callbacks of one
+ * restart may report the same field with different volatile
+ * flags or a null vs empty hint; they must still compare as
+ * the same identity, or a refused restart could be re-decided
+ * as a preserved one by the second callback.
+ */
+internal fun VoiceEditorIdentity.normalized(): VoiceEditorIdentity {
+    fun clean(value: String?): String? =
+        value?.trim()?.ifEmpty { null }
+    return copy(
+        packageName = clean(packageName),
+        fieldName = clean(fieldName),
+        imeOptions = VoiceImeOptionsIdentity.normalize(imeOptions),
+        hintText = clean(hintText),
+        label = clean(label),
+        privateImeOptions = clean(privateImeOptions),
+        viewIdentity = clean(viewIdentity),
+    )
+}
+
+/**
+ * Editor start-callback tracker (unit-tested, gate round 6 M2).
+ *
+ * One editor start arrives as two callbacks: onStartInput, then
+ * onStartInputView (or an extracting-visibility update). The
+ * previous identity is never overwritten until the final
+ * callback, so both callbacks decide against the same previous
+ * field instead of the second one deciding against itself. A
+ * refused restart is recorded from both callbacks under the
+ * normalized identity, and a repeat final callback for the
+ * already-finalized session neither re-decides nor allocates a
+ * second session id. A fresh onStartInput clears any stale
+ * refusal, so a later genuine restart of the same field is
+ * judged on its own proof, never blocked by an old refusal.
+ */
+internal class VoiceEditorStartTracker {
+    data class Decision(
+        val preserveSession: Boolean,
+        val sessionId: Long,
+        val refusedRestart: Boolean,
+    )
+
+    private var established: VoiceEditorIdentity? = null
+    private var sessionSeq = 0L
+    private var pendingIdentity: VoiceEditorIdentity? = null
+    private var pendingPreserve = false
+    private var pendingRestarting = false
+    private var refusedIdentity: VoiceEditorIdentity? = null
+
+    /** Identity of the established (finalized) editor session. */
+    val establishedIdentity: VoiceEditorIdentity?
+        get() = established
+
+    /** Session id of the established editor session. */
+    val currentSessionId: Long
+        get() = sessionSeq
+
+    fun onStartInput(
+        current: VoiceEditorIdentity,
+        restarting: Boolean,
+        detachedPending: Boolean,
+        proof: VoiceAnchorProofCheck.Proof,
+    ): Decision {
+        val cur = current.normalized()
+        // Fresh start sequence: an old refusal never carries
+        // into it.
+        refusedIdentity = null
+        val preserve = VoiceEditorPreservation.shouldPreserve(
+            established, cur, restarting, detachedPending, proof,
+        )
+        pendingIdentity = cur
+        pendingPreserve = preserve
+        pendingRestarting = restarting
+        val refused = restarting && !preserve
+        if (refused) refusedIdentity = cur
+        // Previous identity and session id stay untouched until
+        // the final callback.
+        return Decision(
+            preserveSession = preserve,
+            sessionId = if (preserve) sessionSeq else sessionSeq + 1,
+            refusedRestart = refused,
+        )
+    }
+
+    fun onStartInputView(
+        current: VoiceEditorIdentity,
+        restarting: Boolean,
+        detachedPending: Boolean,
+        proof: VoiceAnchorProofCheck.Proof,
+    ): Decision = finalCallback(
+        current, restarting, detachedPending, proof,
+        extracting = false,
+    )
+
+    fun onExtractingVisibility(
+        current: VoiceEditorIdentity,
+        detachedPending: Boolean,
+        proof: VoiceAnchorProofCheck.Proof,
+    ): Decision = finalCallback(
+        current, restarting = true, detachedPending, proof,
+        extracting = true,
+    )
+
+    private fun finalCallback(
+        current: VoiceEditorIdentity,
+        restarting: Boolean,
+        detachedPending: Boolean,
+        proof: VoiceAnchorProofCheck.Proof,
+        extracting: Boolean,
+    ): Decision {
+        val cur = current.normalized()
+        val pending = pendingIdentity
+        if (pending != null && pending == cur) {
+            val preserve = pendingPreserve
+            // Record the refusal from this callback too, under
+            // the normalized identity (M2).
+            val refused = (pendingRestarting || restarting) &&
+                !preserve
+            if (refused) refusedIdentity = cur
+            pendingIdentity = null
+            return finalize(cur, preserve, refused)
+        }
+        if (extracting && pending == null && established == cur &&
+            (refusedIdentity == cur || !detachedPending)
+        ) {
+            // Repeat extracting update for the session already
+            // established (including one whose restart was
+            // refused and finalized): keep its session id, never
+            // re-decide against itself or cancel it again.
+            return Decision(
+                preserveSession = true,
+                sessionId = sessionSeq,
+                refusedRestart = refusedIdentity == cur,
+            )
+        }
+        // No pending start (view-only callback), or the identity
+        // changed between callbacks: decide against the previous
+        // established identity, which was never overwritten.
+        val preserve = VoiceEditorPreservation.shouldPreserve(
+            established, cur, restarting, detachedPending, proof,
+        )
+        val refused = restarting && !preserve
+        refusedIdentity = if (refused) cur else null
+        pendingIdentity = null
+        return finalize(cur, preserve, refused)
+    }
+
+    private fun finalize(
+        cur: VoiceEditorIdentity,
+        preserve: Boolean,
+        refused: Boolean,
+    ): Decision {
+        if (!preserve || sessionSeq == 0L) sessionSeq++
+        established = cur
+        return Decision(preserve, sessionSeq, refused)
+    }
+
+    /** Hide/finish: pending and refusal end, established stays. */
+    fun onFinish() {
+        pendingIdentity = null
+        refusedIdentity = null
+    }
+}
+
+/**
+ * Bundle completeness recheck (unit-tested, gate round 6 M1).
+ * The frozen download plan never expands past its claim, so a
+ * pack (or the helpers) deleted while the job waited is still
+ * missing when the frozen set finishes. Completeness is
+ * therefore rechecked against the whole bundle before the
+ * bundle is selected or success is announced; an incomplete
+ * bundle, including an empty plan whose packs vanished while
+ * waiting, gets a plain notice and no false "installed".
+ */
+internal object VoiceBundleCompleteness {
+    const val INCOMPLETE_TEXT =
+        "Voice download incomplete. Try again."
+
+    fun isComplete(
+        requiredPackIds: Collection<String>,
+        installedPackIds: Set<String>,
+        helpersInstalled: Boolean,
+    ): Boolean =
+        requiredPackIds.isNotEmpty() && helpersInstalled &&
+            installedPackIds.containsAll(requiredPackIds)
+}
+
+/**
+ * Single-pack download progress base (unit-tested, round 6
+ * low): when the shared helpers are already installed the pack
+ * download owns the whole bar from zero; reserving the helper
+ * slice anyway made progress start at 15% for no work done.
+ */
+internal object VoiceSingleProgress {
+    fun base(helpersNeeded: Boolean): Float =
+        if (helpersNeeded) 0.15f else 0f
+
+    fun span(helpersNeeded: Boolean): Float =
+        if (helpersNeeded) 0.85f else 1f
+}
+
+/**
+ * Delete wait (unit-tested, gate round 6 M3): deleting first
+ * cancels a live session using the packs, so only a detached
+ * tail (seconds of decode) can still be running. The wait is
+ * therefore short and plain, with a visible waiting entry and
+ * a cancel button, instead of the twelve-minute download wait
+ * hanging invisibly.
+ */
+internal object VoiceDeleteWait {
+    const val TIMEOUT_MS = 60_000L
+    const val WAITING_TEXT = "Waiting for voice to finish"
+    const val TIMEOUT_TEXT = "Delete did not finish. Try again."
 }
 
 /**
@@ -1548,11 +1794,15 @@ internal class VoiceSalvageState {
     var detectedCode: String? = null
     var fallbackCode: String? = null
 
-    /** After delivery: nothing left to salvage, no duplicate. */
+    /**
+     * After delivery: nothing left to salvage, no duplicate.
+     * The fallback language is preserved (round 6 low): it is
+     * not audio, and the next utterance's error salvage still
+     * needs it as a candidate when detection never named one.
+     */
     fun clearAfterDelivery() {
         bufferedAudio = null
         detectedCode = null
-        fallbackCode = null
     }
 
     val hasAudio: Boolean
@@ -1581,4 +1831,44 @@ internal class VoiceTestSessionGuard {
     fun clear() {
         activeSessionId = -1
     }
+}
+
+/**
+ * Atomic state holder (unit-tested, gate round 6 low): every
+ * mutation goes through StateFlow.update, so concurrent
+ * progress reports, cleanup and revision bumps can never drop
+ * or resurrect an entry the way read-modify-write on .value
+ * could.
+ */
+internal class VoiceAtomicState<T>(initial: T) {
+    private val state =
+        kotlinx.coroutines.flow.MutableStateFlow(initial)
+    val flow: kotlinx.coroutines.flow.StateFlow<T> = state
+    val value: T
+        get() = state.value
+
+    fun update(transform: (T) -> T) {
+        state.update(transform)
+    }
+}
+
+/**
+ * Anchor-proof owners (unit-tested, gate round 6 low): only
+ * unfinished sessions own an anchor proof, the current session
+ * included. A finished current session must not keep its proof
+ * readable for a later field.
+ */
+internal object VoiceAnchorOwners {
+    fun <C> activeGenerations(
+        controls: List<C>,
+        current: C?,
+        generationOf: (C) -> Int,
+        finishedOf: (C) -> Boolean,
+    ): Set<Int> =
+        controls.filter { !finishedOf(it) }
+            .map { generationOf(it) }
+            .toSet() + listOfNotNull(
+                current?.takeIf { !finishedOf(it) }
+                    ?.let { generationOf(it) },
+            )
 }

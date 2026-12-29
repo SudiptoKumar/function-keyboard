@@ -112,11 +112,12 @@ class VoiceGateRound4Test : FunSpec({
             detachedPending = true,
             proof = VoiceAnchorProofCheck.Proof.ANCHOR_MATCH,
         ) shouldBe true
-        // Round 5: an empty field is not identity.
+        // Round 5/6: an empty field is not identity; the dead
+        // EMPTY_FIELD proof is gone, no proof means refuse.
         VoiceEditorPreservation.shouldPreserve(
             previous, sameLooking, restarting = false,
             detachedPending = true,
-            proof = VoiceAnchorProofCheck.Proof.EMPTY_FIELD,
+            proof = VoiceAnchorProofCheck.Proof.NONE,
         ) shouldBe false
         // Strong identity (view identity, or field name + hint).
         val withView = previous.copy(viewIdentity = "view-7")

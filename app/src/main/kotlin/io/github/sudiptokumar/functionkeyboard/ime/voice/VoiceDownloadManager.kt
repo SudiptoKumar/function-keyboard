@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -106,18 +107,28 @@ internal object VoiceDownloadSelection {
  */
 object VoiceDownloadManager {
 
-    data class Entry(val progress: Float, val verifying: Boolean)
+    data class Entry(
+        val progress: Float,
+        val verifying: Boolean,
+        /** Delete in progress: visible, cancellable (round 6 M3). */
+        val deleting: Boolean = false,
+        /** Delete waiting for a detached voice tail to finish. */
+        val waiting: Boolean = false,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val registry = VoiceDownloadRegistry()
     private val jobs = VoiceJobRegistry<String>()
 
-    private val _entries = MutableStateFlow<Map<String, Entry>>(emptyMap())
-    val entries: StateFlow<Map<String, Entry>> = _entries
+    // Atomic holders (round 6 low): progress, delete entries
+    // and revision mutate only through StateFlow.update.
+    private val entriesStore =
+        VoiceAtomicState<Map<String, Entry>>(emptyMap())
+    val entries: StateFlow<Map<String, Entry>> = entriesStore.flow
 
     /** Bumped whenever install state may have changed. */
-    private val _revision = MutableStateFlow(0)
-    val revision: StateFlow<Int> = _revision
+    private val revisionStore = VoiceAtomicState(0)
+    val revision: StateFlow<Int> = revisionStore.flow
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
@@ -186,7 +197,11 @@ object VoiceDownloadManager {
                     !wifiOnly() || VoiceModelDownloader.isOnWifi(appContext)
                 },
             ) { progress ->
-                report(model.packId, progress, base = 0.15f, span = 0.85f)
+                report(
+                    model.packId, progress,
+                    base = VoiceSingleProgress.base(helpersNeeded),
+                    span = VoiceSingleProgress.span(helpersNeeded),
+                )
             }
             if (VoiceDownloadSelection.shouldApply(
                     startSelection, getSelection(),
@@ -296,6 +311,33 @@ object VoiceDownloadManager {
                     ),
                 )
             }
+            // Completeness recheck (round 6 M1): the frozen plan
+            // never expanded past its claim, so a pack or the
+            // helpers deleted while this job waited is still
+            // missing now - including an empty plan that waited
+            // while its packs vanished. Incomplete means a plain
+            // notice, no selection change and no false installed.
+            val installedNow = bundleModels
+                .filter {
+                    VoiceModelStore.isPackInstalled(appContext, it)
+                }
+                .map { it.packId }
+                .toSet()
+            if (!VoiceBundleCompleteness.isComplete(
+                    requiredPackIds =
+                        bundleModels.map { it.packId },
+                    installedPackIds = installedNow,
+                    helpersInstalled =
+                        VoiceModelStore.helpersInstalled(appContext),
+                )
+            ) {
+                _error.value =
+                    VoiceBundleCompleteness.INCOMPLETE_TEXT
+                _events.tryEmit(
+                    VoiceBundleCompleteness.INCOMPLETE_TEXT,
+                )
+                return@launchJob
+            }
             if (VoiceDownloadSelection.shouldApply(
                     startSelection, getSelection(),
                 )
@@ -310,11 +352,22 @@ object VoiceDownloadManager {
     /**
      * Deletes packs, refusing while any of them is downloading (or
      * already deleting). Returns false when refused.
+     *
+     * Round 6 M3: the delete is visible and cancellable. Its job
+     * is published in the same registry as downloads under
+     * [uiKey] before it starts, a waiting/progress entry shows in
+     * the row while it waits for a detached voice tail and while
+     * it deletes, and the row's Cancel button cancels it through
+     * [cancel]. The wait is short and plain ([VoiceDeleteWait]):
+     * a live session using the packs is cancelled first, so only
+     * a detached tail can still be decoding.
      */
     fun deletePacks(
         context: Context,
         models: List<VoiceLanguageModel>,
+        uiKey: String,
     ): Boolean {
+        if (models.isEmpty()) return false
         val appContext = context.applicationContext
         val keys = models.map { it.packId }.toSet()
         if (!registry.tryStartDelete(keys)) return false
@@ -326,30 +379,60 @@ object VoiceDownloadManager {
         // dictation for these packs meanwhile, so no new session
         // can starve the delete.
         OfflineVoiceManager.cancelSessionIfUsing(keys)
-        if (OfflineVoiceManager.isDetachedFinalizePendingFor(keys)) {
-            _events.tryEmit(
-                "Delete will finish after voice finishes",
-            )
+        val waiting =
+            OfflineVoiceManager.isDetachedFinalizePendingFor(keys)
+        if (waiting) {
+            _events.tryEmit(VoiceDeleteWait.WAITING_TEXT)
         }
-        // Lazy + completion cleanup (round 5): cancelled
-        // before start still releases the delete claim.
+        // Visible waiting/progress entry from the first moment,
+        // so the row shows the delete and its Cancel button
+        // instead of looking idle for the whole wait.
+        setEntry(
+            uiKey,
+            Entry(
+                progress = 0f, verifying = false,
+                deleting = true, waiting = waiting,
+            ),
+        )
+        // Lazy + published before start + completion cleanup
+        // (round 5/6): cancelled before start, cancelled while
+        // waiting, timed out or finished, the delete claim, the
+        // job-map entry and the progress entry all clean up
+        // exactly once, identity-guarded.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                OfflineVoiceManager.awaitVoiceIdleFor(keys)
+                OfflineVoiceManager.awaitVoiceIdleFor(
+                    keys,
+                    timeoutMs = VoiceDeleteWait.TIMEOUT_MS,
+                )
+                setEntry(
+                    uiKey,
+                    Entry(
+                        progress = 0f, verifying = false,
+                        deleting = true, waiting = false,
+                    ),
+                )
                 withContext(Dispatchers.IO) {
-                    models.forEach { VoiceModelStore.delete(appContext, it) }
+                    models.forEach { model ->
+                        // Cancel between packs stops the rest;
+                        // files already deleted stay deleted and
+                        // the revision bump below refreshes rows.
+                        ensureActive()
+                        VoiceModelStore.delete(appContext, model)
+                    }
                 }
             } catch (e: VoiceAwaitTimeoutException) {
                 // Plain error, claim released by cleanup below;
                 // files untouched under a live tail.
-                _events.tryEmit(
-                    e.message ?: VoiceScopedAwait.TIMEOUT_TEXT,
-                )
+                _events.tryEmit(VoiceDeleteWait.TIMEOUT_TEXT)
             }
         }
-        job.invokeOnCompletion {
+        jobs.publish(uiKey, job) {
             registry.finishDelete(keys)
-            _revision.value++
+            if (jobs.get(uiKey) == null) {
+                entriesStore.update { it - uiKey }
+            }
+            revisionStore.update { it + 1 }
         }
         job.start()
         return true
@@ -388,9 +471,9 @@ object VoiceDownloadManager {
             // Only our own progress entry: a restarted download
             // for the same key keeps its entry.
             if (jobs.get(uiKey) == null) {
-                _entries.value = _entries.value - uiKey
+                entriesStore.update { it - uiKey }
             }
-            _revision.value++
+            revisionStore.update { it + 1 }
         }
         job.start()
     }
@@ -413,12 +496,18 @@ object VoiceDownloadManager {
         }
     }
 
+    // Atomic StateFlow updates (round 6 low): progress reports
+    // arrive on download threads while the screen and cleanup
+    // touch the same map; a read-modify-write on .value could
+    // drop a concurrent entry or resurrect a removed one.
     private fun setEntry(uiKey: String, entry: Entry) {
-        _entries.value = _entries.value + (uiKey to entry)
+        entriesStore.update { it + (uiKey to entry) }
     }
 
     private fun setVerifying(uiKey: String) {
-        val current = _entries.value[uiKey] ?: Entry(0f, false)
-        setEntry(uiKey, current.copy(verifying = true))
+        entriesStore.update { entries ->
+            val current = entries[uiKey] ?: Entry(0f, false)
+            entries + (uiKey to current.copy(verifying = true))
+        }
     }
 }
