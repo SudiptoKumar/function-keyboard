@@ -44,8 +44,13 @@ class VoiceGateRound3Test : FunSpec({
         // Start consults the detached registry, joins every
         // detached job, and only cancels a merely-listening
         // superseded session.
-        manager.contains("detachedJobSnapshot()") shouldBe true
-        manager.contains("joinJobs.forEach { it.join() }") shouldBe true
+        manager.contains("detachedEntrySnapshot()") shouldBe true
+        // Abandonable join (round 10 H1): queues behind every
+        // detached tail, skipping only a watchdog-wedged one.
+        manager.contains(
+            "for ((joinControl, joinJob) in joinJobs)",
+        ) shouldBe true
+        manager.contains("!joinControl.wedged") shouldBe true
         manager.contains("registerDetached(previousControl") shouldBe true
         manager.contains("previousControl.stopRequested") shouldBe true
         // The old bug: cancelling the previous job whenever the
