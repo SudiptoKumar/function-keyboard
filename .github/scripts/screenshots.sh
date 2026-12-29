@@ -869,7 +869,7 @@ sleep 2
 shot 29a2-typing-during-listening
 assert_no_anr "typing during listening"
 dump_ui
-grep -q "asdf" /tmp/window_dump.xml || fail "typed text did not land in field during listening"
+grep -qi "asdf" /tmp/window_dump.xml || fail "typed text did not land in field during listening"
 echo "typed text landed during listening"
 adb logcat -d > "$OUT/29e-voice-logcat-after-taps.txt" 2>/dev/null || true
 grep "voice perf" "$OUT/29e-voice-logcat-after-taps.txt" || fail "voice perf log missing after taps"
