@@ -128,6 +128,7 @@ swipe_up() { adb shell input swipe 540 1800 540 700 400; sleep 1; }
 wait_text() {
   local tries="${2:-15}"
   for i in $(seq 1 "$tries"); do
+    dismiss_launcher_anr
     dump_ui
     if grep -qi "$1" /tmp/window_dump.xml 2>/dev/null; then
       echo "wait_text '$1' found (try $i)"; return 0
@@ -137,6 +138,18 @@ wait_text() {
   echo "wait_text '$1' NOT found after $tries tries"; return 1
 }
 
+
+# dismiss_launcher_anr: emulator Pixel Launcher ANR dialog can block the
+# app window (seen run 52636832148); tap Wait so the journey can proceed.
+# Only the launcher dialog is dismissed, never an app ANR dialog.
+dismiss_launcher_anr() {
+  dump_ui
+  if grep -q "Pixel Launcher isn't responding" /tmp/window_dump.xml 2>/dev/null; then
+    echo "dismissing Pixel Launcher ANR dialog (emulator environment)"
+    tap_text "Wait" || true
+    sleep 3
+  fi
+}
 
 enable_ime() {
   for i in $(seq 1 15); do
