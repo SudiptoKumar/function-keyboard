@@ -648,6 +648,12 @@ dump_ui
 grep -q "English + Bangla + Hindi" /tmp/window_dump.xml || fail "search Bangla did not show featured bundle"
 
 # Real download: one button fetches helpers + all three bundle packs.
+# The emulator may report 3G instead of Wi-Fi, and Wi-Fi-only
+# downloads are on by default, which silently blocks the download
+# with only a toast. Turn that toggle off first so the journey is
+# deterministic on any emulator network type.
+tap_text "Wi-Fi only downloads" || true
+sleep 2
 tap_first_exact "Download" || fail "featured bundle Download button not found"
 sleep 5
 shot 27h-voice-bundle-downloading
