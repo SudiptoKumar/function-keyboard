@@ -195,10 +195,11 @@ account. Internet is used only to download a voice language you choose —
 tap Download, that model file comes from Hugging Face. Hugging Face
 sees your IP address and which model file you requested, like any
 download; nothing about your typing or dictation is ever sent. After download, voice works fully offline,
-even in airplane mode. The only way your settings and personal
-dictionary move to another phone is Android's direct device-to-device
-transfer when you set up a new phone (phone-to-phone, never cloud
-backup), or a backup file you export yourself.
+even in airplane mode. The only way your settings (including
+macros) and personal dictionary move to another phone is Android's
+direct device-to-device transfer when you set up a new phone
+(phone-to-phone, never cloud backup), or a backup file you export
+yourself.
 
 Permissions, complete list:
 

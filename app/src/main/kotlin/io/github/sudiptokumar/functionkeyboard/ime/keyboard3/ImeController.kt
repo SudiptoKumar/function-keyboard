@@ -68,6 +68,7 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceCatalog
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceMode
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoicePasswordGate
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSystemVoiceCommit
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceText
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceComposingPolicy
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceDetachedInsert
@@ -1736,27 +1737,60 @@ class ImeController(
                     // (gate round 8): System voice is the
                     // default and previously had no password
                     // check at all, so both modes are refused
-                    // here, plainly. Stopping a live offline
-                    // session is never refused.
+                    // here, plainly. The live-session exception
+                    // is offline-only (gate round 9): a live
+                    // offline session in System mode is stopped
+                    // before the system branch, never left
+                    // listening under a system recognizer, and
+                    // never licenses system voice in a
+                    // password field. In Offline mode the tap
+                    // stops it through toggleOfflineVoice.
+                    val offlineMode =
+                        prefs.voice.mode.get() == VoiceMode.OFFLINE
                     val voiceActive =
                         OfflineVoiceManager.state.value.let {
                             it is OfflineVoiceManager.State.Listening ||
                                 it is OfflineVoiceManager.State.Loading
                         }
-                    if (VoicePasswordGate.shouldRefuse(
+                    if (voiceActive && !offlineMode) {
+                        OfflineVoiceManager.stop()
+                    } else if (VoicePasswordGate.shouldRefuse(
                             state.editor.info.isPasswordEditor,
                             voiceActive,
+                            offlineMode,
                         )
                     ) {
                         OfflineVoiceManager.showError(
                             VoicePasswordGate.REFUSAL_TEXT,
                         )
-                    } else if (prefs.voice.mode.get() == VoiceMode.OFFLINE) {
+                    } else if (offlineMode) {
                         toggleOfflineVoice()
-                    } else if (!FlorisImeService.switchToVoiceInputMethod()) {
-                        // Preferred: enabled system voice IME. Fallback:
-                        // system recognizer UI. Never silent (Karn v1.2.3).
-                        FlorisImeService.launchVoiceRecognizer()
+                    } else {
+                        // No system voice at all while an editor
+                        // start is pending or the captured field
+                        // is a password field (gate round 9):
+                        // the token is null then, and switching
+                        // to a system voice IME would bypass the
+                        // recognizer token recheck entirely.
+                        val token =
+                            FlorisImeService.currentVoiceEditorToken()
+                        if (token == null || token.isPassword) {
+                            OfflineVoiceManager.showError(
+                                if (token?.isPassword == true) {
+                                    VoicePasswordGate.REFUSAL_TEXT
+                                } else {
+                                    VoiceSystemVoiceCommit
+                                        .FIELD_CHANGED_TEXT
+                                },
+                            )
+                        } else if (
+                            !FlorisImeService.switchToVoiceInputMethod()
+                        ) {
+                            // Preferred: enabled system voice
+                            // IME. Fallback: system recognizer
+                            // UI. Never silent (Karn v1.2.3).
+                            FlorisImeService.launchVoiceRecognizer()
+                        }
                     }
                 }
                 ImeActions.ToggleAutocorrect -> scope.launch {

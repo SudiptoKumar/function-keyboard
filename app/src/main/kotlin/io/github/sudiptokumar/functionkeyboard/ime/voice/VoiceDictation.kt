@@ -1139,6 +1139,18 @@ internal class VoiceEditorStartTracker {
     val currentSessionId: Long
         get() = sessionSeq
 
+    /**
+     * True between onStartInput and its final callback (gate
+     * round 9). In that window the current EditorInfo already
+     * describes the new field while [currentSessionId] still
+     * names the established one, so a system-voice token built
+     * then would mix the new field with the old session and
+     * could commit into a same-looking switched-to field. No
+     * token may be issued while a start is pending.
+     */
+    val hasPendingStart: Boolean
+        get() = pendingIdentity != null
+
     fun onStartInput(
         current: VoiceEditorIdentity,
         restarting: Boolean,
@@ -1559,8 +1571,12 @@ internal object VoiceStartValidation {
  * refusal runs before the voice-mode branch, so System voice
  * (the default) and Offline voice are refused alike in a
  * password field; previously only the offline branch checked.
- * A live offline session is never refused: tapping the mic to
- * stop it must always work.
+ * The live-session exception is offline-only (gate round 9):
+ * in Offline mode tapping the mic stops the live session and
+ * must always work, but in System mode a live offline session
+ * never licenses launching system voice into a password
+ * field. The mic action stops that session before the system
+ * branch instead, so no system recognizer opens there.
  */
 internal object VoicePasswordGate {
     const val REFUSAL_TEXT = "Voice input is off in password fields"
@@ -1568,7 +1584,9 @@ internal object VoicePasswordGate {
     fun shouldRefuse(
         isPasswordEditor: Boolean,
         voiceActive: Boolean,
-    ): Boolean = isPasswordEditor && !voiceActive
+        offlineMode: Boolean,
+    ): Boolean =
+        isPasswordEditor && !(voiceActive && offlineMode)
 }
 
 /**

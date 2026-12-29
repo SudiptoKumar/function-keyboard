@@ -4,9 +4,10 @@
      macros, clipboard history, voice models and settings are all
      excluded from cloud backup.
      Device-to-device transfer (new-phone setup, phone to phone):
-     only settings and the personal dictionary move, matching the
-     privacy policy. Clipboard history databases and downloaded
-     voice models never transfer. -->
+     only settings (macros live in settings) and the personal
+     dictionary move, matching the privacy policy. Clipboard
+     history databases and downloaded voice models never
+     transfer. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />

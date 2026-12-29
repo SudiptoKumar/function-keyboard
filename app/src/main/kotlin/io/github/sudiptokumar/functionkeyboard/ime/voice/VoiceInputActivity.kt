@@ -76,6 +76,32 @@ internal fun Char.isCombiningMark(): Boolean =
         category == CharCategory.ENCLOSING_MARK
 
 /**
+ * Recognizer launch decision on (re)creation (unit-tested,
+ * gate round 9). Rotation or process recreation while the
+ * system recognizer is open recreates this activity before
+ * the result is delivered; launching again there would stack
+ * a second recognizer over the first result. A recreated
+ * activity that already launched waits for its result, one
+ * that was showing the no-recognizer guide shows it again,
+ * and only a fresh activity (or one recreated before either
+ * happened) launches.
+ */
+internal object VoiceRecognizerLaunch {
+    enum class Action { LAUNCH, WAIT_FOR_RESULT, SHOW_GUIDE }
+
+    fun decide(
+        isRecreation: Boolean,
+        recognizerLaunched: Boolean,
+        guideShown: Boolean,
+    ): Action = when {
+        guideShown -> Action.SHOW_GUIDE
+        isRecreation && recognizerLaunched ->
+            Action.WAIT_FOR_RESULT
+        else -> Action.LAUNCH
+    }
+}
+
+/**
  * Karn v1.2.3: "Voice not working it's ok?" — it was not.
  *
  * Root cause: the mic action only tried to switch to an enabled system
@@ -96,6 +122,10 @@ internal fun Char.isCombiningMark(): Boolean =
  * input-method settings instead of failing silently.
  */
 class VoiceInputActivity : Activity() {
+
+    private var recognizerLaunched = false
+    private var guideShown = false
+    private var guideDialog: AlertDialog? = null
 
     /** Editor this recognizer was launched from, if captured. */
     private fun startedInToken(): VoiceEditorToken? {
@@ -136,6 +166,29 @@ class VoiceInputActivity : Activity() {
             finish()
             return
         }
+        // Recreation guard (gate round 9): never launch a
+        // second recognizer over a pending result, and never
+        // strand a recreated guide activity blank.
+        recognizerLaunched = savedInstanceState?.getBoolean(
+            STATE_RECOGNIZER_LAUNCHED, false,
+        ) ?: false
+        guideShown = savedInstanceState?.getBoolean(
+            STATE_GUIDE_SHOWN, false,
+        ) ?: false
+        when (
+            VoiceRecognizerLaunch.decide(
+                isRecreation = savedInstanceState != null,
+                recognizerLaunched = recognizerLaunched,
+                guideShown = guideShown,
+            )
+        ) {
+            VoiceRecognizerLaunch.Action.WAIT_FOR_RESULT -> return
+            VoiceRecognizerLaunch.Action.SHOW_GUIDE -> {
+                showNoRecognizerGuide()
+                return
+            }
+            VoiceRecognizerLaunch.Action.LAUNCH -> Unit
+        }
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
@@ -149,11 +202,27 @@ class VoiceInputActivity : Activity() {
             putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         try {
+            recognizerLaunched = true
             @Suppress("DEPRECATION")
             startActivityForResult(intent, REQUEST_CODE)
         } catch (_: ActivityNotFoundException) {
+            recognizerLaunched = false
             showNoRecognizerGuide()
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(
+            STATE_RECOGNIZER_LAUNCHED, recognizerLaunched,
+        )
+        outState.putBoolean(STATE_GUIDE_SHOWN, guideShown)
+    }
+
+    override fun onDestroy() {
+        guideDialog?.dismiss()
+        guideDialog = null
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
@@ -195,7 +264,8 @@ class VoiceInputActivity : Activity() {
     }
 
     private fun showNoRecognizerGuide() {
-        AlertDialog.Builder(this)
+        guideShown = true
+        guideDialog = AlertDialog.Builder(this)
             .setTitle("Voice typing is not set up")
             .setMessage(
                 "No voice typing service was found on this phone. " +
@@ -221,6 +291,9 @@ class VoiceInputActivity : Activity() {
 
     companion object {
         private const val REQUEST_CODE = 4711
+        private const val STATE_RECOGNIZER_LAUNCHED =
+            "voice_recognizer_launched"
+        private const val STATE_GUIDE_SHOWN = "voice_guide_shown"
         private const val EXTRA_PACKAGE_NAME = "voice_editor_package"
         private const val EXTRA_FIELD_ID = "voice_editor_field_id"
         private const val EXTRA_INPUT_TYPE = "voice_editor_input_type"

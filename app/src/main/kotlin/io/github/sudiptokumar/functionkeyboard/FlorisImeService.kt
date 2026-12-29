@@ -62,6 +62,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorIdentity
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorStartTracker
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceEditorToken
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceInputActivity
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoicePasswordGate
+import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceSystemVoiceCommit
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeRootView
 import io.github.sudiptokumar.functionkeyboard.ime.window.ImeWindowController
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -148,10 +150,20 @@ class FlorisImeService : LifecycleInputMethodService() {
          * The system recognizer captures it at launch and
          * rechecks it before committing, so recognized text
          * can never land in a field switched to meanwhile, or
-         * in a password field.
+         * in a password field. While an editor start is still
+         * pending (onStartInput seen, final callback not yet,
+         * gate round 9) there is no token at all: the current
+         * EditorInfo already describes the new field while the
+         * session id still names the established one, and a
+         * token mixing the two could commit into a
+         * same-looking switched-to field. Null refuses.
          */
         fun currentVoiceEditorToken(): VoiceEditorToken? {
             val ims = FlorisImeServiceReference.get() ?: return null
+            if (ims.editorStartTracker.hasPendingStart) return null
+            if (ims.editorStartTracker.currentSessionId == 0L) {
+                return null
+            }
             val info = ims.currentInputEditorInfo ?: return null
             return FlorisEditorInfo.wrap(
                 info, ims.editorStartTracker.currentSessionId,
@@ -171,12 +183,24 @@ class FlorisImeService : LifecycleInputMethodService() {
         fun launchVoiceRecognizer(): Boolean {
             val ims = FlorisImeServiceReference.get() ?: return false
             val token = currentVoiceEditorToken()
+            // No captured editor (none current, or a start
+            // still pending, gate round 9), or a password
+            // field: refuse plainly here instead of opening a
+            // recognizer whose text could never land safely.
+            if (token == null || token.isPassword) {
+                OfflineVoiceManager.showError(
+                    if (token?.isPassword == true) {
+                        VoicePasswordGate.REFUSAL_TEXT
+                    } else {
+                        VoiceSystemVoiceCommit.FIELD_CHANGED_TEXT
+                    },
+                )
+                return false
+            }
             return try {
                 ims.launchActivity(VoiceInputActivity::class) {
                     it.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    if (token != null) {
-                        VoiceInputActivity.putEditorToken(it, token)
-                    }
+                    VoiceInputActivity.putEditorToken(it, token)
                 }
                 true
             } catch (_: Exception) {

@@ -3,8 +3,8 @@
      backed up. This format cannot separate cloud backup from
      device transfer, so the safe choice is to include nothing;
      Android 12+ uses data_extraction_rules.xml, where cloud stays
-     empty and only settings + personal dictionary transfer
-     phone-to-phone. The in-app backup export still writes a file
-     only where the user chooses. -->
+     empty and only settings (including macros) + personal
+     dictionary transfer phone-to-phone. The in-app backup export
+     still writes a file only where the user chooses. -->
 <full-backup-content>
 </full-backup-content>

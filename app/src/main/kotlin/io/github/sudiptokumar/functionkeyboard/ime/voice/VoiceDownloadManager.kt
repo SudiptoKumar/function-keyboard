@@ -73,7 +73,12 @@ internal class VoiceDownloadRegistry {
         busyKeys: Set<String> = keys,
     ) {
         downloading.removeAll(keys)
-        downloadingBusy.removeAll(busyKeys)
+        // Mirror tryStartDownload (gate round 9): busy was
+        // only ever added for busyKeys inside the exclusion
+        // claim, so only that intersection may be cleared.
+        // Clearing all of busyKeys could un-busy a pack whose
+        // own download is still running.
+        downloadingBusy.removeAll(busyKeys.intersect(keys))
     }
 
     @Synchronized

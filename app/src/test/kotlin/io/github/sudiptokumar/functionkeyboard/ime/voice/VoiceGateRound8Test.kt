@@ -146,13 +146,22 @@ class VoiceGateRound8Test : FunSpec({
     test("password refusal before mode branch both modes") {
         VoicePasswordGate.shouldRefuse(
             isPasswordEditor = true, voiceActive = false,
+            offlineMode = false,
+        ) shouldBe true
+        VoicePasswordGate.shouldRefuse(
+            isPasswordEditor = true, voiceActive = false,
+            offlineMode = true,
         ) shouldBe true
         VoicePasswordGate.shouldRefuse(
             isPasswordEditor = false, voiceActive = false,
+            offlineMode = false,
         ) shouldBe false
-        // Stopping a live session is never refused.
+        // Stopping a live session is never refused in
+        // Offline mode; the exception is offline-only
+        // (round 9 covers System mode).
         VoicePasswordGate.shouldRefuse(
             isPasswordEditor = true, voiceActive = true,
+            offlineMode = true,
         ) shouldBe false
 
         val controller = source(
@@ -165,7 +174,7 @@ class VoiceGateRound8Test : FunSpec({
         val refusalAt = micAction.indexOf(
             "VoicePasswordGate.shouldRefuse(",
         )
-        val offlineAt = micAction.indexOf("VoiceMode.OFFLINE")
+        val offlineAt = micAction.indexOf("toggleOfflineVoice()")
         val systemAt = micAction.indexOf(
             "switchToVoiceInputMethod()",
         )
@@ -349,10 +358,10 @@ class VoiceGateRound8Test : FunSpec({
         val privacy = doc("privacy-policy.md")
         privacy.contains(
             "backup_io.github.sudiptokumar.functionkeyboard_" +
-                "<version code>_<timestamp>.zip",
+                "<version-code>_<timestamp>.zip",
         ) shouldBe true
         privacy.contains(
-            "settings, learned words and your",
+            "settings (including macros),",
         ) shouldBe true
         privacy.contains(
             "move settings, extensions and your personal dictionary",
