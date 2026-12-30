@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -133,6 +135,34 @@ internal object VoiceDownloadSelection {
 }
 
 /**
+ * Download progress throttle (v1.5.4 hang fix, unit-tested).
+ * The downloader reports every 64 KB chunk; on fast Wi-Fi that
+ * was 100+ StateFlow updates a second, each recomposing the
+ * voice list on the main thread. Progress now publishes at most
+ * every [MIN_INTERVAL_MS] or when it moves by [MIN_FRACTION],
+ * whichever comes first. Verifying, deleting, waiting and
+ * completion states are never throttled.
+ */
+internal object VoiceProgressThrottle {
+    const val MIN_INTERVAL_MS = 200L
+    const val MIN_FRACTION = 0.01f
+
+    fun shouldPublish(
+        lastProgress: Float?,
+        lastPublishedMs: Long,
+        newProgress: Float,
+        nowMs: Long,
+    ): Boolean {
+        if (lastProgress == null) return true
+        if (newProgress >= 1f) return true
+        if (kotlin.math.abs(newProgress - lastProgress) >= MIN_FRACTION) {
+            return true
+        }
+        return nowMs - lastPublishedMs >= MIN_INTERVAL_MS
+    }
+}
+
+/**
  * Application-scope voice download jobs.
  *
  * Jobs live here, not in the settings composition, so rotating the
@@ -154,7 +184,11 @@ object VoiceDownloadManager {
         val waiting: Boolean = false,
     )
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    // Off Main (v1.5.4 hang fix): download jobs, progress reports
+    // and delete work must never queue on the IME main thread.
+    // Entries are atomic StateFlow updates, safe from any thread;
+    // setSelection writes a preference (suspend, thread-safe).
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val registry = VoiceDownloadRegistry()
     private val jobs = VoiceJobRegistry<String>()
 
@@ -253,6 +287,7 @@ object VoiceDownloadManager {
                 setSelection(selectionId)
             }
             _events.tryEmit("${model.englishName} voice installed")
+            true
         }
         return true
     }
@@ -388,7 +423,7 @@ object VoiceDownloadManager {
                 _events.tryEmit(
                     VoiceBundleCompleteness.INCOMPLETE_TEXT,
                 )
-                return@launchJob
+                return@launchJob false
             }
             if (VoiceDownloadSelection.shouldApply(
                     startSelection, getSelection(),
@@ -397,6 +432,7 @@ object VoiceDownloadManager {
                 setSelection(VoiceCatalog.FEATURED_BUNDLE_ID)
             }
             _events.tryEmit("English + Bangla + Hindi voice installed")
+            true
         }
         return true
     }
@@ -497,11 +533,51 @@ object VoiceDownloadManager {
         return true
     }
 
+    /**
+     * Deletes the shared helper models (legacy storage reclaim):
+     * same claim/cancel/wait rules as pack delete, keyed on the
+     * helpers so no download or dictation races the removal.
+     */
+    fun deleteLegacyHelpers(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val keys = setOf(VoiceDownloadRegistry.HELPERS_KEY)
+        if (!registry.tryStartDelete(keys)) return false
+        OfflineVoiceManager.cancelSessionIfUsing(keys)
+        val uiKey = VoiceDownloadRegistry.HELPERS_KEY
+        setEntry(
+            uiKey,
+            Entry(progress = 0f, verifying = false, deleting = true),
+        )
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                OfflineVoiceManager.awaitVoiceIdleFor(
+                    keys,
+                    timeoutMs = VoiceDeleteWait.TIMEOUT_MS,
+                )
+                ensureActive()
+                withContext(Dispatchers.IO) {
+                    VoiceModelStore.deleteHelpers(appContext)
+                }
+            } catch (e: VoiceAwaitTimeoutException) {
+                _events.tryEmit(VoiceDeleteWait.TIMEOUT_TEXT)
+            }
+        }
+        jobs.publish(uiKey, job) {
+            registry.finishDelete(keys)
+            if (jobs.get(uiKey) == null) {
+                entriesStore.update { it - uiKey }
+            }
+            revisionStore.update { it + 1 }
+        }
+        job.start()
+        return true
+    }
+
     private fun launchJob(
         uiKey: String,
         keys: Set<String>,
         busyKeys: Set<String> = keys,
-        block: suspend () -> Unit,
+        block: suspend () -> Boolean,
     ) {
         setEntry(uiKey, Entry(progress = 0f, verifying = false))
         // Lazy, published before start, cleanup on completion
@@ -512,7 +588,12 @@ object VoiceDownloadManager {
         // entry over a restarted download.
         val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                block()
+                val completed = block()
+                // Final flush (gate fix): publish the completed
+                // state, verifying cleared, instead of leaving a
+                // throttled progress or a stuck Verifying row as
+                // the last thing the screen saw.
+                if (completed) publishFinal(uiKey)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: VoiceAwaitTimeoutException) {
@@ -560,14 +641,107 @@ object VoiceDownloadManager {
     // arrive on download threads while the screen and cleanup
     // touch the same map; a read-modify-write on .value could
     // drop a concurrent entry or resurrect a removed one.
-    private fun setEntry(uiKey: String, entry: Entry) {
+    private val lastProgressPublish =
+        java.util.concurrent.ConcurrentHashMap<String, Pair<Float, Long>>()
+
+    // Throttled progress is held, not dropped (gate fix): the
+    // latest held value flushes after the throttle interval, on
+    // Verifying, and at completion, so the bar never stalls at a
+    // stale fraction and Verifying never sticks.
+    private val pendingProgress =
+        java.util.concurrent.ConcurrentHashMap<String, Entry>()
+    private val flushJobs =
+        java.util.concurrent.ConcurrentHashMap<String, Job>()
+
+    private fun publishEntry(uiKey: String, entry: Entry) {
+        if (!entry.verifying && !entry.deleting && !entry.waiting) {
+            lastProgressPublish[uiKey] =
+                entry.progress to System.currentTimeMillis()
+        }
         entriesStore.update { it + (uiKey to entry) }
     }
 
+    private fun scheduleFlush(uiKey: String) {
+        if (flushJobs.containsKey(uiKey)) return
+        val job = scope.launch {
+            delay(VoiceProgressThrottle.MIN_INTERVAL_MS)
+            flushJobs.remove(uiKey)
+            val pending = pendingProgress.remove(uiKey)
+                ?: return@launch
+            val current = entriesStore.flow.value[uiKey]
+                ?: return@launch
+            // A state change since the hold (verifying, deleting)
+            // already flushed or superseded this value.
+            if (current.verifying || current.deleting ||
+                current.waiting
+            ) {
+                return@launch
+            }
+            publishEntry(uiKey, pending)
+        }
+        if (flushJobs.putIfAbsent(uiKey, job) != null) {
+            job.cancel()
+        }
+    }
+
+    private fun setEntry(uiKey: String, entry: Entry) {
+        // Throttle plain downloading progress only; every other
+        // state (verifying/deleting/waiting/final) publishes now.
+        val plainProgress = !entry.verifying && !entry.deleting &&
+            !entry.waiting && entry.progress in 0f..1f
+        if (!plainProgress) {
+            pendingProgress.remove(uiKey)
+            publishEntry(uiKey, entry)
+            return
+        }
+        val current = entriesStore.flow.value[uiKey]
+        // Clearing a verifying/deleting/waiting state publishes
+        // immediately (gate fix): throttling this transition left
+        // "Verifying..." stuck after the next phase had started.
+        if (current != null && (current.verifying ||
+                current.deleting || current.waiting)
+        ) {
+            pendingProgress.remove(uiKey)
+            publishEntry(uiKey, entry)
+            return
+        }
+        val now = System.currentTimeMillis()
+        val last = lastProgressPublish[uiKey]
+        if (!VoiceProgressThrottle.shouldPublish(
+                last?.first, last?.second ?: 0L,
+                entry.progress, now,
+            )
+        ) {
+            pendingProgress[uiKey] = entry
+            scheduleFlush(uiKey)
+            return
+        }
+        pendingProgress.remove(uiKey)
+        publishEntry(uiKey, entry)
+    }
+
     private fun setVerifying(uiKey: String) {
+        // Flush held progress into the verifying state so the bar
+        // shows the true fraction while verification runs.
+        val pending = pendingProgress.remove(uiKey)
         entriesStore.update { entries ->
             val current = entries[uiKey] ?: Entry(0f, false)
-            entries + (uiKey to current.copy(verifying = true))
+            entries + (uiKey to current.copy(
+                progress = pending?.progress ?: current.progress,
+                verifying = true,
+            ))
+        }
+    }
+
+    /** Completion: full progress, verifying cleared, no hold. */
+    private fun publishFinal(uiKey: String) {
+        pendingProgress.remove(uiKey)
+        flushJobs.remove(uiKey)?.cancel()
+        if (entriesStore.flow.value.containsKey(uiKey)) {
+            publishEntry(
+                uiKey,
+                Entry(progress = 1f, verifying = false),
+            )
         }
     }
 }

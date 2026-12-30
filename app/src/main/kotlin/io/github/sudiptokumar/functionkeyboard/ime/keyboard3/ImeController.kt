@@ -48,6 +48,8 @@ import io.github.sudiptokumar.functionkeyboard.ime.functionrow.ModifierStates
 import io.github.sudiptokumar.functionkeyboard.ime.functionrow.StickyModifierTracker
 import io.github.sudiptokumar.functionkeyboard.ime.io.StorageController
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoMode
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard.IncognitoResolver
+import io.github.sudiptokumar.functionkeyboard.ime.keyboard.toggle
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.extension.loadFoundationKeyboard
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.glide.GlideSuggestionCandidate
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.hint.FlickKeyHintPlacement
@@ -449,14 +451,16 @@ class ImeController(
                         }
                     )
                     .withIncognitoMode(
-                        when (prefs.suggestion.incognitoMode.get()) {
-                            IncognitoMode.FORCE_OFF -> false
-                            IncognitoMode.FORCE_ON -> true
-                            IncognitoMode.DYNAMIC_ON_OFF -> {
-                                info.imeOptions.flagNoPersonalizedLearning ||
-                                    prefs.suggestion.forceIncognitoModeFromDynamic.get()
-                            }
-                        }
+                        // Editor no-learning always wins, even
+                        // over FORCE_OFF (v1.5.4 safety fix).
+                        IncognitoResolver.isIncognito(
+                            mode = prefs.suggestion.incognitoMode.get(),
+                            editorNoPersonalizedLearning =
+                                info.imeOptions
+                                    .flagNoPersonalizedLearning,
+                            dynamicForced = prefs.suggestion
+                                .forceIncognitoModeFromDynamic.get(),
+                        )
                     )
             )
             // Clipboard history capture must follow the effective
@@ -1854,12 +1858,26 @@ class ImeController(
                     // FORCE_ON/FORCE_OFF from Typing settings are switched
                     // to the opposite forced state; DYNAMIC keeps following
                     // the editor's no-learning flag plus the forced flag.
-                    val nowIncognito = !state.flags.isIncognitoMode
+                    // Editor no-learning wins over the toggle too
+                    // (v1.5.4): in such a field learning can be
+                    // turned on (incognito) but never off.
+                    val editorNoLearning = state.editor.info
+                        .imeOptions.flagNoPersonalizedLearning
+                    val toggle = IncognitoResolver.toggle(
+                        editorNoPersonalizedLearning =
+                            editorNoLearning,
+                        currentlyIncognito =
+                            state.flags.isIncognitoMode,
+                    )
+                    val nowIncognito = toggle.nowIncognito
                     state = state.copy(
                         flags = state.flags.withIncognitoMode(nowIncognito),
                     )
                     clipboardManager.isIncognitoMode = nowIncognito
-                    scope.launch {
+                    // No persist in a no-learning field (gate
+                    // fix): the toggle there must not change the
+                    // saved preference for later fields.
+                    if (toggle.persist) scope.launch {
                         when (prefs.suggestion.incognitoMode.get()) {
                             IncognitoMode.DYNAMIC_ON_OFF ->
                                 prefs.suggestion.forceIncognitoModeFromDynamic.set(nowIncognito)

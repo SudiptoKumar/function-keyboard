@@ -47,10 +47,10 @@ SSH sessions and terminals.
 > tap Download, that model file comes from Hugging Face. Hugging Face
 > sees your IP address and which model file you requested, like any
 > download; nothing about your typing or dictation is ever sent. After download, voice works fully offline,
-> even in airplane mode. The only way your settings and personal
-> dictionary move to another phone is Android's direct device-to-device
-> transfer when you set up a new phone (phone-to-phone, never cloud
-> backup), or a backup file you export yourself.
+> even in airplane mode. Android cloud backup and device-to-device
+> transfer copy nothing from this app; the only way your settings
+> and personal dictionary move to another phone is a backup file
+> you export yourself.
 
 Suggestions, autocorrection and word learning all happen on your device.
 
@@ -197,9 +197,8 @@ sees your IP address and which model file you requested, like any
 download; nothing about your typing or dictation is ever sent. After download, voice works fully offline,
 even in airplane mode. The only way your settings (including
 macros) and personal dictionary move to another phone is Android's
-direct device-to-device transfer when you set up a new phone
-(phone-to-phone, never cloud backup), or a backup file you export
-yourself.
+a backup file you export yourself. Android cloud backup and
+device-to-device transfer copy nothing from this app.
 
 Permissions, complete list:
 

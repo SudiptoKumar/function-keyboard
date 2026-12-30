@@ -1,6 +1,6 @@
 # Google Play listing and Data safety answers (truthful copy)
 
-For Function Keyboard 1.5.3. Keep in sync with
+For Function Keyboard 1.5.4. Keep in sync with
 [privacy-policy.md](privacy-policy.md) and the app code. Privacy
 policy URL for Play Console:
 https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md
@@ -8,20 +8,23 @@ https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.
 ## Data safety form
 
 - Does your app collect or share any of the required user data types?
-  No. Typing, learned words, clipboard history, settings and voice
-  audio stay on the device. Audio is processed on-device and never
-  stored or transmitted. Android cloud backup is excluded in
-  backup_rules.xml (all domains), so Auto Backup uploads nothing;
-  direct device-to-device transfer on new-phone setup (Android 12+,
-  data_extraction_rules.xml) can move settings (including macros),
-  learned words and the personal dictionary phone-to-phone (not
-  extensions, clipboard history or voice models), and the in-app
-  backup export
+  No. Typing, learned words, clipboard history and settings stay
+  on the device. Offline voice audio is processed on-device by
+  this app and never stored or transmitted by this app. System
+  voice is different: it hands dictation to the voice service the
+  user chose on their phone, and that service handles the audio
+  under its own privacy policy, which may include sending it to
+  its servers; this app does not record or send that audio. Android Auto Backup is off
+  (allowBackup=false) and every domain is excluded from both
+  cloud backup and device-to-device transfer, so nothing is
+  copied automatically. The in-app backup export
   (`backup_io.github.sudiptokumar.functionkeyboard_<version-code>_<timestamp>.zip`,
   timestamp in milliseconds since the epoch; contents are the
   items selected on the backup screen, settings including macros,
-  extensions and personal dictionary by default) writes only where
-  the user chooses, or is shared to an app the user chooses.
+  extensions and personal dictionary by default, sensitive
+  clipboard items always excluded, file not encrypted) writes
+  only where the user chooses, or is shared to an app the user
+  chooses.
   EmojiCompat downloadable-font loading is disabled (system emoji font only), so
   no Google font fetch happens.
 - Is all user data encrypted in transit? Not applicable (no user data

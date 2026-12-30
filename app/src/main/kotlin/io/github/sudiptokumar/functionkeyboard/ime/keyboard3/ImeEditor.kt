@@ -68,7 +68,10 @@ open class ImeEditor(
         )
     }
 
-    override fun replaceSelection(text: String, newComposition: K3TextRange?) {
+    // Own method, not a K3Editor override: k3lp 0.1.0 (the
+    // pinned release, v1.5.4) removed replaceSelection from the
+    // interface; the snapshot had it. Behaviour unchanged.
+    open fun replaceSelection(text: String, newComposition: K3TextRange?) {
         val ic = ic.get() ?: return
         ic.batchEdit {
             ic.finishComposingText()

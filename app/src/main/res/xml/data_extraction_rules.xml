@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+ data extraction rules.
-     Cloud backup: nothing ever leaves the phone. Learned words,
-     macros, clipboard history, voice models and settings are all
-     excluded from cloud backup.
-     Device-to-device transfer (new-phone setup, phone to phone):
-     only settings (macros live in settings) and the personal
-     dictionary move, matching the privacy policy. Clipboard
-     history databases and downloaded voice models never
-     transfer. -->
+<!-- Android 12+ data extraction rules (v1.5.4 safety fix).
+     Nothing leaves the phone automatically: clipboard history and
+     files, personal dictionary, learned words, settings and macros,
+     extensions and downloaded voice models are excluded from BOTH
+     cloud backup and device-to-device transfer. allowBackup is also
+     false in the manifest; these rules are defence in depth. The
+     only way data moves is the in-app backup file the user exports
+     and chooses a destination for. -->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="root" path="." />
@@ -17,11 +16,10 @@
         <exclude domain="external" path="." />
     </cloud-backup>
     <device-transfer>
-        <include domain="sharedpref" path="." />
-        <include domain="file" path="datastore/" />
-        <include domain="file" path="learned-word-counts.txt" />
-        <include domain="database" path="floris_user_dictionary" />
-        <include domain="database" path="floris_user_dictionary-wal" />
-        <include domain="database" path="floris_user_dictionary-shm" />
+        <exclude domain="root" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="database" path="." />
+        <exclude domain="sharedpref" path="." />
+        <exclude domain="external" path="." />
     </device-transfer>
 </data-extraction-rules>

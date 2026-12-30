@@ -247,7 +247,7 @@ class VoiceGateRound9Test : FunSpec({
 
     test("docs date filename and macros wording") {
         val privacy = doc("privacy-policy.md")
-        privacy.contains("Last updated: 2026-12-29.") shouldBe true
+        privacy.contains("Last updated: 2026-12-30.") shouldBe true
         privacy.contains(
             "backup_io.github.sudiptokumar.functionkeyboard_" +
                 "<version-code>_<timestamp>.zip",
@@ -258,14 +258,15 @@ class VoiceGateRound9Test : FunSpec({
         ) shouldBe true
         // Macros live in settings: named wherever settings
         // move or are backed up.
-        privacy.contains("settings (including") shouldBe true
-        privacy.contains("macros) and personal dictionary") shouldBe
-            true
+        privacy.contains(
+            "settings (including macros) and personal dictionary",
+        ) shouldBe true
         privacy.contains(
             "settings including macros, extensions",
         ) shouldBe true
+        // v1.5.4: no automatic backup/transfer wording left.
         privacy.contains(
-            "settings (including macros),",
+            "device-to-device transfer copy nothing",
         ) shouldBe true
 
         val play = doc("google-play-listing-and-data-safety.md")
@@ -274,7 +275,7 @@ class VoiceGateRound9Test : FunSpec({
                 "<version-code>_<timestamp>.zip",
         ) shouldBe true
         play.contains("<version code>") shouldBe false
-        play.contains("settings (including macros)") shouldBe true
+        play.contains("allowBackup=false") shouldBe true
         play.contains("settings including macros") shouldBe true
 
         val readme = repoFile("README.md")

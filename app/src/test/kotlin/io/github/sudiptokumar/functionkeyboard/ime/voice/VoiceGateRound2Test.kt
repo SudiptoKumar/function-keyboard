@@ -250,7 +250,7 @@ class VoiceGateRound2Test : FunSpec({
         slot.current shouldBe null
     }
 
-    test("Gate5 backup rules split cloud exclude and device transfer") {
+    test("Gate5 backup rules exclude cloud and device transfer") {
         fun readXml(path: String): org.w3c.dom.Document {
             val candidates = listOf(
                 File("src/main/$path"),
@@ -260,37 +260,41 @@ class VoiceGateRound2Test : FunSpec({
             return DocumentBuilderFactory.newInstance()
                 .newDocumentBuilder().parse(file)
         }
+        // v1.5.4: nothing backs up or transfers automatically.
+        // Legacy empty rules meant back-up-everything, so every
+        // domain is excluded explicitly in both formats.
         val legacy = readXml("res/xml/backup_rules.xml")
         legacy.documentElement.tagName shouldBe "full-backup-content"
         legacy.documentElement.getElementsByTagName("include").length shouldBe 0
+        val legacyExcludes = legacy.documentElement
+            .getElementsByTagName("exclude")
+        (0 until legacyExcludes.length).map {
+            (legacyExcludes.item(it) as org.w3c.dom.Element)
+                .getAttribute("domain")
+        }.toSet() shouldBe
+            setOf("root", "file", "database", "sharedpref", "external")
 
         val rules = readXml("res/xml/data_extraction_rules.xml")
         rules.documentElement.tagName shouldBe "data-extraction-rules"
-        val cloud = rules.getElementsByTagName("cloud-backup").item(0)
-        val cloudExcludes = (cloud as org.w3c.dom.Element)
-            .getElementsByTagName("exclude")
-        val cloudDomains = (0 until cloudExcludes.length).map {
-            (cloudExcludes.item(it) as org.w3c.dom.Element)
-                .getAttribute("domain")
+        for (section in listOf("cloud-backup", "device-transfer")) {
+            val node = rules.getElementsByTagName(section).item(0)
+            val excludes = (node as org.w3c.dom.Element)
+                .getElementsByTagName("exclude")
+            (0 until excludes.length).map {
+                (excludes.item(it) as org.w3c.dom.Element)
+                    .getAttribute("domain")
+            }.toSet() shouldBe
+                setOf("root", "file", "database", "sharedpref", "external")
+            node.getElementsByTagName("include").length shouldBe 0
         }
-        cloudDomains.toSet() shouldBe
-            setOf("root", "file", "database", "sharedpref", "external")
-        val transfer = rules.getElementsByTagName("device-transfer").item(0)
-        val includes = (transfer as org.w3c.dom.Element)
-            .getElementsByTagName("include")
-        val transferPaths = (0 until includes.length).map {
-            val el = includes.item(it) as org.w3c.dom.Element
-            el.getAttribute("domain") + ":" + el.getAttribute("path")
-        }
-        // Settings + personal dictionary only; no clipboard, no models.
-        transferPaths.none { it.contains("clipboard") } shouldBe true
-        transferPaths.none { it.contains("voice-models") } shouldBe true
-        transferPaths.contains("database:floris_user_dictionary") shouldBe true
 
         val manifest = listOf(
             File("src/main/AndroidManifest.xml"),
             File("app/src/main/AndroidManifest.xml"),
         ).first { it.isFile }.readText()
+        manifest.contains(
+            "android:allowBackup=\"false\"",
+        ) shouldBe true
         manifest.contains(
             "android:dataExtractionRules=\"@xml/data_extraction_rules\"",
         ) shouldBe true

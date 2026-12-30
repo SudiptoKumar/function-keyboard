@@ -361,7 +361,11 @@ class VoiceGateRound8Test : FunSpec({
                 "<version-code>_<timestamp>.zip",
         ) shouldBe true
         privacy.contains(
-            "settings (including macros),",
+            "settings including macros, extensions",
+        ) shouldBe true
+        // v1.5.4: no automatic cloud backup or device transfer.
+        privacy.contains(
+            "device-to-device transfer copy nothing",
         ) shouldBe true
         privacy.contains(
             "move settings, extensions and your personal dictionary",

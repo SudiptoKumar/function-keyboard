@@ -137,6 +137,9 @@ object VoiceModelDownloader {
                         "Wi-Fi only is on and Wi-Fi disconnected. Download paused",
                     )
                 }
+                // Legacy v1 marker: upgrade in place from the file
+                // already on disk instead of downloading it again.
+                VoiceModelStore.migrateLegacyMarker(targetDir, file)
                 if (VoiceModelStore.isFileInstalled(targetDir, file)) {
                     doneBytes += file.sizeBytes
                     onProgress(Progress.Downloading(doneBytes.toFloat() / totalBytes))
@@ -179,7 +182,7 @@ object VoiceModelDownloader {
                 val installed = File(targetDir, file.installedName)
                 writeMarkerAtomically(
                     File(targetDir, file.markerName),
-                    "${file.sha256}\n${installed.length()}\n",
+                    VoiceModelStore.markerContent(file, installed),
                 )
                 doneBytes += file.sizeBytes
                 onProgress(Progress.Downloading(doneBytes.toFloat() / totalBytes))

@@ -41,7 +41,9 @@ import io.github.sudiptokumar.functionkeyboard.ime.nlp.NlpManager
 import io.github.sudiptokumar.functionkeyboard.ime.text.gestures.GlideTypingManager
 import io.github.sudiptokumar.functionkeyboard.ime.theme.SystemThemeMode
 import io.github.sudiptokumar.functionkeyboard.ime.theme.ThemeController
+import io.github.sudiptokumar.functionkeyboard.app.settings.advanced.ShareWorkspaceSweeper
 import io.github.sudiptokumar.functionkeyboard.ime.voice.VoiceModelStore
+import java.io.File
 import io.github.sudiptokumar.functionkeyboard.lib.crashutility.CrashUtility
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.Flog
 import io.github.sudiptokumar.functionkeyboard.lib.devtools.LogTopic
@@ -152,6 +154,11 @@ class FlorisApplication : Application() {
     }
 
     fun init() {
+        // App-start sweep of stale share workspaces (gate fix),
+        // before the general cache clear below.
+        cacheDir?.let {
+            ShareWorkspaceSweeper.sweep(File(it, "workspaces"))
+        }
         cacheDir?.deleteContentsRecursively()
         scope.launch {
             val resultAppPrefs = FlorisPreferenceStore.initAndroid(

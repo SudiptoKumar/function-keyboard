@@ -25,6 +25,7 @@ import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColum
 import io.github.sudiptokumar.functionkeyboard.app.components.TriStateCheckboxListItem
 import io.github.sudiptokumar.functionkeyboard.ime.extension.ExtensionType
 import kotlinx.serialization.Serializable
+import java.io.File
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 
 @Serializable
@@ -184,5 +185,64 @@ fun BackupArchiveFilterColumn(
             isSecondaryListItem = true,
         )
 
+    }
+}
+
+/**
+ * Backup export safety (v1.5.4, unit-tested): sensitive clipboard
+ * items (passwords and other clips Android or the user marked
+ * sensitive) are never written into a backup archive, even when
+ * the user ticks clipboard history. The archive itself is a plain
+ * unencrypted zip, which the backup screen states plainly.
+ */
+object BackupExportSafety {
+    const val UNENCRYPTED_WARNING =
+        "This backup file is not encrypted. Anyone with the file " +
+            "can read what is inside. Sensitive clipboard items " +
+            "are left out."
+
+    fun <T> excludeSensitive(
+        items: List<T>,
+        isSensitive: (T) -> Boolean,
+    ): List<T> = items.filterNot(isSensitive)
+}
+
+/**
+ * Share-workspace cleanup (gate fix, unit-tested).
+ *
+ * The old code deleted the shared backup zip on a 120 s timer:
+ * a slow receiver (or a user who left the chooser open) lost the
+ * file mid-read, and a killed process left it in cache forever.
+ * Now there is no timer. The current share is marked and kept;
+ * stale workspaces are swept on app start and on backup-screen
+ * entry. The chooser result only unmarks the share (the receiver
+ * may still be reading), so the next sweep reclaims it.
+ */
+object ShareWorkspaceSweeper {
+    @Volatile
+    private var currentName: String? = null
+
+    fun markCurrent(workspaceDir: File) {
+        currentName = workspaceDir.name
+    }
+
+    fun clearCurrent() {
+        currentName = null
+    }
+
+    fun current(): String? = currentName
+
+    /**
+     * Deletes every child of [workspacesDir] except the marked
+     * current share. Returns how many were removed.
+     */
+    fun sweep(workspacesDir: File): Int {
+        val children = workspacesDir.listFiles() ?: return 0
+        var removed = 0
+        for (child in children) {
+            if (child.name == currentName) continue
+            if (child.deleteRecursively()) removed++
+        }
+        return removed
     }
 }
