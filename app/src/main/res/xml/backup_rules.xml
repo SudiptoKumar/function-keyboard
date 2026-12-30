@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Legacy Auto Backup (Android 11 and below, cloud): nothing is
-     backed up. This format cannot separate cloud backup from
-     device transfer, so the safe choice is to include nothing;
-     Android 12+ uses data_extraction_rules.xml, where cloud stays
-     empty and only settings (including macros) + personal
-     dictionary transfer phone-to-phone. The in-app backup export
-     still writes a file only where the user chooses. -->
+<!-- Legacy Auto Backup (Android 11 and below): exclude every domain.
+     An empty full-backup-content element means "back up everything"
+     in Android semantics, never "back up nothing", so each domain is
+     excluded explicitly. allowBackup is also false in the manifest;
+     these rules are defence in depth. The in-app backup export still
+     writes a file only where the user chooses. -->
 <full-backup-content>
+    <exclude domain="root" path="." />
+    <exclude domain="file" path="." />
+    <exclude domain="database" path="." />
+    <exclude domain="sharedpref" path="." />
+    <exclude domain="external" path="." />
 </full-backup-content>

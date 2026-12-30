@@ -33,8 +33,17 @@ USER "${USER_NAME}"
 ENV HOME="${USER_DIR}"
 WORKDIR ${REPO_DIR}
 
-# Install Rust
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain ${RUST_TOOLCHAIN_VERSION} --profile minimal
+# Install Rust: pinned rustup-init binary, SHA-256 verified
+# before it runs (v1.5.4; no curl | sh). Checksum is the
+# published rustup 1.28.2 x86_64-unknown-linux-gnu hash; keep
+# it in step with RUSTUP_VERSION in gradle/tools.versions.toml.
+ARG RUSTUP_INIT_SHA256="20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c"
+RUN curl --proto '=https' --tlsv1.2 -sSfL -o /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
+    && echo "${RUSTUP_INIT_SHA256}  /tmp/rustup-init" | sha256sum -c - \
+    && chmod +x /tmp/rustup-init \
+    && /tmp/rustup-init -y --default-toolchain ${RUST_TOOLCHAIN_VERSION} --profile minimal \
+    && rm /tmp/rustup-init
 ENV PATH="$HOME/.cargo/bin:$PATH"
 
 # Install sdkmanager

@@ -1,6 +1,6 @@
 # Function Keyboard Privacy Policy
 
-Last updated: 2026-12-29. Applies to Function Keyboard 1.5.0 and later.
+Last updated: 2026-12-30. Applies to Function Keyboard 1.5.4 and later.
 Public URL: https://github.com/SudiptoKumar/function-keyboard/blob/main/docs/privacy-policy.md
 
 Function Keyboard is a free, open-source Android keyboard by Sudipto
@@ -10,11 +10,11 @@ Kumar (Karn). Source code: https://github.com/SudiptoKumar/function-keyboard
 
 Your typing is never sent anywhere. No ads, no analytics, no
 tracking, no account. The app collects no personal data and shares no
-personal data with anyone. The only way your settings (including
-macros) and personal dictionary move to another phone is Android's
-direct device-to-device transfer when you set up a new phone
-(phone-to-phone, never cloud backup), or a backup file you
-export yourself, as described below.
+personal data with anyone. Android cloud backup and
+device-to-device transfer copy nothing from this app. The only
+way your settings (including macros) and personal dictionary
+move to another phone is a backup file you export yourself, as
+described below.
 
 ## What the app stores, on your phone only
 
@@ -26,9 +26,11 @@ export yourself, as described below.
   sensitive clips. Clipboard content is never sent anywhere.
 - Downloaded offline voice model packs, in app-private storage.
 
-None of this is uploaded by the app, and Android cloud backup is
-excluded for this app, so learned words, macros and settings are not
-copied to Google cloud backup. Two user-controlled exceptions:
+None of this is uploaded by the app. Android Auto Backup is off
+for this app and every data domain is excluded from both cloud
+backup and device-to-device transfer, so clipboard history,
+learned words, macros, settings and voice models never leave
+the phone automatically. One user-controlled exception:
 
 - In-app backup/restore: when you tap Back up, the app creates a
   backup file named
@@ -37,14 +39,9 @@ copied to Google cloud backup. Two user-controlled exceptions:
   only where you choose, or shares it to an app you choose. It
   contains only the items you select on the backup screen
   (settings including macros, extensions and personal dictionary
-  by default; clipboard history only if you select it), so keep
-  it somewhere private.
-- Android direct device-to-device transfer: when you set up a new
-  phone on Android 12 or later, settings (including macros),
-  learned words and your personal dictionary can move
-  phone-to-phone. Extensions, clipboard history and downloaded
-  voice models do not transfer, and on older Android versions
-  nothing is transferred or backed up automatically.
+  by default; clipboard history only if you select it, and
+  sensitive clipboard items are always left out). The file is
+  not encrypted, so keep it somewhere private.
 
 ## Microphone and voice
 

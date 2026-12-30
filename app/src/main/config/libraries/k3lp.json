@@ -1,0 +1,16 @@
+{
+  "uniqueId": "org.k3lp:k3lp-core",
+  "name": "k3lp (Keyboard3 Layout Parsing)",
+  "developers": [
+    {
+      "name": "Patrick Goldinger"
+    },
+    {
+      "name": "Lars Mühlbauer"
+    }
+  ],
+  "website": "https://k3lp.org",
+  "licenses": [
+    "Apache-2.0"
+  ]
+}

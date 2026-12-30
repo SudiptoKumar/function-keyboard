@@ -1,0 +1,2 @@
+1.5.4: Voice list opens with your top 10 languages, Show all 73 expands it, and search still finds every language. Typing in voice search stays smooth. Safety: Android cloud backup and phone transfer no longer copy keyboard data; use the in-app backup file you export yourself. Sensitive clipboard items are left out of backup export.
+Voice packs downloaded before this update are verified in place, no download again.

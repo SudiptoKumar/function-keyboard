@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,7 +65,10 @@ import io.github.sudiptokumar.functionkeyboard.inferFlorisApplication
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
 import dev.patrickgold.jetpref.datastore.runtime.AndroidAppDataStorage
 import dev.patrickgold.jetpref.datastore.runtime.FileBasedStorage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import io.github.sudiptokumar.functionkeyboard.lib.android.writeFromFile
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
 
@@ -96,6 +100,25 @@ fun BackupScreen() {
     val successMsg = stringRes(R.string.backup_and_restore__back_up__success)
     val failureMsg = stringRes(R.string.backup_and_restore__back_up__failure)
     var backupWorkspace by remember { mutableStateOf<BackupWorkspace?>(null) }
+
+    // Sweep stale share workspaces on screen entry (gate fix):
+    // no timer; the marked current share is kept until the next
+    // sweep after its chooser result.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            ShareWorkspaceSweeper.sweep(
+                File(context.cacheDir, "workspaces"),
+            )
+        }
+    }
+
+    // Chooser result unmarks the share; the file itself stays
+    // until the next sweep, because the receiving app may read
+    // it after the chooser returns.
+    val shareChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+        onResult = { ShareWorkspaceSweeper.clearCurrent() },
+    )
     val backUpToFileSystemLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/zip"),
         onResult = { uri ->
@@ -152,7 +175,12 @@ fun BackupScreen() {
 
         if (backupFilesFilter.inclClipboard() != ToggleableState.Off) {
             val clipboardManager = context.inferFlorisApplication().clipboardManager.value
-            val clipboardHistory = clipboardManager.currentHistory.all
+            // Sensitive clips never enter a backup archive
+            // (v1.5.4), even when clipboard history is ticked.
+            val clipboardHistory = BackupExportSafety
+                .excludeSensitive(
+                    clipboardManager.currentHistory.all,
+                ) { it.isSensitive }
             val clipboardFilesRef = backupDirRef.subRef("clipboard")
             storage.mkdirs(clipboardFilesRef)
             if (backupFilesFilter.inclClipboardTextItems) {
@@ -216,7 +244,16 @@ fun BackupScreen() {
                         .setType(FileRegistry.BackupArchive.mediaType)
                         .createChooserIntent()
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    context.startActivity(shareIntent)
+                    // No delete timer (gate fix): mark this share
+                    // current and keep it until the next sweep
+                    // (app start or backup-screen entry) after the
+                    // chooser result. A slow receiver never loses
+                    // the file mid-read.
+                    val workspaceDir = storage
+                        .resolve(workspace.workspaceRef)
+                        .second.toFile()
+                    ShareWorkspaceSweeper.markCurrent(workspaceDir)
+                    shareChooserLauncher.launch(shareIntent)
                 }
             }
         } catch (e: Throwable) {
@@ -264,6 +301,15 @@ fun BackupScreen() {
                     selected = backupDestination == BackupDestination.SHARE_INTENT,
                     shapes = ListItemDefaults.segmentedShapes(1, count),
                     content = { Text(stringRes(R.string.backup_and_restore__back_up__destination_share_intent)) },
+                )
+            }
+            SegmentedListColumn {
+                androidx.compose.material3.SegmentedListItem(
+                    onClick = {},
+                    shapes = ListItemDefaults.segmentedShapes(0, 1),
+                    content = {
+                        Text(BackupExportSafety.UNENCRYPTED_WARNING)
+                    },
                 )
             }
             BackupArchiveFilterColumn(

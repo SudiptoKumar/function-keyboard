@@ -16,6 +16,7 @@ package io.github.sudiptokumar.functionkeyboard.ime.voice
 
 import android.content.Context
 import java.io.File
+import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Locale
 
@@ -56,6 +57,31 @@ data class VoiceLanguageModel(
     val isMultiLanguage: Boolean get() = languageCodes.size > 1
 }
 
+/**
+ * Per-session verified-hash cache (gate fix, unit-tested).
+ * Keyed by canonical path + length + mtime + recorded marker
+ * hash, so any rewrite of the model or its marker misses the
+ * cache and re-hashes. One instance per dictation session;
+ * never persisted across sessions.
+ */
+class VoiceVerifiedCache {
+    private val verified = mutableSetOf<String>()
+
+    @Synchronized
+    fun keyFor(installed: File, recordedHash: String): String =
+        installed.canonicalPath + "|" + installed.length() + "|" +
+            installed.lastModified() + "|" +
+            recordedHash.lowercase()
+
+    @Synchronized
+    fun isVerified(key: String): Boolean = key in verified
+
+    @Synchronized
+    fun markVerified(key: String) {
+        verified.add(key)
+    }
+}
+
 /** Where downloaded voice models live (app-private storage). */
 object VoiceModelStore {
     fun rootDir(context: Context): File = File(context.filesDir, "voice-models")
@@ -71,11 +97,220 @@ object VoiceModelStore {
         if (!installed.isFile || installed.length() <= 0 || !marker.isFile) return false
         val lines = runCatching { marker.readLines() }.getOrNull() ?: return false
         if (!lines.firstOrNull()?.trim().equals(file.sha256, ignoreCase = true)) return false
-        // New installs record the decompressed length in the marker, so a
-        // later-truncated model no longer reports as installed. Markers
-        // from older installs (hash only) are still accepted.
+        // Marker v2 (v1.5.4): line 2 is the decompressed length and
+        // line 3 the decompressed SHA-256. Legacy v1 markers (line 1
+        // only, the pinned .gz hash verified at download time) are
+        // upgraded in place by [migrateLegacyMarker], which hashes
+        // the decompressed file already on disk: same assurance as
+        // a fresh v2 marker (both are self-recorded hashes in
+        // app-private storage), no re-download. This check stays
+        // cheap (no hashing) for the UI; [verifyInstalledFile]
+        // re-hashes before native load.
         val recordedLength = lines.getOrNull(1)?.trim()?.toLongOrNull()
-        return recordedLength == null || recordedLength == installed.length()
+        val recordedHash = lines.getOrNull(2)?.trim()?.lowercase()
+        return recordedLength == installed.length() &&
+            recordedHash != null && recordedHash.length == 64 &&
+            recordedHash.all { it in '0'..'9' || it in 'a'..'f' }
+    }
+
+    /** Marker v2 content written at install time. */
+    fun markerContent(file: VoiceModelFile, installed: File): String =
+        "${file.sha256}\n${installed.length()}\n" +
+            "${sha256Hex(installed)}\n"
+
+    /**
+     * Legacy v1 marker: installed file present and marker line 1 is
+     * the pinned .gz hash, but no v2 length/hash lines yet.
+     */
+    fun isLegacyFile(dir: File, file: VoiceModelFile): Boolean {
+        val installed = File(dir, file.installedName)
+        val marker = File(dir, file.markerName)
+        if (!installed.isFile || installed.length() <= 0 ||
+            !marker.isFile
+        ) {
+            return false
+        }
+        if (isFileInstalled(dir, file)) return false
+        val lines = runCatching { marker.readLines() }.getOrNull()
+            ?: return false
+        return lines.firstOrNull()?.trim()
+            .equals(file.sha256, ignoreCase = true)
+    }
+
+    /**
+     * Upgrades a legacy v1 marker to v2 in place (gate fix): hash
+     * the decompressed file already on disk and rewrite the marker
+     * atomically. No download, no file replacement. Returns true
+     * when the file is v2-installed afterwards (already v2 counts);
+     * false means migration failed and the caller must surface the
+     * delete/download-again path instead of stranding the storage.
+     * Runs on IO/voice threads, never main (hashing is file IO).
+     */
+    @Synchronized
+    fun migrateLegacyMarker(dir: File, file: VoiceModelFile): Boolean {
+        if (isFileInstalled(dir, file)) return true
+        if (!isLegacyFile(dir, file)) return false
+        val installed = File(dir, file.installedName)
+        val marker = File(dir, file.markerName)
+        return runCatching {
+            val content = markerContent(file, installed)
+            val tmp = File(dir, file.markerName + ".tmp")
+            tmp.writeText(content)
+            if (!tmp.renameTo(marker)) {
+                tmp.copyTo(marker, overwrite = true)
+                tmp.delete()
+            }
+            isFileInstalled(dir, file)
+        }.getOrDefault(false)
+    }
+
+    /** Outcome of a legacy-marker sweep, for the in-app note. */
+    data class LegacyMigrationResult(
+        val migratedPackIds: List<String>,
+        val failedPackIds: List<String>,
+        val helpersMigrated: Boolean,
+        val helpersFailed: Boolean,
+    )
+
+    /**
+     * Migrates every legacy pack + helper marker in place. Cheap
+     * when nothing is legacy (marker reads only); hashing runs
+     * once per legacy file. Call off the main thread.
+     */
+    fun migrateAllLegacyMarkers(
+        context: Context,
+    ): LegacyMigrationResult {
+        val migrated = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        for (model in VoiceCatalog.models) {
+            val dir = modelDir(context, model)
+            if (isLegacyFile(dir, model.file)) {
+                if (migrateLegacyMarker(dir, model.file)) {
+                    migrated.add(model.packId)
+                } else {
+                    failed.add(model.packId)
+                }
+            }
+        }
+        val helpersDir = helpersDir(context)
+        var helpersMigrated = false
+        var helpersFailed = false
+        for (file in VoiceCatalog.helperFiles) {
+            if (isLegacyFile(helpersDir, file)) {
+                if (migrateLegacyMarker(helpersDir, file)) {
+                    helpersMigrated = true
+                } else {
+                    helpersFailed = true
+                }
+            }
+        }
+        return LegacyMigrationResult(
+            migrated, failed, helpersMigrated, helpersFailed,
+        )
+    }
+
+    /**
+     * True when model bytes sit on disk but the pack is not
+     * v2-installed (legacy migration failed, corrupt marker, or a
+     * partial install): the row must offer Delete so the storage
+     * can be reclaimed without uninstalling the app.
+     */
+    fun hasOrphanFiles(dir: File, file: VoiceModelFile): Boolean {
+        if (isFileInstalled(dir, file)) return false
+        val installed = File(dir, file.installedName)
+        val gz = File(dir, file.name)
+        return (installed.isFile && installed.length() > 0) ||
+            (gz.isFile && gz.length() > 0)
+    }
+
+    fun hasOrphanPackFiles(
+        context: Context,
+        model: VoiceLanguageModel,
+    ): Boolean = hasOrphanFiles(modelDir(context, model), model.file)
+
+    fun hasOrphanHelperFiles(context: Context): Boolean =
+        VoiceCatalog.helperFiles.any {
+            hasOrphanFiles(helpersDir(context), it)
+        }
+
+    /** Deletes the shared helper models (storage reclaim path). */
+    fun deleteHelpers(context: Context) {
+        helpersDir(context).deleteRecursively()
+    }
+
+    fun sha256Hex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /**
+     * Re-hash an installed model before native parsing (v1.5.4):
+     * size and decompressed SHA-256 must match the marker recorded
+     * from the verified download. Runs on the voice thread, never
+     * main. False means refuse to load; the user downloads again.
+     */
+    fun verifyInstalledFile(
+        dir: File,
+        file: VoiceModelFile,
+        cache: VoiceVerifiedCache? = null,
+    ): Boolean {
+        if (!isFileInstalled(dir, file)) return false
+        val installed = File(dir, file.installedName)
+        val lines = runCatching {
+            File(dir, file.markerName).readLines()
+        }.getOrNull() ?: return false
+        val recordedHash = lines.getOrNull(2)?.trim() ?: return false
+        // Session cache (gate fix): a file already re-hashed this
+        // dictation session, unchanged in path/length/mtime/marker,
+        // is not hashed again on every pack switch.
+        val key = cache?.keyFor(installed, recordedHash)
+        if (key != null && cache.isVerified(key)) return true
+        val ok = runCatching { sha256Hex(installed) }.getOrNull()
+            ?.equals(recordedHash, ignoreCase = true) == true
+        if (ok && key != null) cache.markVerified(key)
+        return ok
+    }
+
+    fun verifyPackOrThrow(
+        context: Context,
+        model: VoiceLanguageModel,
+        cache: VoiceVerifiedCache? = null,
+    ) {
+        val dir = modelDir(context, model)
+        // Legacy pack reached dictation before Settings ran the
+        // sweep: migrate in place here, never re-download.
+        migrateLegacyMarker(dir, model.file)
+        check(verifyInstalledFile(dir, model.file, cache)) {
+            "voice model failed verification (${model.englishName}). " +
+                "Delete it in Settings > Voice input and download again"
+        }
+    }
+
+    fun verifyHelpersOrThrow(
+        context: Context,
+        cache: VoiceVerifiedCache? = null,
+    ) {
+        val dir = helpersDir(context)
+        // Only helpers the native code actually loads are verified
+        // (gate fix): silero VAD + tinylid. tinypar is downloaded
+        // with the helpers but never loaded (paragraph pass off
+        // since v1.5.3), so a stale tinypar must not block voice.
+        for (file in VoiceCatalog.usedHelperFiles) {
+            migrateLegacyMarker(dir, file)
+            check(verifyInstalledFile(dir, file, cache)) {
+                "voice helper failed verification (${file.name}). " +
+                    "Delete the voice language in Settings > " +
+                    "Voice input and download again"
+            }
+        }
     }
 
     fun isPackInstalled(context: Context, model: VoiceLanguageModel): Boolean =
@@ -160,6 +395,10 @@ object VoiceCatalog {
             sha256 = "cc84c450dd4e4fd84932e09f1e4154cced22ce2026a2e949d26ceeca072a4d50",
         ),
     )
+
+    /** Helpers native code loads: VAD + language ID (not tinypar). */
+    val usedHelperFiles: List<VoiceModelFile> =
+        helperFiles.filter { !it.name.startsWith("tinypar") }
 
     val models: List<VoiceLanguageModel> = listOf(
         VoiceLanguageModel(
@@ -792,6 +1031,52 @@ object VoiceCatalog {
                 { it.englishName.lowercase() },
             ),
         )
+    }
+
+    /** How many languages the voice list shows before Show all. */
+    const val TOP_LANGUAGE_COUNT = 10
+
+    /**
+     * Popular languages filling the top-10 list after English,
+     * Bangla, Hindi and anything already installed (Karn v1.5.4).
+     */
+    val popularLanguageCodes: List<String> = listOf(
+        "es", "ar", "fr", "de", "pt", "ru", "ur", "it",
+        "ja", "ko", "zh", "tr", "id", "vi", "th", "fa",
+    )
+
+    /**
+     * Default voice list (Karn v1.5.4, unit-tested): exactly
+     * [TOP_LANGUAGE_COUNT] languages - English, Bangla, Hindi
+     * first, then the selected language, then installed
+     * languages, then popular ones, then
+     * the rest in list order. Search and Show all bypass this
+     * and show every one of the 73 languages.
+     */
+    fun topLanguageOptions(
+        installedIds: Set<String>,
+        limit: Int = TOP_LANGUAGE_COUNT,
+        selectedCode: String? = null,
+    ): List<SingleLanguageOption> {
+        val byCode = singleLanguageOptions.associateBy { it.code }
+        val ordered = LinkedHashSet<SingleLanguageOption>()
+        for (code in listOf("en", "bn", "hi")) {
+            byCode[code]?.let { ordered.add(it) }
+        }
+        // Selected language always in the top 10 (gate fix), ahead
+        // of installed/popular fill, so the current choice is never
+        // hidden behind Show all.
+        selectedCode?.lowercase()?.let { code ->
+            byCode[code]?.let { ordered.add(it) }
+        }
+        for (option in singleLanguageOptions) {
+            if (option.packId in installedIds) ordered.add(option)
+        }
+        for (code in popularLanguageCodes) {
+            byCode[code]?.let { ordered.add(it) }
+        }
+        ordered.addAll(singleLanguageOptions)
+        return ordered.take(limit)
     }
 
     /** Stored selection value for an individual language row. */

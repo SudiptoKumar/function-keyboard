@@ -140,8 +140,7 @@ object Routes {
         @Deeplink("settings/function-row")
         object FunctionRow {
             @Serializable
-            @Deeplink("settings/function-row/custom-macros")
-            object CustomMacros
+                object CustomMacros
         }
 
         @Serializable
@@ -149,11 +148,9 @@ object Routes {
         object Typing
 
         @Serializable
-        @Deeplink("settings/dictionary")
         object Dictionary
 
         @Serializable
-        @Deeplink("settings/dictionary/user-dictionary")
         data class UserDictionary(val type: UserDictionaryType)
 
         @Serializable
@@ -165,7 +162,6 @@ object Routes {
         object Voice
 
         @Serializable
-        @Deeplink("settings/clipboard")
         object Clipboard
 
         @Serializable
@@ -181,11 +177,9 @@ object Routes {
         object PhysicalKeyboard
 
         @Serializable
-        @Deeplink("settings/other/backup")
         object Backup
 
         @Serializable
-        @Deeplink("settings/other/restore")
         data class Restore(val isSetup: Boolean = false)
 
         @Serializable
@@ -221,19 +215,15 @@ object Routes {
 
     object Ext {
         @Serializable
-        @Deeplink("ext/detail")
         data class Detail(val id: String)
 
         @Serializable
-        @Deeplink("ext/edit")
         data class Edit(val id: String?, val type: ExtensionType)
 
         @Serializable
-        @Deeplink("ext/import")
         data class Import(val type: ExtensionImportScreenType, val givenUriStr: String? = null)
 
         @Serializable
-        @Deeplink("ext/check-updates")
         object CheckUpdates
     }
 
@@ -294,12 +284,12 @@ object Routes {
             composableWithDeepLink(Settings.Smartbar::class) { SmartbarScreen() }
 
             composableWithDeepLink(Settings.FunctionRow::class) { FunctionRowScreen() }
-            composableWithDeepLink(Settings.FunctionRow.CustomMacros::class) { CustomMacrosScreen() }
+            composable<Settings.FunctionRow.CustomMacros> { CustomMacrosScreen() }
 
             composableWithDeepLink(Settings.Typing::class) { TypingScreen() }
 
-            composableWithDeepLink(Settings.Dictionary::class) { DictionaryScreen() }
-            composableWithDeepLink(Settings.UserDictionary::class) { navBackStack ->
+            composable<Settings.Dictionary> { DictionaryScreen() }
+            composable<Settings.UserDictionary> { navBackStack ->
                 val payload = navBackStack.toRoute<Settings.UserDictionary>()
                 UserDictionaryScreen(payload.type)
             }
@@ -308,14 +298,19 @@ object Routes {
 
             composableWithDeepLink(Settings.Voice::class) { VoiceScreen() }
 
-            composableWithDeepLink(Settings.Clipboard::class) { ClipboardScreen() }
+            composable<Settings.Clipboard> { ClipboardScreen() }
 
             composableWithDeepLink(Settings.Media::class) { MediaScreen() }
 
             composableWithDeepLink(Settings.Other::class) { OtherScreen() }
             composableWithDeepLink(Settings.PhysicalKeyboard::class) { PhysicalKeyboardScreen() }
-            composableWithDeepLink(Settings.Backup::class) { BackupScreen() }
-            composableWithDeepLink(Settings.Restore::class) { navBackStack ->
+            // Sensitive screens (backup, restore, clipboard,
+            // dictionary, macros, extension import/edit) have no
+            // browsable deep link (v1.5.4): a web page link must
+            // not open them. In-app navigation still reaches them,
+            // and every action there needs an explicit in-app tap.
+            composable<Settings.Backup> { BackupScreen() }
+            composable<Settings.Restore> { navBackStack ->
                 val payload = navBackStack.toRoute<Settings.Restore>()
                 RestoreScreen(payload.isSetup)
             }
@@ -337,24 +332,24 @@ object Routes {
                 composableWithDeepLink(Devtools.ExportDebugLog::class) { ExportDebugLogScreen() }
             }
 
-            composableWithDeepLink(Ext.Detail::class) { navBackStack ->
+            composable<Ext.Detail> { navBackStack ->
                 val payload = navBackStack.toRoute<Ext.Detail>()
                 ExtensionDetailScreen(payload.id)
             }
-            composableWithDeepLink(Ext.Edit::class) { navBackStack ->
+            composable<Ext.Edit> { navBackStack ->
                 val payload = navBackStack.toRoute<Ext.Edit>()
                 val extensionId = payload.id
                 val type = payload.type
                 ExtensionEditScreen(extensionId, type)
             }
-            composableWithDeepLink(Ext.Import::class) { navBackStack ->
+            composable<Ext.Import> { navBackStack ->
                 val payload = navBackStack.toRoute<Ext.Import>()
                 val givenUriList = if (payload.givenUriStr != null) {
                     listOf(payload.givenUriStr.toUri())
                 } else null
                 ExtensionImportScreen(payload.type, givenUriList)
             }
-            composableWithDeepLink(Ext.CheckUpdates::class) {
+            composable<Ext.CheckUpdates> {
                 CheckUpdatesScreen()
             }
         }

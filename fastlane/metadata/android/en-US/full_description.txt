@@ -1,6 +1,6 @@
 Function Keyboard is a free, open-source keyboard for Android by Sudipto Kumar (Karn).
 
-Your typing is never sent anywhere. No ads, no analytics, no tracking, no account. The app's own internet use is only downloading a voice language you choose (links you tap open in your browser); after download, voice works fully offline, even in airplane mode. The only way your settings and personal dictionary move to another phone is Android's direct device-to-device transfer when you set up a new phone (phone-to-phone, never cloud backup), or a backup file you export yourself.
+Your typing is never sent anywhere. No ads, no analytics, no tracking, no account. The app's own internet use is only downloading a voice language you choose (links you tap open in your browser); after download, voice works fully offline, even in airplane mode. Android cloud backup and device-to-device transfer copy nothing from this app; the only way your settings and personal dictionary move to another phone is a backup file you export yourself.
 
 Features: many languages and layouts (including Bengali/Unijoy), themes with a built-in editor, Smartbar quick actions, clipboard history, emoji panel, glide typing, one-handed and floating modes.
 

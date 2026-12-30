@@ -35,7 +35,6 @@ import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.util.fastCoerceIn
 import androidx.compose.ui.util.fastFold
-import androidx.compose.ui.util.fastForEach
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeActions
 import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.ImeController
@@ -197,6 +196,11 @@ class PointerTracker(
         spaceBarSlideStepsEmitted = 0
         spaceBarSlideActive = false
     }
+
+    /** True while any pointer (peek or output) is tracked. */
+    fun hasTrackedPointer(): Boolean =
+        trackedPeekPointer.value != null ||
+            trackedOutputPointer.value != null
 
     suspend fun mutateLocked(action: suspend PointerTracker.() -> Unit) {
         mutationGuard.withLock { action() }
@@ -571,6 +575,11 @@ class PointerTracker(
     context(scope: CoroutineScope)
     suspend fun handleUp(up: PointerInputChange, size: IntSize) {
         trackedPeekPointer.value?.takeIf { it.id == up.id }?.let { trackedPointer ->
+            // Popup clear before emit (v1.5.4 hang fix): the
+            // popup must disappear on finger-up even if editor
+            // IPC below is slow; never queue it behind emit.
+            trackedPeekPointer.value = null
+            lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
             imeController.updateState {
                 trackedPointer.peekKey?.attrs?.output?.let { emit(it) }
                 if (trackedPointer.peekMustSwitchBack) {
@@ -583,8 +592,6 @@ class PointerTracker(
                     }
                 }
             }
-            trackedPeekPointer.value = null
-            lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
         }
         trackedOutputPointer.value?.takeIf { it.id == up.id }?.let { trackedPointer ->
             trackedPointer.longPress.extendedJob?.cancel()
@@ -594,13 +601,14 @@ class PointerTracker(
                 // Glide release: commit the matched word instead of the
                 // down key. No match (or dictionary still loading) inserts
                 // nothing rather than a wrong letter or gibberish.
+                // Popup clears first (v1.5.4), before matching.
                 glidePath.add(up.position)
-                val words = matchGlide(size)
                 val shiftState = glideShiftState
-                clearGlide()
                 trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
                 trackedOutputPointer.value = null
                 lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
+                val words = matchGlide(size)
+                clearGlide()
                 if (words.isNotEmpty()) {
                     GlideTyping.commitGlideWord(imeController, words, shiftState)
                 }
@@ -610,13 +618,19 @@ class PointerTracker(
             clearSpaceBarSlide()
             if (selectionDeleteActive && selectionDeletePointerId == up.id) {
                 clearSelectionDelete()
-                imeController.updateState { commitSelectionDelete() }
                 trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
                 trackedOutputPointer.value = null
                 lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
+                imeController.updateState { commitSelectionDelete() }
                 return@let
             }
             clearSelectionDelete()
+            // Popup clear before emit (v1.5.4 hang fix): finger
+            // is up, so the key popup goes away first; editor
+            // IPC in emit must never hold it on screen.
+            trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
+            trackedOutputPointer.value = null
+            lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
             imeController.updateState {
                 val output = when {
                     // The long-press gesture already fired (paste / space bar
@@ -631,9 +645,6 @@ class PointerTracker(
                 }
                 output?.let { emit(it) }
             }
-            trackedPeekPointer.update { it?.copy(peekMustSwitchBack = true) }
-            trackedOutputPointer.value = null
-            lastUpKeyState = LastUpKey(trackedPointer.downKey, up.uptimeMillis)
         }
         trackedMultiTapSeq.update { multiTapSeq ->
             if (multiTapSeq != null) {
@@ -852,6 +863,52 @@ fun rememberPointerTracker(
     return pointerTracker
 }
 
+/**
+ * Pointer-move coalescer (gate fix, unit-tested).
+ *
+ * awaitPointerEventScope is restricted-suspension, so moves
+ * cannot be handled inline there; the old code launched one
+ * queued coroutine per move and stale moves piled up on the
+ * tracker mutex ahead of the finger-up. Now only the latest
+ * pending move is kept: offering a newer move replaces the
+ * held one, one drain coroutine processes moves until none is
+ * pending, and down/up flush the held move first so ordering
+ * against the final position is preserved.
+ */
+class PointerMoveCoalescer<T> {
+    private var pending: T? = null
+    private var draining = false
+
+    /** Returns true when the caller must start the drain loop. */
+    @Synchronized
+    fun offer(item: T): Boolean {
+        pending = item
+        if (draining) return false
+        draining = true
+        return true
+    }
+
+    /** Takes the held item, if any (down/up flush, drain step). */
+    @Synchronized
+    fun take(): T? {
+        val item = pending
+        pending = null
+        return item
+    }
+
+    /**
+     * Drain loop exit check: true when nothing is pending and
+     * the drain may stop; false when a newer move arrived and
+     * the loop must continue.
+     */
+    @Synchronized
+    fun markIdleIfEmpty(): Boolean {
+        if (pending != null) return false
+        draining = false
+        return true
+    }
+}
+
 fun Modifier.trackPointerInput(
     pointerTracker: PointerTracker,
     model: K3Model,
@@ -859,32 +916,71 @@ fun Modifier.trackPointerInput(
     try {
         coroutineScope {
             val scope = this
+            val moveCoalescer =
+                PointerMoveCoalescer<Pair<PointerInputChange, IntSize>>()
+            suspend fun flushPendingMove() {
+                moveCoalescer.take()?.let { (move, moveSize) ->
+                    pointerTracker.handleMove(move, moveSize)
+                }
+            }
             awaitPointerEventScope {
                 while (true) {
                     val event = awaitPointerEvent()
                     val sizeAtEvent = size
-                    scope.launch {
-                        pointerTracker.mutateLocked {
-                            cancelNonPresent(event.changes)
+                    // Skip the launch entirely when nothing is
+                    // tracked (v1.5.4): every pointer event used
+                    // to queue a mutex coroutine on main.
+                    if (pointerTracker.hasTrackedPointer()) {
+                        scope.launch {
+                            pointerTracker.mutateLocked {
+                                cancelNonPresent(event.changes)
+                            }
                         }
                     }
-                    event.changes.fastForEach { change ->
+                    for (change in event.changes) {
                         if (change.changedToDown()) {
                             scope.launch {
                                 pointerTracker.mutateLocked {
+                                    flushPendingMove()
                                     handleDown(change, sizeAtEvent)
                                 }
                             }
                         } else if (change.changedToUp()) {
                             scope.launch {
                                 pointerTracker.mutateLocked {
+                                    flushPendingMove()
                                     handleUp(change, sizeAtEvent)
                                 }
                             }
                         } else if (!change.isConsumed) {
-                            scope.launch {
-                                pointerTracker.mutateLocked {
-                                    handleMove(change, sizeAtEvent)
+                            // Coalesced move (gate fix): keep
+                            // only the latest position; one drain
+                            // coroutine processes it, newer moves
+                            // replace the held one instead of
+                            // queueing stale work.
+                            if (moveCoalescer.offer(
+                                    change to sizeAtEvent,
+                                )
+                            ) {
+                                scope.launch {
+                                    while (true) {
+                                        val next =
+                                            moveCoalescer.take()
+                                        if (next == null) {
+                                            if (moveCoalescer
+                                                    .markIdleIfEmpty()
+                                            ) {
+                                                break
+                                            }
+                                            continue
+                                        }
+                                        pointerTracker.mutateLocked {
+                                            handleMove(
+                                                next.first,
+                                                next.second,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

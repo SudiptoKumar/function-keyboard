@@ -22,10 +22,19 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -53,10 +62,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathData
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -67,7 +82,9 @@ import dev.patrickgold.jetpref.datastore.ui.SwitchPreference
 import io.github.sudiptokumar.functionkeyboard.R
 import io.github.sudiptokumar.functionkeyboard.app.FlorisPreferenceStore
 import io.github.sudiptokumar.functionkeyboard.app.components.FlorisScreenNg
-import io.github.sudiptokumar.functionkeyboard.app.components.ScrollableScreenColumn
+import io.github.sudiptokumar.functionkeyboard.app.apptheme.ScreenHorizontalPadding
+import io.github.sudiptokumar.functionkeyboard.app.apptheme.SegmentedListColumnVerticalPadding
+import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListTitle
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedListColumn
 import io.github.sudiptokumar.functionkeyboard.app.components.SegmentedRadioListItem
 import io.github.sudiptokumar.functionkeyboard.ime.voice.OfflineVoiceManager
@@ -149,7 +166,14 @@ fun VoiceScreen() {
     var micGranted by remember { mutableStateOf(OfflineVoiceManager.hasMicPermission(context)) }
     var showExplain by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableStateOf(0) }
-    var searchQuery by remember { mutableStateOf("") }
+    // Expand/search survive rotation and process recreation
+    // (gate fix): rememberSaveable, not plain remember.
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    // Voice list opens with top 10 only (Karn v1.5.4); Show all
+    // expands to all 73, search always searches all 73.
+    var showAllLanguages by rememberSaveable { mutableStateOf(false) }
+    val voiceListState = rememberLazyListState()
+    var legacyNote by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<VoiceLanguageModel?>(null) }
     var deleteBundleModels by remember {
         mutableStateOf<List<VoiceLanguageModel>?>(null)
@@ -237,8 +261,20 @@ fun VoiceScreen() {
     // clipboard are not touched. If no pack covers the old language,
     // the old value stays and the list below prompts a download.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
+        val migration = withContext(Dispatchers.IO) {
             VoiceModelStore.cleanupLegacyModels(context)
+            // Legacy v1 markers upgrade in place (hash the file
+            // already on disk, no re-download). Failures surface
+            // as an in-app note with a delete path below.
+            VoiceModelStore.migrateAllLegacyMarkers(context)
+        }
+        legacyNote = when {
+            migration.failedPackIds.isNotEmpty() ||
+                migration.helpersFailed ->
+                "An old voice file could not be upgraded. " +
+                    "Delete it below to free space, or download " +
+                    "the language again."
+            else -> null
         }
         val migrated = VoiceCatalog.migrateSelectedId(selectedLanguage)
         if (migrated != null && migrated != selectedLanguage) {
@@ -391,173 +427,92 @@ fun VoiceScreen() {
         )
     }
 
-    FlorisScreenNg(
-        title = stringRes(R.string.settings__voice__title),
-        previewFieldVisible = true,
-    ) { contentPadding ->
-        ScrollableScreenColumn(contentPadding) {
-            SegmentedListColumn {
-                val count = 2
-                SegmentedRadioListItem(
-                    onClick = { scope.launch { prefs.voice.mode.set(VoiceMode.SYSTEM) } },
-                    selected = mode == VoiceMode.SYSTEM,
-                    shapes = ListItemDefaults.segmentedShapes(0, count),
-                    content = { Text(stringRes(R.string.pref__voice__mode_system__label)) },
-                    supportingContent = {
-                        Text(stringRes(R.string.pref__voice__mode_system__summary))
-                    },
-                )
-                SegmentedRadioListItem(
-                    onClick = {
-                        if (micGranted) {
-                            scope.launch { prefs.voice.mode.set(VoiceMode.OFFLINE) }
-                        } else {
-                            showExplain = true
-                        }
-                    },
-                    selected = mode == VoiceMode.OFFLINE,
-                    shapes = ListItemDefaults.segmentedShapes(1, count),
-                    content = { Text(stringRes(R.string.pref__voice__mode_offline__label)) },
-                    supportingContent = {
-                        Text(stringRes(R.string.pref__voice__mode_offline__summary))
-                    },
-                )
-            }
-
-            if (mode == VoiceMode.OFFLINE && !micGranted) {
-                SegmentedListColumn {
-                    Preference(
-                        shapes = ListItemDefaults.segmentedShapes(0, 1),
-                        icon = Icons.Default.KeyboardVoice,
-                        title = stringRes(R.string.pref__voice__mic_off),
-                        summary = stringRes(R.string.pref__voice__explain__body),
-                        onClick = {
-                            context.startActivity(
-                                Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", context.packageName, null),
-                                ),
-                            )
-                        },
-                    )
-                }
-            }
-
-            // Install state is file IO: read it off the main thread,
-            // refreshed after install/delete, never in composition.
-            var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-            var helpersInstalled by remember { mutableStateOf(false) }
-            LaunchedEffect(refreshTick) {
-                val (ids, helpers) = withContext(Dispatchers.IO) {
-                    VoiceCatalog.models
-                        .filter { VoiceModelStore.isInstalled(context, it) }
-                        .map { it.id }
-                        .toSet() to VoiceModelStore.helpersInstalled(context)
-                }
-                installedIds = ids
-                helpersInstalled = helpers
-            }
-            // Bundle member packs live in the featured section
-            // above, never as separate messy rows below, except a
-            // search for an extra pack language (Spanish, Urdu...)
-            // shows that pack row so nothing is hidden.
-
-            if (VoiceCatalog.featuredBundleMatches(searchQuery)) {
-                FeaturedBundleSection(
-                    installedIds = installedIds,
-                    selected = selectedLanguage ==
-                        VoiceCatalog.FEATURED_BUNDLE_ID,
-                    progress = downloadProgress[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] ?: VoiceCatalog.featuredBundlePackIds
-                        .mapNotNull { downloadProgress[it] }
-                        .maxOrNull(),
-                    verifying = verifying[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true || VoiceCatalog.featuredBundlePackIds
-                        .any { verifying[it] == true },
-                    // Cross-row (round 8 low): a member pack
-                    // deleting blocks bundle select too, and
-                    // the bundle row shows the delete.
-                    deleting = VoiceSelectGate.bundleSelectBlocked(
-                        deletingKeys = deleting
-                            .filterValues { it }.keys,
-                        bundleId = VoiceCatalog.FEATURED_BUNDLE_ID,
-                        bundlePackIds =
-                            VoiceCatalog.featuredBundlePackIds,
-                    ),
-                    deleteWaiting = deleteWaiting[
-                        VoiceCatalog.FEATURED_BUNDLE_ID
-                    ] == true ||
-                        VoiceCatalog.featuredBundlePackIds.any {
-                            deleteWaiting[it] == true
-                        },
-                    helpersInstalled = helpersInstalled,
-                    onSelect = {
-                        scope.launch {
-                            prefs.voice.language.set(
-                                VoiceCatalog.FEATURED_BUNDLE_ID,
-                            )
-                        }
-                    },
-                    onDownload = { onDownloadBundle(installedIds) },
-                    onCancel = onCancelBundleDownload,
-                    onDelete = {
-                        deleteBundleModels =
-                            VoiceCatalog.featuredBundleDeleteModels(
-                                installedIds,
-                            )
-                    },
-                )
-            }
-
-            TextField(
-                modifier = Modifier.fillMaxWidth(),
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search voice languages") },
-                leadingIcon = {
-                    androidx.compose.material3.Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                    )
-                },
-                singleLine = true,
-                shape = RectangleShape,
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                ),
+    // Install state is file IO: read it off the main thread,
+    // refreshed after install/delete, never in composition.
+    var installedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var helpersInstalled by remember { mutableStateOf(false) }
+    var orphanIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var helpersOrphan by remember { mutableStateOf(false) }
+    LaunchedEffect(refreshTick) {
+        val state = withContext(Dispatchers.IO) {
+            Triple(
+                VoiceCatalog.models
+                    .filter {
+                        VoiceModelStore.isInstalled(context, it)
+                    }
+                    .map { it.id }
+                    .toSet(),
+                VoiceModelStore.helpersInstalled(context),
+                VoiceCatalog.models
+                    .filter {
+                        VoiceModelStore.hasOrphanPackFiles(
+                            context, it,
+                        )
+                    }
+                    .map { it.id }
+                    .toSet() to
+                    VoiceModelStore.hasOrphanHelperFiles(context),
             )
+        }
+        installedIds = state.first
+        helpersInstalled = state.second
+        orphanIds = state.third.first
+        helpersOrphan = state.third.second
+    }
 
-            // Every language individual (Karn v1.5.2): all 73
-            // languages as their own row under the bundle.
-            // Underlying pack shared/deduped, Installed syncs
-            // across every language in the same pack and with
-            // the bundle. English, Bangla, Hindi first.
-            val singleOptions = VoiceCatalog.singleLanguageOptions
-                .filter {
-                    VoiceCatalog.singleLanguageMatches(it, searchQuery)
-                }
-            val installedOptions = singleOptions.filter { option ->
-                VoiceCatalog.singleLanguageModel(option)
-                    ?.id in installedIds
-            }
-            val availableOptions = singleOptions.filter { option ->
-                VoiceCatalog.singleLanguageModel(option)
-                    ?.id !in installedIds
-            }
-            @Composable
-            fun IndividualGroup(
-                title: String,
-                options: List<VoiceCatalog.SingleLanguageOption>,
-            ) {
-                SegmentedListColumn(title = title) {
-                    options.forEachIndexed { index, option ->
+    // Every language individual (Karn v1.5.2), top 10 by
+    // default (Karn v1.5.4): English, Bangla, Hindi, installed
+    // and popular languages first. Show all expands to all 73;
+    // search always searches all 73. Computed here, in the
+    // composable, never inside the LazyColumn content lambda.
+    val searching = searchQuery.isNotBlank()
+    val searchedOptions = VoiceCatalog.singleLanguageOptions
+        .filter { VoiceCatalog.singleLanguageMatches(it, searchQuery) }
+    // Selected language always inside the top 10 (gate fix).
+    val selectedCode = VoiceCatalog
+        .individualOptionForSelection(selectedLanguage)?.code
+        ?: VoiceCatalog.modelForSelection(selectedLanguage)
+            ?.languageCodes?.firstOrNull()
+    val singleOptions = if (searching || showAllLanguages) {
+        searchedOptions
+    } else {
+        VoiceCatalog.topLanguageOptions(
+            installedIds,
+            selectedCode = selectedCode,
+        )
+    }
+    val installedOptions = singleOptions.filter { option ->
+        VoiceCatalog.singleLanguageModel(option)?.id in installedIds
+    }
+    val availableOptions = singleOptions.filter { option ->
+        VoiceCatalog.singleLanguageModel(option)?.id !in installedIds
+    }
+
+    // Keyed lazy rows (v1.5.4 hang fix): only visible language
+    // rows compose, however many are expanded or searched.
+    fun LazyListScope.individualGroup(
+        title: String,
+        options: List<VoiceCatalog.SingleLanguageOption>,
+    ) {
+        item(key = "voice-title-$title") {
+            SegmentedListTitle(title)
+        }
+        itemsIndexed(
+            options,
+            key = { _, option -> option.code },
+        ) { index, option ->
                         val model =
                             VoiceCatalog.singleLanguageModel(option)
                         if (model != null) {
+                        Box(
+                            Modifier.padding(
+                                top = if (index == 0) {
+                                    SegmentedListColumnVerticalPadding
+                                } else {
+                                    ListItemDefaults.SegmentedGap
+                                },
+                            ),
+                        ) {
                             VoiceLanguageRow(
                                 model = model,
                                 shapes = ListItemDefaults
@@ -565,6 +520,7 @@ fun VoiceScreen() {
                                         index, options.size,
                                     ),
                                 installed = model.id in installedIds,
+                                orphan = model.id in orphanIds,
                                 selected = selectedLanguage ==
                                     VoiceCatalog
                                         .selectionIdFor(option.code),
@@ -647,25 +603,276 @@ fun VoiceScreen() {
                                 },
                             )
                         }
+                        }
+        }
+        item(key = "voice-end-$title") {
+            Spacer(Modifier.height(SegmentedListColumnVerticalPadding))
+        }
+    }
+
+    FlorisScreenNg(
+        title = stringRes(R.string.settings__voice__title),
+        previewFieldVisible = true,
+    ) { contentPadding ->
+        // LazyColumn (v1.5.4 hang fix): the old plain Column
+        // composed all 73 rows on every search keystroke,
+        // download progress tick and voice-test partial, on the
+        // same main thread as the keyboard itself.
+        LazyColumn(
+            state = voiceListState,
+            modifier = Modifier
+                .padding(contentPadding)
+                .fillMaxSize(),
+            contentPadding = PaddingValues(
+                horizontal = ScreenHorizontalPadding,
+                vertical = SegmentedListColumnVerticalPadding,
+            ),
+        ) {
+            item(key = "voice-mode") {
+            SegmentedListColumn {
+                val count = 2
+                SegmentedRadioListItem(
+                    onClick = { scope.launch { prefs.voice.mode.set(VoiceMode.SYSTEM) } },
+                    selected = mode == VoiceMode.SYSTEM,
+                    shapes = ListItemDefaults.segmentedShapes(0, count),
+                    content = { Text(stringRes(R.string.pref__voice__mode_system__label)) },
+                    supportingContent = {
+                        Text(stringRes(R.string.pref__voice__mode_system__summary))
+                    },
+                )
+                SegmentedRadioListItem(
+                    onClick = {
+                        if (micGranted) {
+                            scope.launch { prefs.voice.mode.set(VoiceMode.OFFLINE) }
+                        } else {
+                            showExplain = true
+                        }
+                    },
+                    selected = mode == VoiceMode.OFFLINE,
+                    shapes = ListItemDefaults.segmentedShapes(1, count),
+                    content = { Text(stringRes(R.string.pref__voice__mode_offline__label)) },
+                    supportingContent = {
+                        Text(stringRes(R.string.pref__voice__mode_offline__summary))
+                    },
+                )
+            }
+            }
+
+            if (mode == VoiceMode.OFFLINE && !micGranted) {
+                item(key = "voice-mic-off") {
+                SegmentedListColumn {
+                    Preference(
+                        shapes = ListItemDefaults.segmentedShapes(0, 1),
+                        icon = Icons.Default.KeyboardVoice,
+                        title = stringRes(R.string.pref__voice__mic_off),
+                        summary = stringRes(R.string.pref__voice__explain__body),
+                        onClick = {
+                            context.startActivity(
+                                Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.fromParts("package", context.packageName, null),
+                                ),
+                            )
+                        },
+                    )
+                }
+                }
+            }
+
+            // Bundle member packs live in the featured section
+            // above, never as separate messy rows below, except a
+            // search for an extra pack language (Spanish, Urdu...)
+            // shows that pack row so nothing is hidden.
+
+            if (VoiceCatalog.featuredBundleMatches(searchQuery)) {
+                item(key = "voice-bundle") {
+                FeaturedBundleSection(
+                    installedIds = installedIds,
+                    orphanIds = orphanIds,
+                    selected = selectedLanguage ==
+                        VoiceCatalog.FEATURED_BUNDLE_ID,
+                    progress = downloadProgress[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] ?: VoiceCatalog.featuredBundlePackIds
+                        .mapNotNull { downloadProgress[it] }
+                        .maxOrNull(),
+                    verifying = verifying[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true || VoiceCatalog.featuredBundlePackIds
+                        .any { verifying[it] == true },
+                    // Cross-row (round 8 low): a member pack
+                    // deleting blocks bundle select too, and
+                    // the bundle row shows the delete.
+                    deleting = VoiceSelectGate.bundleSelectBlocked(
+                        deletingKeys = deleting
+                            .filterValues { it }.keys,
+                        bundleId = VoiceCatalog.FEATURED_BUNDLE_ID,
+                        bundlePackIds =
+                            VoiceCatalog.featuredBundlePackIds,
+                    ),
+                    deleteWaiting = deleteWaiting[
+                        VoiceCatalog.FEATURED_BUNDLE_ID
+                    ] == true ||
+                        VoiceCatalog.featuredBundlePackIds.any {
+                            deleteWaiting[it] == true
+                        },
+                    helpersInstalled = helpersInstalled,
+                    onSelect = {
+                        scope.launch {
+                            prefs.voice.language.set(
+                                VoiceCatalog.FEATURED_BUNDLE_ID,
+                            )
+                        }
+                    },
+                    onDownload = { onDownloadBundle(installedIds) },
+                    onCancel = onCancelBundleDownload,
+                    onDelete = {
+                        deleteBundleModels = VoiceCatalog
+                            .featuredBundleModels()
+                            .filter {
+                                it.id in installedIds ||
+                                    it.id in orphanIds
+                            }
+                    },
+                )
+                }
+            }
+
+            legacyNote?.let { note ->
+                item(key = "voice-legacy-note") {
+                    SegmentedListColumn {
+                        Preference(
+                            shapes = ListItemDefaults
+                                .segmentedShapes(0, 1),
+                            title = note,
+                            onClick = {},
+                        )
                     }
                 }
             }
+
+            item(key = "voice-search") {
+            TextField(
+                modifier = Modifier.fillMaxWidth(),
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search voice languages") },
+                leadingIcon = {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                    )
+                },
+                singleLine = true,
+                shape = RectangleShape,
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                ),
+            )
+
+            }
+
             if (installedOptions.isNotEmpty()) {
-                IndividualGroup("Installed", installedOptions)
+                individualGroup("Installed", installedOptions)
             }
             if (availableOptions.isNotEmpty()) {
-                IndividualGroup(
-                    if (installedOptions.isEmpty()) {
-                        "All languages"
-                    } else {
-                        "Available to download"
+                individualGroup(
+                    when {
+                        installedOptions.isNotEmpty() ->
+                            "Available to download"
+                        searching || showAllLanguages ->
+                            "All languages"
+                        else -> "Top languages"
                     },
                     availableOptions,
                 )
             }
-            if (singleOptions.isEmpty() &&
+            if (!searching) {
+                item(key = "voice-show-all") {
+                    SegmentedListColumn {
+                        SegmentedListItem(
+                            onClick = {
+                                if (showAllLanguages) {
+                                    // Collapse scrolls back to this
+                                    // button (gate fix): shrinking
+                                    // 73 rows to 10 otherwise left
+                                    // the list clamped at a random
+                                    // offset with the button lost.
+                                    val collapsed = VoiceCatalog
+                                        .topLanguageOptions(
+                                            installedIds,
+                                            selectedCode =
+                                                selectedCode,
+                                        )
+                                    val inst = collapsed.count {
+                                        VoiceCatalog
+                                            .singleLanguageModel(it)
+                                            ?.id in installedIds
+                                    }
+                                    val avail =
+                                        collapsed.size - inst
+                                    var index = 1 // mode
+                                    if (mode == VoiceMode.OFFLINE &&
+                                        !micGranted
+                                    ) {
+                                        index++
+                                    }
+                                    index++ // bundle
+                                    if (legacyNote != null) index++
+                                    index++ // search
+                                    if (inst > 0) index += 2 + inst
+                                    if (avail > 0) {
+                                        index += 2 + avail
+                                    }
+                                    showAllLanguages = false
+                                    scope.launch {
+                                        voiceListState
+                                            .animateScrollToItem(
+                                                index,
+                                            )
+                                    }
+                                } else {
+                                    showAllLanguages = true
+                                }
+                            },
+                            shapes = ListItemDefaults
+                                .segmentedShapes(0, 1),
+                            content = {
+                                Text(
+                                    if (showAllLanguages) {
+                                        "Show top " +
+                                            VoiceCatalog
+                                                .TOP_LANGUAGE_COUNT +
+                                            " only"
+                                    } else {
+                                        "Show all " +
+                                            VoiceCatalog
+                                                .singleLanguageOptions
+                                                .size +
+                                            " languages"
+                                    },
+                                )
+                            },
+                            trailingContent = {
+                                androidx.compose.material3.Icon(
+                                    imageVector = if (showAllLanguages) {
+                                        LucideChevronUp
+                                    } else {
+                                        LucideChevronDown
+                                    },
+                                    contentDescription = null,
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+            if (searchedOptions.isEmpty() &&
                 !VoiceCatalog.featuredBundleMatches(searchQuery)
             ) {
+                item(key = "voice-no-match") {
                 SegmentedListColumn {
                     Preference(
                         shapes = ListItemDefaults.segmentedShapes(0, 1),
@@ -673,9 +880,11 @@ fun VoiceScreen() {
                         onClick = { searchQuery = "" },
                     )
                 }
+                }
             }
 
             downloadError?.let { err ->
+                item(key = "voice-download-error") {
                 SegmentedListColumn {
                     Preference(
                         shapes = ListItemDefaults.segmentedShapes(0, 1),
@@ -683,8 +892,10 @@ fun VoiceScreen() {
                         onClick = { VoiceDownloadManager.clearError() },
                     )
                 }
+                }
             }
 
+            item(key = "voice-storage-test") {
             SegmentedListColumn {
                 var storageMb by remember { mutableStateOf(0L) }
                 LaunchedEffect(refreshTick) {
@@ -692,7 +903,7 @@ fun VoiceScreen() {
                         VoiceModelStore.storageUsedBytes(context) / 1_000_000
                     }
                 }
-                val count = 3
+                val count = if (helpersOrphan) 4 else 3
                 SwitchPreference(
                     prefs.voice.downloadWifiOnly,
                     shapes = ListItemDefaults.segmentedShapes(0, count),
@@ -918,9 +1129,80 @@ fun VoiceScreen() {
                         }
                     },
                 )
+                if (helpersOrphan) {
+                    Preference(
+                        shapes = ListItemDefaults
+                            .segmentedShapes(3, count),
+                        icon = Icons.Default.Delete,
+                        title = "Delete old voice helper files",
+                        summary = "Frees the space used by helper " +
+                            "models that are not installed. " +
+                            "Downloading a language fetches " +
+                            "them again.",
+                        onClick = {
+                            if (!VoiceDownloadManager
+                                    .deleteLegacyHelpers(context)
+                            ) {
+                                Toast.makeText(
+                                    context,
+                                    "Wait for the download to " +
+                                        "finish first",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    )
+                }
+            }
             }
         }
     }
+}
+
+/**
+ * Lucide chevron-down / chevron-up (ISC licence, lucide.dev),
+ * drawn as inline vectors so no icon dependency is added:
+ * 24x24, stroke 2, round caps and joins, paths
+ * m6 9 6 6 6-6 and m18 15-6-6-6 6.
+ */
+private val LucideChevronDown: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "lucide-chevron-down",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = PathData {
+            moveTo(6f, 9f)
+            lineTo(12f, 15f)
+            lineTo(18f, 9f)
+        },
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
+}
+
+private val LucideChevronUp: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "lucide-chevron-up",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = PathData {
+            moveTo(18f, 15f)
+            lineTo(12f, 9f)
+            lineTo(6f, 15f)
+        },
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+    ).build()
 }
 
 /**
@@ -992,6 +1274,7 @@ private fun VoiceLanguageRow(
     model: VoiceLanguageModel,
     shapes: androidx.compose.material3.ListItemShapes,
     installed: Boolean,
+    orphan: Boolean = false,
     selected: Boolean,
     progress: Float?,
     verifying: Boolean,
@@ -1037,6 +1320,9 @@ private fun VoiceLanguageRow(
                         verifying -> "Verifying…"
                         progress != null -> "Downloading ${(progress * 100).toInt()}%"
                         installed -> "Installed · ${model.sizeLabel}"
+                        orphan -> "Old voice file found. Delete " +
+                            "to free space, or download again · " +
+                            model.sizeLabel
                         else -> model.sizeLabel
                     },
                     style = MaterialTheme.typography.bodySmall,
@@ -1064,7 +1350,7 @@ private fun VoiceLanguageRow(
                 label = displayTitle ?: model.englishName,
                 progress = progress,
                 installed = installed,
-                showDelete = false,
+                showDelete = orphan,
                 onDownload = onDownload,
                 onCancel = onCancel,
                 onDelete = onDelete,
@@ -1082,6 +1368,7 @@ private fun VoiceLanguageRow(
 @Composable
 private fun FeaturedBundleSection(
     installedIds: Set<String>,
+    orphanIds: Set<String> = emptySet(),
     selected: Boolean,
     progress: Float?,
     verifying: Boolean,
@@ -1096,6 +1383,8 @@ private fun FeaturedBundleSection(
     val installed = VoiceCatalog.featuredBundleInstalled(installedIds)
     val partlyInstalled = !installed &&
         VoiceCatalog.featuredBundleDeleteModels(installedIds).isNotEmpty()
+    val bundleOrphan = VoiceCatalog.featuredBundlePackIds
+        .any { it in orphanIds }
     val sizeLabel = VoiceCatalog.featuredBundleSizeLabel(helpersInstalled)
     SegmentedListColumn(title = "Recommended") {
         SegmentedListItem(
@@ -1160,7 +1449,7 @@ private fun FeaturedBundleSection(
                     label = VoiceCatalog.FEATURED_BUNDLE_TITLE,
                     progress = progress,
                     installed = installed,
-                    showDelete = partlyInstalled,
+                    showDelete = partlyInstalled || bundleOrphan,
                     onDownload = onDownload,
                     onCancel = onCancel,
                     onDelete = onDelete,

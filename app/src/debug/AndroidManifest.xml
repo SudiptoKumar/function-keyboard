@@ -3,5 +3,10 @@
     <application>
         <!-- Benchmarking/baseline profiles: debug builds only, never release. -->
         <profileable android:shell="true"/>
+        <!-- Emulator typing-matrix fields: debug builds only. -->
+        <activity
+            android:name="io.github.sudiptokumar.functionkeyboard.TypingMatrixActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize|stateVisible" />
     </application>
 </manifest>

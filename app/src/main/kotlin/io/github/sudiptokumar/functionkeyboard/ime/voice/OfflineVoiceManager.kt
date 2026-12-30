@@ -1786,10 +1786,27 @@ object OfflineVoiceManager {
             awaitRecorderOwnership(control)
             if (control.cancelled) throw CancellationException()
             if (control.stopRequested) return result("")
+            // Verified-hash cache for this session only (gate
+            // fix): pack switches re-hash each file once, not on
+            // every utterance.
+            val verifiedCache = VoiceVerifiedCache()
+
             fun loadPackInternal(
                 model: VoiceLanguageModel,
                 updateLabel: Boolean,
             ): List<String> {
+                // Verify the new pack + used helpers BEFORE freeing
+                // the current model (gate fix): a failed verify
+                // must leave the working model loaded, not kill the
+                // session with nothing to fall back to. Re-hash
+                // before native parsing (v1.5.4): marker trust
+                // alone is not enough.
+                VoiceModelStore.verifyPackOrThrow(
+                    context, model, verifiedCache,
+                )
+                VoiceModelStore.verifyHelpersOrThrow(
+                    context, verifiedCache,
+                )
                 if (models != 0L) {
                     nativeCall(VoiceNativeCallTracker.Kind.FREE) {
                         TinyAsrNative.freeModels(models)
