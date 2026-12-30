@@ -251,7 +251,18 @@ class VoiceInputActivity : Activity() {
             return
         }
         val connection = FlorisImeService.currentInputConnection()
-        val charBefore = connection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+        // Same-process editor: never synchronous-getter our own
+        // main thread; spacing hint is optional.
+        val charBefore = if (
+            io.github.sudiptokumar.functionkeyboard.ime.keyboard3
+                .SameProcessEditor.isOwnPackage(
+                    startedInToken()?.packageName,
+                )
+        ) {
+            null
+        } else {
+            connection?.getTextBeforeCursor(1, 0)?.lastOrNull()
+        }
         val text = VoiceText.prepare(results, charBefore)
         if (text != null && connection != null) {
             if (!connection.commitText(text, 1)) {

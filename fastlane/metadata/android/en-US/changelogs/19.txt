@@ -1,0 +1,1 @@
+1.5.6: Deeper fix for the Settings test field hang. Typing in our own Settings preview no longer asks the editor for surrounding text over a blocking call to the same thread, and the key popup clears when a long-press gesture fires. Includes the 1.5.5 test field isolation.

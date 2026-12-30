@@ -40,11 +40,32 @@ import java.lang.ref.WeakReference
 import kotlin.contracts.InvocationKind
 import kotlin.contracts.contract
 
+/**
+ * True when the editor lives in our own process (Settings
+ * preview field). Synchronous InputConnection getters are IPC
+ * to the editor main thread; when that is our own main thread,
+ * blocked waiting for the reply, the call stalls until the
+ * framework timeout and returns null (Karn hang, v1.5.5 audit).
+ * Same-process getters must never run; callers trust the local
+ * content model instead.
+ */
+object SameProcessEditor {
+    private const val OWN_PACKAGE = "io.github.sudiptokumar.functionkeyboard"
+
+    fun isOwnPackage(packageName: String?): Boolean =
+        packageName == OWN_PACKAGE ||
+            packageName?.startsWith("$OWN_PACKAGE.") == true
+}
+
 open class ImeEditor(
     val ic: WeakReference<InputConnection>,
     val info: FlorisEditorInfo,
 ) : K3Editor {
+    val isSameProcessEditor: Boolean
+        get() = SameProcessEditor.isOwnPackage(info.packageName)
+
     fun getSurroundingText(charsBefore: Int, charsAfter: Int): K3SurroundingText {
+        if (isSameProcessEditor) return K3SurroundingText.Empty
         val ic = ic.get() ?: return K3SurroundingText.Empty
         // TODO maybe use eet for getSurroundingText??
 //        val eet = ic.getExtractedText(
@@ -197,6 +218,7 @@ open class ImeEditor(
      * "unknown", never as an empty field.
      */
     fun getExtractedText(maxChars: Int = 100_000): Extracted? {
+        if (isSameProcessEditor) return null
         val ic = ic.get() ?: return null
         val extracted = runCatching {
             ic.getExtractedText(
@@ -230,6 +252,7 @@ open class ImeEditor(
         charsBefore: Int,
         charsAfter: Int,
     ): K3SurroundingText? {
+        if (isSameProcessEditor) return null
         val ic = ic.get() ?: return null
         val before = ic.getTextBeforeCursor(charsBefore, 0)
             ?: return null
