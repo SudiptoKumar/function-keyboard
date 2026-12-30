@@ -480,12 +480,27 @@ class ImeController(
          * our own main thread, so trust the local content model
          * the IME itself maintained for every keystroke.
          */
-        private fun surroundingForResync() =
-            if (state.editor.isSameProcessEditor) {
-                state.content.surroundingText
+        private fun surroundingForResync(
+            targetSelection: K3TextRange,
+        ) = if (state.editor.isSameProcessEditor) {
+            // Trust local surrounding only at the selection it
+            // describes. A genuine cursor tap/selection drag in
+            // the preview pairs stale text-before with the new
+            // cursor, and autocorrect could then delete wrong
+            // text; unknown context (Empty) is safe.
+            if (targetSelection == state.content.selection) {
+                val local = state.content.surroundingText
+                if (targetSelection.isCollapsed()) {
+                    local.copy(textSelected = "")
+                } else {
+                    local
+                }
             } else {
-                state.editor.getSurroundingText(50, 10)
+                org.k3lp.runtime.K3SurroundingText.Empty
             }
+        } else {
+            state.editor.getSurroundingText(50, 10)
+        }
 
         fun handleUpdateSelection(newSelection: K3TextRange) {
             // Cursor tap / selection move while listening: our own
@@ -541,7 +556,7 @@ class ImeController(
                 flogDebug { "no expected content matched -> re-query content" }
             }
             expectedContentQueue.clear()
-            resetContent(newSelection, surroundingForResync())
+            resetContent(newSelection, surroundingForResync(newSelection))
             expectedContentQueue.push(state.content)
         }
 
@@ -937,7 +952,7 @@ class ImeController(
             // proof: "teh " -> "the " -> next word merged as "tehsuport").
             resetContent(
                 K3TextRange(newCursor, newCursor),
-                surroundingForResync(),
+                surroundingForResync(K3TextRange(newCursor, newCursor)),
             )
             return true
         }
@@ -1136,7 +1151,7 @@ class ImeController(
                     )
                     resetContent(
                         state.content.selection,
-                        surroundingForResync(),
+                        surroundingForResync(state.content.selection),
                     )
                     return false
                 }
@@ -1153,7 +1168,9 @@ class ImeController(
                 )
                 resetContent(
                     K3TextRange(segmentCursor, segmentCursor),
-                    surroundingForResync(),
+                    surroundingForResync(
+                        K3TextRange(segmentCursor, segmentCursor),
+                    ),
                 )
                 return true
             }
@@ -1279,7 +1296,7 @@ class ImeController(
                         // user's selection and insert nothing.
                         resetContent(
                             userSelection,
-                            surroundingForResync(),
+                            surroundingForResync(userSelection),
                         )
                         val notice =
                             "Voice text could not be inserted in this field"
@@ -1305,7 +1322,7 @@ class ImeController(
                     if (replaceStart < 0) {
                         resetContent(
                             userSelection,
-                            surroundingForResync(),
+                            surroundingForResync(userSelection),
                         )
                         return@updateStateBlocking
                     }
@@ -1322,7 +1339,7 @@ class ImeController(
                         )
                         resetContent(
                             userSelection,
-                            surroundingForResync(),
+                            surroundingForResync(userSelection),
                         )
                         OfflineVoiceManager.failCurrentSession(
                             sessionId,
@@ -1376,7 +1393,7 @@ class ImeController(
                     )
                     resetContent(
                         restoreSelection,
-                        surroundingForResync(),
+                        surroundingForResync(restoreSelection),
                     )
                     segmentCursor = anchorEnd + delta
                     segmentCharBefore = insertText.lastOrNull()
@@ -1962,7 +1979,7 @@ class ImeController(
             val cursor = state.content.selection.min
             resetContent(
                 K3TextRange(cursor, cursor),
-                surroundingForResync(),
+                surroundingForResync(K3TextRange(cursor, cursor)),
             )
             expectedContentQueue.push(state.content)
             requestSuggestions()

@@ -1,0 +1,1 @@
+1.5.7: Settings test field safety fix. After tapping to move the cursor in the preview field, autocorrect no longer uses stale text context. Includes the 1.5.5 and 1.5.6 hang fixes.
