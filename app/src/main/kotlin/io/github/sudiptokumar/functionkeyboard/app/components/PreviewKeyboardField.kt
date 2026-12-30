@@ -16,15 +16,11 @@
 
 package io.github.sudiptokumar.functionkeyboard.app.components
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material3.Icon
@@ -60,12 +56,6 @@ import io.github.sudiptokumar.functionkeyboard.ime.keyboard3.interaction.showSho
 import io.github.sudiptokumar.functionkeyboard.lib.util.InputMethodUtils
 import kotlinx.coroutines.launch
 import io.github.sudiptokumar.functionkeyboard.lib.compose.stringRes
-import io.github.sudiptokumar.functionkeyboard.lib.compose.verticalTween
-
-private const val AnimationDuration = 200
-
-private val PreviewEnterTransition = EnterTransition.verticalTween(AnimationDuration)
-private val PreviewExitTransition = ExitTransition.verticalTween(AnimationDuration)
 
 val LocalPreviewFieldController = staticCompositionLocalOf<PreviewFieldController> {
     error("LocalPreviewFieldController is only available within the settings UI")
@@ -93,61 +83,59 @@ fun PreviewKeyboardField(
     val interactionController = LocalInteractionController.current
     val scope = rememberCoroutineScope()
 
-    AnimatedVisibility(
-        visible = controller.isVisible,
-        enter = PreviewEnterTransition,
-        exit = PreviewExitTransition,
-    ) {
-        SelectionContainer {
-            TextField(
-                modifier = modifier
-                    .height(56.dp)
-                    .fillMaxWidth()
-                    .onPreviewKeyEvent { event ->
-                        if (event.key == Key.Back) {
-                            focusManager.clearFocus()
-                        }
-                        false
-                    }
-                    .focusRequester(controller.focusRequester),
-                value = controller.text,
-                onValueChange = { controller.text = it },
-                textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.ContentOrLtr),
-                placeholder = {
-                    Text(
-                        text = hint,
-                        overflow = TextOverflow.Ellipsis,
-                        maxLines = 1,
-                    )
-                },
-                trailingIcon = {
-                    Row {
-                        IconButton(onClick = {
-                            if (!InputMethodUtils.showImePicker(context)) {
-                                scope.launch {
-                                    interactionController.showShortToast("Error: InputMethodManager service not available!")
-                                }
-                            }
-                        }) {
-                            Icon(
-                                imageVector = Icons.Default.Keyboard,
-                                contentDescription = null,
-                            )
-                        }
-                    }
-                },
-                keyboardActions = KeyboardActions(
-                    onDone = { focusManager.clearFocus() },
-                ),
-                keyboardOptions = KeyboardOptions(autoCorrectEnabled = true),
-                singleLine = true,
-                shape = RectangleShape,
-                colors = TextFieldDefaults.colors(
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                    disabledIndicatorColor = Color.Transparent,
-                ),
+    // v1.5.5 settings-test hang: no AnimatedVisibility height
+    // animation and no redundant SelectionContainer. The field
+    // is an overlay (see FlorisAppActivity), so a keystroke
+    // recomposes/relayouts only this 56dp field, never the
+    // settings list behind it on the IME's main thread.
+    if (!controller.isVisible) return
+    TextField(
+        modifier = modifier
+            .height(56.dp)
+            .fillMaxWidth()
+            .onPreviewKeyEvent { event ->
+                if (event.key == Key.Back) {
+                    focusManager.clearFocus()
+                }
+                false
+            }
+            .focusRequester(controller.focusRequester),
+        value = controller.text,
+        onValueChange = { controller.text = it },
+        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.ContentOrLtr),
+        placeholder = {
+            Text(
+                text = hint,
+                overflow = TextOverflow.Ellipsis,
+                maxLines = 1,
             )
-        }
-    }
+        },
+        trailingIcon = {
+            Row {
+                IconButton(onClick = {
+                    if (!InputMethodUtils.showImePicker(context)) {
+                        scope.launch {
+                            interactionController.showShortToast("Error: InputMethodManager service not available!")
+                        }
+                    }
+                }) {
+                    Icon(
+                        imageVector = Icons.Default.Keyboard,
+                        contentDescription = null,
+                    )
+                }
+            }
+        },
+        keyboardActions = KeyboardActions(
+            onDone = { focusManager.clearFocus() },
+        ),
+        keyboardOptions = KeyboardOptions(autoCorrectEnabled = true),
+        singleLine = true,
+        shape = RectangleShape,
+        colors = TextFieldDefaults.colors(
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+                ),
+    )
 }

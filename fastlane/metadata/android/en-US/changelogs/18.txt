@@ -1,0 +1,1 @@
+1.5.5: Fixes the hang when typing in the Settings "Try out your setup" test field. The test field is now isolated from the settings list, and suggestion updates no longer write settings on every keystroke, so the key popup clears normally and typing stays smooth.
