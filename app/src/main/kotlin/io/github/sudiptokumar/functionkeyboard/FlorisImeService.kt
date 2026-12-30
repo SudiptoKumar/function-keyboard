@@ -412,7 +412,15 @@ class FlorisImeService : LifecycleInputMethodService() {
     ): VoiceAnchorProofCheck.Proof {
         val proof = OfflineVoiceManager.editorAnchorProof()
             ?: return VoiceAnchorProofCheck.Proof.NONE
-        val extracted = runCatching {
+        // Same-process editor: synchronous getter stalls our
+        // own main thread; fall through to EditorInfo initial
+        // text, which is local data, not IPC.
+        val extracted = if (
+            io.github.sudiptokumar.functionkeyboard.ime.keyboard3
+                .SameProcessEditor.isOwnPackage(info?.packageName)
+        ) {
+            null
+        } else runCatching {
             currentInputConnection?.getExtractedText(
                 android.view.inputmethod.ExtractedTextRequest().apply {
                     hintMaxChars = 100_000

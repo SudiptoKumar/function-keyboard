@@ -772,7 +772,10 @@ class PointerTracker(
             }
             // Mark as fired first so handleUp suppresses the normal key output
             // even if the action below switches panels or opens settings.
-            trackedOutputPointer.value = trackedPointer.copy(longPressGestureFired = true)
+            trackedOutputPointer.value = trackedPointer.copy(
+                longPress = LongPress.None,
+                longPressGestureFired = true,
+            )
             when (gesture) {
                 LongPressGesture.PASTE -> imeController.updateState {
                     emit(ImeActions.ClipboardPaste)
@@ -948,12 +951,12 @@ fun Modifier.trackPointerInput(
                         } else if (change.changedToUp()) {
                             scope.launch {
                                 pointerTracker.mutateLocked {
-                                    // v1.5.5: finger-up wins. Drop a
-                                    // stale pending move instead of
-                                    // flushing it ahead of popup
-                                    // clear + emit; the up position
-                                    // is authoritative.
-                                    moveCoalescer.take()
+                                    // Flush the one coalesced move:
+                                    // popup focus / peek key / slide
+                                    // steps are set by handleMove,
+                                    // dropping it loses the final
+                                    // segment (judge blocker).
+                                    flushPendingMove()
                                     handleUp(change, sizeAtEvent)
                                 }
                             }

@@ -474,6 +474,19 @@ class ImeController(
             nlpManager.preload(subtypeManager?.activeSubtype ?: Subtype.DEFAULT)
         }
 
+        /**
+         * Surrounding text for a content resync. Same-process
+         * editor (Settings preview): synchronous getters stall
+         * our own main thread, so trust the local content model
+         * the IME itself maintained for every keystroke.
+         */
+        private fun surroundingForResync() =
+            if (state.editor.isSameProcessEditor) {
+                state.content.surroundingText
+            } else {
+                state.editor.getSurroundingText(50, 10)
+            }
+
         fun handleUpdateSelection(newSelection: K3TextRange) {
             // Cursor tap / selection move while listening: our own
             // composing/commit echoes are ignored; a real user move
@@ -528,7 +541,7 @@ class ImeController(
                 flogDebug { "no expected content matched -> re-query content" }
             }
             expectedContentQueue.clear()
-            resetContent(newSelection, state.editor.getSurroundingText(50, 10))
+            resetContent(newSelection, surroundingForResync())
             expectedContentQueue.push(state.content)
         }
 
@@ -924,7 +937,7 @@ class ImeController(
             // proof: "teh " -> "the " -> next word merged as "tehsuport").
             resetContent(
                 K3TextRange(newCursor, newCursor),
-                state.editor.getSurroundingText(50, 10),
+                surroundingForResync(),
             )
             return true
         }
@@ -1123,7 +1136,7 @@ class ImeController(
                     )
                     resetContent(
                         state.content.selection,
-                        state.editor.getSurroundingText(50, 10),
+                        surroundingForResync(),
                     )
                     return false
                 }
@@ -1140,7 +1153,7 @@ class ImeController(
                 )
                 resetContent(
                     K3TextRange(segmentCursor, segmentCursor),
-                    state.editor.getSurroundingText(50, 10),
+                    surroundingForResync(),
                 )
                 return true
             }
@@ -1266,7 +1279,7 @@ class ImeController(
                         // user's selection and insert nothing.
                         resetContent(
                             userSelection,
-                            state.editor.getSurroundingText(50, 10),
+                            surroundingForResync(),
                         )
                         val notice =
                             "Voice text could not be inserted in this field"
@@ -1292,7 +1305,7 @@ class ImeController(
                     if (replaceStart < 0) {
                         resetContent(
                             userSelection,
-                            state.editor.getSurroundingText(50, 10),
+                            surroundingForResync(),
                         )
                         return@updateStateBlocking
                     }
@@ -1309,7 +1322,7 @@ class ImeController(
                         )
                         resetContent(
                             userSelection,
-                            state.editor.getSurroundingText(50, 10),
+                            surroundingForResync(),
                         )
                         OfflineVoiceManager.failCurrentSession(
                             sessionId,
@@ -1363,7 +1376,7 @@ class ImeController(
                     )
                     resetContent(
                         restoreSelection,
-                        state.editor.getSurroundingText(50, 10),
+                        surroundingForResync(),
                     )
                     segmentCursor = anchorEnd + delta
                     segmentCharBefore = insertText.lastOrNull()
@@ -1949,7 +1962,7 @@ class ImeController(
             val cursor = state.content.selection.min
             resetContent(
                 K3TextRange(cursor, cursor),
-                state.editor.getSurroundingText(50, 10),
+                surroundingForResync(),
             )
             expectedContentQueue.push(state.content)
             requestSuggestions()
