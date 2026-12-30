@@ -35,6 +35,7 @@ import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,8 +73,14 @@ fun FlorisScreenNg(
     val previewFieldController = LocalPreviewFieldController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
+    // Guarded SideEffect (not LaunchedEffect): navigation keeps
+    // the outgoing screen composed during transition, and the
+    // last composed screen must win deterministically. Equal
+    // writes are skipped, so this never loops per keystroke.
     SideEffect {
-        previewFieldController.isVisible = previewFieldVisible
+        if (previewFieldController.isVisible != previewFieldVisible) {
+            previewFieldController.isVisible = previewFieldVisible
+        }
     }
 
     Scaffold(
@@ -209,8 +216,13 @@ private class FlorisScreenScopeImpl : FlorisScreenScope {
         val colorScheme = MaterialTheme.colorScheme
 
         SideEffect {
+            if (previewFieldController.isVisible != previewFieldVisible) {
+                previewFieldController.isVisible = previewFieldVisible
+            }
+        }
+        // Window colors keyed, not rewritten every recomposition.
+        LaunchedEffect(colorScheme) {
             val window = (context as Activity).window
-            previewFieldController?.isVisible = previewFieldVisible
             window.statusBarColor = Color.Transparent.toArgb()
             if (AndroidVersion.ATLEAST_API29_Q) {
                 window.navigationBarColor = Color.Transparent.toArgb()

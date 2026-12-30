@@ -22,7 +22,9 @@ import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -35,7 +37,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -199,21 +203,41 @@ class FlorisAppActivity : ComponentActivity() {
                 dismissLabel = stringRes(R.string.action__cancel),
                 neutralLabel = stringRes(R.string.action__default),
             ) {
-                Column(
+                // v1.5.5 settings-test hang: preview field is an
+                // overlay, not a Column sibling under imePadding.
+                // Before, every IME inset frame (keyboard show,
+                // popup growth) relaid out NavHost + Scaffold +
+                // the whole non-lazy settings list on the same
+                // main thread as the IME, starving popup dismiss.
+                // Now inset frames move only the 56dp field; the
+                // settings tree behind it never resizes while
+                // typing. Static bottom padding reserves its space.
+                Box(
                     modifier = Modifier
-                        //.statusBarsPadding()
                         .navigationBarsPadding()
                         .conditional(LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
                             displayCutoutPadding()
-                        }
-                        .imePadding(),
+                        },
                 ) {
                     Routes.AppNavHost(
-                        modifier = Modifier.weight(1.0f),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(
+                                bottom = if (previewFieldController.isVisible) {
+                                    56.dp
+                                } else {
+                                    0.dp
+                                },
+                            ),
                         navController = navController,
                         startDestination = if (isImeSetUp) Routes.Settings.Home::class else Routes.Setup.Screen::class,
                     )
-                    PreviewKeyboardField(previewFieldController)
+                    PreviewKeyboardField(
+                        previewFieldController,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .imePadding(),
+                    )
                 }
             }
         }

@@ -948,7 +948,12 @@ fun Modifier.trackPointerInput(
                         } else if (change.changedToUp()) {
                             scope.launch {
                                 pointerTracker.mutateLocked {
-                                    flushPendingMove()
+                                    // v1.5.5: finger-up wins. Drop a
+                                    // stale pending move instead of
+                                    // flushing it ahead of popup
+                                    // clear + emit; the up position
+                                    // is authoritative.
+                                    moveCoalescer.take()
                                     handleUp(change, sizeAtEvent)
                                 }
                             }

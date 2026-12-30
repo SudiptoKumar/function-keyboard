@@ -51,6 +51,30 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val BLANK_STR_PATTERN = "^\\s*$"
 private const val SUGGEST_COALESCE_MS = 30L
 
+/**
+ * Which Smartbar prefs an auto expand/collapse must write.
+ * Pure and unit-tested: steady-state typing (already collapsed,
+ * animation flag already false) writes nothing, so suggestions
+ * never churn DataStore or recompose settings per keystroke.
+ */
+object SmartbarAutoExpandWrites {
+    data class Plan(val writeExpanded: Boolean, val writeAnimate: Boolean)
+
+    fun plan(
+        currentExpanded: Boolean,
+        currentAnimate: Boolean,
+        targetExpanded: Boolean,
+    ): Plan {
+        val writeExpanded = currentExpanded != targetExpanded
+        // Animation flag only matters when expanded state flips:
+        // auto flips must not animate.
+        return Plan(
+            writeExpanded = writeExpanded,
+            writeAnimate = writeExpanded && currentAnimate,
+        )
+    }
+}
+
 class NlpManager(context: Context) {
     private val blankStrRegex = Regex(BLANK_STR_PATTERN)
 
@@ -482,9 +506,26 @@ class NlpManager(context: Context) {
         // still auto-collapse the actions.
         val hasCandidates = !list1.isNullOrEmpty() || !list2.isNullOrEmpty()
         if (!isSelection && !hasCandidates) return
+        // v1.5.5 settings-test hang: this runs on every suggestion
+        // publish (every keystroke). Writing both prefs unconditionally
+        // hit DataStore per keystroke and, with the Smartbar SideEffect
+        // resetting the animation flag to true, ping-ponged pref flows
+        // forever on the shared main thread - worst in our own Settings
+        // preview field, where settings + IME compose in one process.
+        // Only write when a value actually changes.
+        val writes = SmartbarAutoExpandWrites.plan(
+            currentExpanded = prefs.smartbar.sharedActionsExpanded.get(),
+            currentAnimate = prefs.smartbar.sharedActionsExpandWithAnimation.get(),
+            targetExpanded = isSelection,
+        )
+        if (!writes.writeExpanded && !writes.writeAnimate) return
         scope.launch {
-            prefs.smartbar.sharedActionsExpandWithAnimation.set(false)
-            prefs.smartbar.sharedActionsExpanded.set(isSelection)
+            if (writes.writeAnimate) {
+                prefs.smartbar.sharedActionsExpandWithAnimation.set(false)
+            }
+            if (writes.writeExpanded) {
+                prefs.smartbar.sharedActionsExpanded.set(isSelection)
+            }
         }
     }
 

@@ -41,7 +41,6 @@ import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -200,6 +199,11 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
                     }
                 }
                 scope.launch {
+                    // Manual toggle animates; auto expand/collapse
+                    // (NlpManager) sets this false only on a flip.
+                    if (!shouldAnimate) {
+                        prefs.smartbar.sharedActionsExpandWithAnimation.set(true)
+                    }
                     prefs.smartbar.sharedActionsExpanded.set(!sharedActionsExpanded)
                 }
             },
@@ -342,13 +346,11 @@ private fun SmartbarMainRow(modifier: Modifier = Modifier) {
         }
     }
 
-    SideEffect {
-        if (!shouldAnimate) {
-            scope.launch {
-                prefs.smartbar.sharedActionsExpandWithAnimation.set(true)
-            }
-        }
-    }
+    // v1.5.5: no SideEffect pref reset here. It ran after every
+    // recomposition and fought NlpManager's per-suggestion
+    // animation=false write, ping-ponging DataStore flows on the
+    // main thread (settings preview field hang). The manual
+    // toggle below sets animation=true when the user taps it.
 
     val voiceState by OfflineVoiceManager.state.collectAsState()
 
